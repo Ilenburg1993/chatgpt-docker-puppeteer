@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "node": "v24.15.0",
+  "node": "v24.22.3",
   "platform": "linux",
   "arch": "x64",
   "compileCache": "disabled",
@@ -12,90 +12,90 @@
       "alias": "#copilot/mcp/public/adapters/http1",
       "costTier": "heavy",
       "metrics": {
-        "importMs": 1206.401,
-        "wallMs": 1251.301,
-        "rssMiB": 373.064,
-        "rssDeltaMiB": 331.053
+        "importMs": 1369.852,
+        "wallMs": 1420.065,
+        "rssMiB": 409.611,
+        "rssDeltaMiB": 366.625
       }
     },
     {
       "alias": "#copilot/mcp/public/adapters/http2",
       "costTier": "heavy",
       "metrics": {
-        "importMs": 1220.871,
-        "wallMs": 1266.723,
-        "rssMiB": 401.881,
-        "rssDeltaMiB": 359.813
+        "importMs": 1241.203,
+        "wallMs": 1282.181,
+        "rssMiB": 410.369,
+        "rssDeltaMiB": 367.318
       }
     },
     {
       "alias": "#copilot/mcp/public/adapters/stdio",
       "costTier": "heavy",
       "metrics": {
-        "importMs": 1290.837,
-        "wallMs": 1336.943,
-        "rssMiB": 400.635,
-        "rssDeltaMiB": 358.574
+        "importMs": 1316.751,
+        "wallMs": 1359.545,
+        "rssMiB": 366.068,
+        "rssDeltaMiB": 323.072
       }
     },
     {
       "alias": "#copilot/mcp/public/composition/process-config",
       "costTier": "heavy",
       "metrics": {
-        "importMs": 1219.203,
-        "wallMs": 1261.91,
-        "rssMiB": 401.754,
-        "rssDeltaMiB": 359.725
+        "importMs": 1358.487,
+        "wallMs": 1401.087,
+        "rssMiB": 409.613,
+        "rssDeltaMiB": 366.574
       }
     },
     {
       "alias": "#copilot/mcp/public/composition/process-host",
       "costTier": "heavy",
       "metrics": {
-        "importMs": 1170.977,
-        "wallMs": 1212.22,
-        "rssMiB": 318.625,
-        "rssDeltaMiB": 276.586
+        "importMs": 1311.207,
+        "wallMs": 1351.246,
+        "rssMiB": 329.371,
+        "rssDeltaMiB": 286.367
       }
     },
     {
       "alias": "#copilot/mcp/public/registry",
       "costTier": "heavy",
       "metrics": {
-        "importMs": 1198.372,
-        "wallMs": 1247.345,
-        "rssMiB": 399.996,
-        "rssDeltaMiB": 357.98
+        "importMs": 1239.379,
+        "wallMs": 1282.716,
+        "rssMiB": 408.326,
+        "rssDeltaMiB": 365.416
       }
     },
     {
       "alias": "#copilot/mcp/public/server",
       "costTier": "heavy",
       "metrics": {
-        "importMs": 1156.241,
-        "wallMs": 1199.062,
-        "rssMiB": 346.869,
-        "rssDeltaMiB": 304.836
+        "importMs": 1237.653,
+        "wallMs": 1276.313,
+        "rssMiB": 360.414,
+        "rssDeltaMiB": 317.451
       }
     },
     {
       "alias": "#copilot/mcp/public/tools/catalog",
       "costTier": "heavy",
       "metrics": {
-        "importMs": 1186.261,
-        "wallMs": 1229.324,
-        "rssMiB": 399.514,
-        "rssDeltaMiB": 357.539
+        "importMs": 1261.056,
+        "wallMs": 1305.148,
+        "rssMiB": 408.551,
+        "rssDeltaMiB": 365.643
       }
     },
     {
       "alias": "#copilot/mcp/public/transport/http/modern",
       "costTier": "micro",
       "metrics": {
-        "importMs": 92.092,
-        "wallMs": 118.411,
-        "rssMiB": 77.42,
-        "rssDeltaMiB": 35.418
+        "importMs": 98.217,
+        "wallMs": 124.928,
+        "rssMiB": 74.947,
+        "rssDeltaMiB": 31.996
       }
     }
   ]
