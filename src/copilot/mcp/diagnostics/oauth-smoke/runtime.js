@@ -74,6 +74,7 @@ const CLIENT_ASSERTION_TYPE_JWT_BEARER = 'urn:ietf:params:oauth:client-assertion
  *
  *
  * @typedef {{
+ *     approveOwner?: (ticket:string)=>Promise<string>;
  *     resource?: string;
  *     timeoutMs?: number;
  *     retryAttempts?: number;
@@ -92,6 +93,8 @@ const CLIENT_ASSERTION_TYPE_JWT_BEARER = 'urn:ietf:params:oauth:client-assertion
  *
  *
  * @typedef {{
+ *     approveOwner?: (ticket:string)=>Promise<string>;
+ *     ownerOrigin?: string;
  *     timeoutMs: number;
  *     retryAttempts: number;
  *     retryBaseDelayMs: number;
@@ -457,6 +460,9 @@ export async function runMcpOAuthSmoke(options) {
  */
 function readSmokeRuntimeOptions(options, env) {
     return {
+        ...(options.approveOwner
+            ? { ownerOrigin: readMcpAuthConfig(env).resource, approveOwner: options.approveOwner }
+            : {}),
         timeoutMs: readPositiveInteger(
             options.timeoutMs,
             readEnvInteger(env, 'COPILOT_MCP_OAUTH_SMOKE_TIMEOUT_MS', DEFAULT_TIMEOUT_MS),
@@ -1155,7 +1161,7 @@ async function authorizeAndExchangeClientViaPar(metadata, client, runtime, parEn
     const authorizeUrl = new URL(authorizationEndpoint);
     authorizeUrl.searchParams.set('client_id', client.clientId);
     authorizeUrl.searchParams.set('request_uri', requestUri);
-    const authorize = await probeRawWithRetry(authorizeUrl.toString(), { method: 'GET', redirect: 'manual' }, runtime);
+    const authorize = await probeAuthorization(authorizeUrl, challenge, runtime);
     const location = authorize.headers?.['location'] ?? '';
     const redirectUrl = parseRedirectUrl(location, client.redirectUri);
     const code = redirectUrl?.searchParams.get('code') ?? null;
@@ -1309,7 +1315,7 @@ async function authorizeAndExchangeClient(metadata, client, runtime) {
     authorizeUrl.searchParams.set('code_challenge_method', 'S256');
     const state = base64Url(randomBytes(16));
     authorizeUrl.searchParams.set('state', state);
-    const authorize = await probeRawWithRetry(authorizeUrl.toString(), { method: 'GET', redirect: 'manual' }, runtime);
+    const authorize = await probeAuthorization(authorizeUrl, challenge, runtime);
     const location = authorize.headers?.['location'] ?? '';
     const redirectUrl = parseRedirectUrl(location, client.redirectUri);
     const code = redirectUrl?.searchParams.get('code') ?? null;
@@ -2279,4 +2285,31 @@ function skippedProbe(reason) {
 function isLoopbackHostname(hostname) {
     const normalized = hostname.toLowerCase().replace(/^\[/u, '').replace(/\]$/u, '').replace(/\.$/u, '');
     return normalized === 'localhost' || normalized === '127.0.0.1' || normalized === '::1';
+}
+
+/** @param {URL} url @param {string} challenge @param {OAuthSmokeRuntimeOptions} runtime */
+async function probeAuthorization(url, challenge, runtime) {
+    const response = await probeRawWithRetry(url.toString(), { method: 'GET', redirect: 'manual' }, runtime);
+    const ticket = response.headers?.['x-aurelin-ticket'];
+    if (
+        response.status !== 200 ||
+        !ticket ||
+        !runtime.approveOwner ||
+        runtime.ownerOrigin !== url.origin ||
+        url.protocol !== 'https:' ||
+        url.pathname !== '/oauth/authorize' ||
+        ticket.split('.')[1] !== challenge
+    )
+        return response;
+    const proof = await runtime.approveOwner(ticket);
+    return probeRawOnce(
+        url.origin + '/oauth/authorize',
+        {
+            method: 'POST',
+            redirect: 'manual',
+            headers: { origin: url.origin, 'content-type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({ ticket, proof, decision: 'approve' }).toString(),
+        },
+        runtime,
+    );
 }

@@ -404,6 +404,19 @@ describe('SessionConfigBuilder', () => {
 // ═════════════════════════════════════════════════════════════════════════════
 
 describe('ClientOptionsBuilder', () => {
+    it('converts the remote flag exactly once for a spawned CLI and preserves existing URI connections', () => {
+        const opts = new ClientOptionsBuilder().cliArgs(['--remote']).enableRemoteSessions(true).build();
+        expect(opts.connection).toMatchObject({ kind: 'stdio', args: ['--remote'] });
+        expect('enableRemoteSessions' in opts).toBe(false);
+        expect(new ClientOptionsBuilder().enableRemoteSessions(true).build().connection).toMatchObject({
+            kind: 'stdio',
+            args: ['--remote'],
+        });
+        expect(
+            new ClientOptionsBuilder().cliUrl('localhost:8080').enableRemoteSessions(true).build().connection,
+        ).toMatchObject({ kind: 'uri', url: 'localhost:8080' });
+    });
+
     it('build() retorna objeto vazio para builder vazio', () => {
         const opts = new ClientOptionsBuilder().build();
         expect(opts).toBeDefined();

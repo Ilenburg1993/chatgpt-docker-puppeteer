@@ -36,8 +36,8 @@ export async function readCloudflaredOriginDiagnostics(config) {
         .slice(-8);
     const recentTunnelTransportErrors = logLines.filter(isCloudflaredTunnelTransportErrorLine).slice(-8);
     const recentMetricsBindErrors = logLines.filter(isCloudflaredMetricsBindErrorLine).slice(-4);
-    const originUsesLocalhost = /http:\/\/localhost:3333|\[::1\]:3333/iu.test(text);
-    const originUsesLoopbackIp = /http:\/\/127\.0\.0\.1:3333/iu.test(text);
+    const originUsesLocalhost = /https?:\/\/(?:localhost|\[::1\]):3333\b/iu.test(text);
+    const originUsesLoopbackIp = /https?:\/\/127\.0\.0\.1:3333\b/iu.test(text);
     return {
         logFile: processes.logs.cloudflared,
         originUsesLocalhost,
@@ -47,7 +47,7 @@ export async function readCloudflaredOriginDiagnostics(config) {
         recentTunnelTransportErrors,
         recentMetricsBindErrors,
         recommendation: originUsesLocalhost
-            ? 'Prefer Cloudflare public hostname service http://127.0.0.1:3333 instead of http://localhost:3333 to avoid IPv6 ::1 origin misses.'
+            ? 'Use 127.0.0.1:3333 instead of localhost:3333 if the origin only binds IPv4. Preserve its configured scheme.'
             : null,
     };
 }

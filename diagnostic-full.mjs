@@ -7,7 +7,7 @@
  * abre um snapshot real do compilador canônico TS7 e coleta diagnósticos do mesmo programa usado pelos gates modernos.
  */
 
-import { DiagnosticCategory, API as TypeScriptNativeAPI } from 'typescript/unstable/sync';
+import { DiagnosticCategory, API as TypeScriptNativeAPI } from 'typescript/sync';
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
@@ -25,7 +25,7 @@ const REPORT_PATH = path.resolve(
     reportIndex >= 0 ? (args[reportIndex + 1] ?? 'typescript-diagnostics.json') : 'typescript-diagnostics.json',
 );
 
-/** @typedef {import('typescript/unstable/sync').Diagnostic} NativeDiagnostic */
+/** @typedef {import('typescript/sync').Diagnostic} NativeDiagnostic */
 
 /** @param {NativeDiagnostic} diagnostic @returns {string} */
 function flattenDiagnosticText(diagnostic) {
@@ -74,8 +74,8 @@ if (!fs.existsSync(CONFIG_PATH)) {
 const api = new TypeScriptNativeAPI();
 let snapshot;
 try {
-    snapshot = api.updateSnapshot({ openProjects: [CONFIG_PATH] });
-    const project = snapshot.getProject(CONFIG_PATH) ?? snapshot.getProjects()[0];
+    snapshot = api.createSnapshot({ openProjects: [CONFIG_PATH] });
+    const project = snapshot.getConfiguredProject(CONFIG_PATH);
     if (!project) throw new Error(`TypeScript 7 não abriu projeto para ${CONFIG_PATH}`);
 
     const program = project.program;
@@ -128,7 +128,7 @@ try {
     const messages = byCategory['message'] ?? [];
     const sourceFiles = program.getSourceFileNames();
 
-    console.log(`\n📂 Root files: ${project.rootFiles.length}`);
+    console.log(`\n📂 Root files: ${program.getRootFileNames().length}`);
     console.log(`📚 Source files resolvidos: ${sourceFiles.length}`);
     console.log('\n📊 RESUMO DE DIAGNÓSTICOS');
     console.log(`Total: ${normalized.length}`);
@@ -160,12 +160,13 @@ try {
 
     const report = {
         schema_version: 2,
-        engine: 'typescript/unstable/sync',
-        typescript_version: JSON.parse(fs.readFileSync(path.join(ROOT, 'node_modules/typescript/package.json'), 'utf8')).version,
+        engine: 'typescript/sync',
+        typescript_version: JSON.parse(fs.readFileSync(path.join(ROOT, 'node_modules/typescript/package.json'), 'utf8'))
+            .version,
         timestamp: new Date().toISOString(),
         root: ROOT,
         config: path.relative(ROOT, CONFIG_PATH).replace(/\\/gu, '/'),
-        root_files: project.rootFiles.length,
+        root_files: program.getRootFileNames().length,
         source_files: sourceFiles.length,
         total_diagnostics: normalized.length,
         summary: {

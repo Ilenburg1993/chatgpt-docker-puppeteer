@@ -258,7 +258,15 @@ export function createMcpHttpRequestHandler(options) {
                     const corsPolicy = readCorsRoutePolicy(url.pathname);
                     const requestOrigin = readHeader(req, 'origin');
 
-                    if (requestOrigin && !isAllowedOrigin(requestOrigin, requestPolicy.cors.allowedOrigins)) {
+                    const ownerPost =
+                        req.method === 'POST' &&
+                        url.pathname === '/oauth/authorize' &&
+                        requestOrigin === authConfig.resource;
+                    if (
+                        requestOrigin &&
+                        !ownerPost &&
+                        !isAllowedOrigin(requestOrigin, requestPolicy.cors.allowedOrigins)
+                    ) {
                         writeCorsForbidden(
                             res,
                             corsPolicy ??

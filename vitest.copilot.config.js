@@ -71,8 +71,6 @@ export default defineConfig({
             },
         },
         watch: false,
-        experimental: {
-            fsModuleCache: true,
-        },
+        fsModuleCache: true,
     },
 });

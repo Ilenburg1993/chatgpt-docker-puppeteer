@@ -184,7 +184,7 @@ export const INFRA_PUBLIC_API_COST_BASELINE = Object.freeze([
         maxModuleCount: 242,
         sourceBytes: 609520,
         maxSourceBytes: 914280,
-        externalPackages: ['ignore', 'minimatch', 'p-limit'],
+        externalPackages: ['ignore', 'minimatch', 'p-limit', 'picomatch'],
     }),
     defineBaseline({
         alias: '#copilot/infra/public/diagnostic/indexing/storage',

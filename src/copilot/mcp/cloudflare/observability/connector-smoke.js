@@ -10,6 +10,7 @@
  * @module copilot/mcp/cloudflare/connector-smoke
  */
 
+import { ownerProof, readDevOAuthProcessConfig } from '#copilot/mcp/public/auth';
 import { MCP_PROTOCOL_MODERN_VERSION } from '#copilot/mcp/public/protocol/version';
 import { resolveCloudflareEnvironment } from '../environment-authority.js';
 import { runCloudflareSmoke } from './cli-smoke.js';
@@ -109,7 +110,8 @@ export async function runCanonicalConnectorSmoke({
         deps.runOauthSmoke ??
         (async (options) => {
             const { runMcpOAuthSmoke } = await import('#copilot/mcp/public/diagnostics/oauth-smoke');
-            return /** @type {Promise<Record<string, unknown>>} */ (runMcpOAuthSmoke(options));
+            const { clientFile } = readDevOAuthProcessConfig(smokeEnv).persistence;
+            return runMcpOAuthSmoke({ ...options, approveOwner: (ticket) => ownerProof(ticket, clientFile) });
         });
     const oauthOptions = {
         env: smokeEnv,

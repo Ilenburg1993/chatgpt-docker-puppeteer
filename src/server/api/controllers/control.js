@@ -16,21 +16,21 @@ const typedRouter = /** @type {any} */ (router);
 
 const commandSchema = z.object({
     command: z.string().min(3).max(80),
-    payload: z.record(z.any()).default({}),
+    payload: z.record(z.string(), z.unknown()).default({}),
 });
 
 const validateSchema = z.object({
     command: z.string().min(3).max(80),
-    payload: z.record(z.any()).default({}),
+    payload: z.record(z.string(), z.unknown()).default({}),
 });
 
 const prefsPatchSchema = z.object({
-    layout: z.record(z.any()).optional(),
-    columns: z.record(z.any()).optional(),
-    filters: z.record(z.any()).optional(),
+    layout: z.record(z.string(), z.unknown()).optional(),
+    columns: z.record(z.string(), z.unknown()).optional(),
+    filters: z.record(z.string(), z.unknown()).optional(),
     density: z.enum(['compact', 'comfortable', 'spacious']).optional(),
-    shortcuts: z.record(z.any()).optional(),
-    alerts: z.record(z.any()).optional(),
+    shortcuts: z.record(z.string(), z.unknown()).optional(),
+    alerts: z.record(z.string(), z.unknown()).optional(),
 });
 
 const rbacPatchSchema = z.object({

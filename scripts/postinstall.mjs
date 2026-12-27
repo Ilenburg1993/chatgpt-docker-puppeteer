@@ -26,7 +26,7 @@ function patchVscodeJsonrpc() {
 
     const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
 
-    if (pkg.exports && pkg.exports['./node'] && pkg.exports['./node.js']) {
+    if (pkg.exports?.['./node']) {
         console.log('[postinstall] vscode-jsonrpc já possui exports map — sem alteração.');
         return;
     }

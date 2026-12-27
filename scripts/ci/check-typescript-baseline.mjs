@@ -9,7 +9,7 @@
  * - nenhuma entrada de compiler/native package TypeScript abaixo de major 7 pode existir no lock/node_modules;
  * - aliases históricos `@typescript/native` e `@typescript/typescript6` permanecem ausentes;
  * - lint type-aware é propriedade de Oxlint + oxlint-tsgolint, não de typescript-eslint;
- * - código first-party pode importar `typescript`/`typescript/unstable/*`, mas não aliases TypeScript aposentados;
+ * - código first-party pode importar `typescript`/`typescript/*`, mas não aliases TypeScript aposentados;
  * - o adaptador interno `scripts/analysis/typescript-compat.mjs` não pode reaparecer;
  * - Madge não pode reaparecer enquanto sua árvore puder reintroduzir uma geração TypeScript anterior.
  */
@@ -113,7 +113,8 @@ function isRetiredTypeScriptSpecifier(specifier) {
 function findRetiredFirstPartyTypeScriptImports() {
     const files = FIRST_PARTY_CODE_ROOTS.flatMap((relativeRoot) => collectCodeFiles(path.join(ROOT, relativeRoot)));
     for (const entry of fs.readdirSync(ROOT, { withFileTypes: true })) {
-        if (entry.isFile() && FIRST_PARTY_CODE_EXTENSIONS.has(path.extname(entry.name))) files.push(path.join(ROOT, entry.name));
+        if (entry.isFile() && FIRST_PARTY_CODE_EXTENSIONS.has(path.extname(entry.name)))
+            files.push(path.join(ROOT, entry.name));
     }
 
     /** @type {{ file: string; specifier: string }[]} */
@@ -156,7 +157,12 @@ if (/^\s*legacy-peer-deps\s*=\s*true\s*$/imu.test(npmrcText)) {
 
 const canonicalSpec = String(packageDevDependencies['typescript'] ?? rootDevDependencies['typescript'] ?? '');
 const canonicalSpecMajor = majorOfSpec(canonicalSpec);
-if (!canonicalSpec || canonicalSpec.startsWith('npm:') || !Number.isFinite(canonicalSpecMajor) || canonicalSpecMajor < 7) {
+if (
+    !canonicalSpec ||
+    canonicalSpec.startsWith('npm:') ||
+    !Number.isFinite(canonicalSpecMajor) ||
+    canonicalSpecMajor < 7
+) {
     errors.push(`typescript must be a direct non-alias TS7+ dependency; found ${canonicalSpec || '(missing)'}`);
 }
 if (packageDevDependencies['@typescript/native'] || rootDevDependencies['@typescript/native']) {
@@ -203,7 +209,8 @@ for (const relativePath of [
     'node_modules/@typescript/typescript6',
     'node_modules/.bin/tsc6',
 ]) {
-    if (fs.existsSync(path.join(ROOT, relativePath))) errors.push(`Retired TypeScript runtime artifact is present: ${relativePath}`);
+    if (fs.existsSync(path.join(ROOT, relativePath)))
+        errors.push(`Retired TypeScript runtime artifact is present: ${relativePath}`);
 }
 
 const installedTypeScriptPackage = path.join(ROOT, 'node_modules', 'typescript', 'package.json');
@@ -212,7 +219,9 @@ if (!fs.existsSync(installedTypeScriptPackage)) {
 } else {
     const installed = asObject(JSON.parse(fs.readFileSync(installedTypeScriptPackage, 'utf8')));
     if (installed['name'] !== 'typescript' || majorOf(installed['version']) < 7) {
-        errors.push(`Installed canonical compiler is invalid: ${installed['name'] ?? '?'}@${installed['version'] ?? '?'}`);
+        errors.push(
+            `Installed canonical compiler is invalid: ${installed['name'] ?? '?'}@${installed['version'] ?? '?'}`,
+        );
     }
 }
 

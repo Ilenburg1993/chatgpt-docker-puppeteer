@@ -36,6 +36,7 @@ import {
     normalizeDevOAuthDpopJkt as normalizeDpopJkt,
 } from './dpop/runtime.js';
 import { firstHeaderValue, normalizeHostname } from './http-values.js';
+import { createOwnerConsent } from './owner-consent.js';
 import { createDevOAuthRequestBudgetRuntime } from './request-budget/runtime.js';
 import { createDevOAuthResponseRuntime } from './response/runtime.js';
 
@@ -213,6 +214,7 @@ export function createDevOAuthRuntime(options = {}) {
      * >}
      */
     const authorizationCodes = new Map();
+    const consent = createOwnerConsent(boundProcessConfig.persistence.clientFile);
 
     /** @type {Map<string, { params: Record<string, string>; clientId: string; createdAt: number; expiresAt: number }>} */
     const pushedAuthorizationRequests = new Map();
@@ -678,6 +680,21 @@ export function createDevOAuthRuntime(options = {}) {
             return true;
         }
 
+        if (req.method === 'POST' && url.pathname === '/oauth/authorize') {
+            if (req.headers.origin !== new URL(config.resource).origin || url.search) {
+                writeJson(res, 403, { error: 'access_denied' });
+                return true;
+            }
+            const body = await readOAuthRequestBody(req, res, { allowJson: false, allowForm: true });
+            if (!body) return true;
+            const approved = await consent.consume(body, config.resource).catch(() => null);
+            if (!approved) {
+                writeJson(res, 403, { error: 'access_denied' });
+                return true;
+            }
+            await handleAuthorize(res, url, config, issuerConfig, approved);
+            return true;
+        }
         if (req.method === 'GET' && url.pathname === '/oauth/authorize') {
             await handleAuthorize(res, url, config, issuerConfig);
             return true;
@@ -1074,9 +1091,10 @@ export function createDevOAuthRuntime(options = {}) {
      * @param {URL} url
      * @param {import('../resource-server/service.js').McpAuthConfig} config
      * @param {import('./config.js').DevOAuthProcessConfig} issuerConfig
+     * @param {URLSearchParams} [approved]
      * @returns {Promise<void>}
      */
-    async function handleAuthorize(res, url, config, issuerConfig) {
+    async function handleAuthorize(res, url, config, issuerConfig, approved) {
         const requestUri = boundedQueryParam(url, 'request_uri', MAX_REQUEST_URI_LENGTH);
         const authorizeQueryClientId = boundedQueryParam(url, 'client_id', MAX_CLIENT_ID_LENGTH);
         const pushed = requestUri ? consumePushedAuthorizationRequest(requestUri) : undefined;
@@ -1084,7 +1102,11 @@ export function createDevOAuthRuntime(options = {}) {
             writeJson(res, 400, { error: 'invalid_request_uri' });
             return;
         }
-        const params = pushed ? new URLSearchParams(pushed.params) : url.searchParams;
+        const params = approved ?? (pushed ? new URLSearchParams(pushed.params) : url.searchParams);
+        if (params.getAll('scope').length > 1) {
+            writeJson(res, 400, { error: 'invalid_scope' });
+            return;
+        }
         const responseType = boundedSearchParam(params, 'response_type', 32);
         const clientId = boundedSearchParam(params, 'client_id', MAX_CLIENT_ID_LENGTH);
         const redirectUri = boundedSearchParam(params, 'redirect_uri', MAX_REDIRECT_URI_LENGTH);
@@ -1145,6 +1167,10 @@ export function createDevOAuthRuntime(options = {}) {
             return;
         }
 
+        if (!approved && new URL(config.resource).protocol === 'https:') {
+            consent.present(res, params, config.resource, scopeResult.scope);
+            return;
+        }
         pruneExpiredAuthorizationCodes(MAX_AUTHORIZATION_CODES - 1);
         if (authorizationCodes.size >= MAX_AUTHORIZATION_CODES) {
             rejectOrRedirectAuthorizeError(
@@ -1361,7 +1387,7 @@ export function createDevOAuthRuntime(options = {}) {
             return;
         }
 
-        const scopeResult = saved ? normalizeScope(saved.scope, config) : { ok: false, scope: '' };
+        const scopeResult = saved?.scope.trim() ? normalizeScope(saved.scope, config) : { ok: false, scope: '' };
 
         if (isResourceParameterRequired(issuerConfig) && !resourceParam) {
             logDevOAuthEvent('WARN', 'OAuth refresh token exchange rejected.', {
@@ -2097,6 +2123,7 @@ export function createDevOAuthRuntime(options = {}) {
         devOAuthStorage = null;
         keyMaterialPromise = null;
         keyMaterialConfigKey = null;
+        consent.clear();
         authorizationCodes.clear();
         registeredClients.clear();
         clientMetadataDocumentCache.clear();
@@ -2131,7 +2158,7 @@ export function createDevOAuthRuntime(options = {}) {
      * @returns {string | null}
      */
     function resolveDevOAuthBudgetName(method, pathname) {
-        if (method === 'GET' && pathname === '/oauth/authorize') return 'authorize';
+        if ((method === 'GET' || method === 'POST') && pathname === '/oauth/authorize') return 'authorize';
         if (method === 'GET' && isWellKnownDevOAuthPath(pathname)) return 'metadata';
         if (method === 'GET' && pathname === DEV_CLIENT_METADATA_PATH) return 'metadata';
         if (method === 'GET' && pathname === '/oauth/jwks.json') return 'jwks';
@@ -3524,8 +3551,7 @@ export function createDevOAuthRuntime(options = {}) {
      * @returns {{ ok: true; scope: string } | { ok: false; scope: string }}
      */
     function normalizeScope(scope, config) {
-        const defaultScope = config.scopesSupported.join(' ');
-        if (!scope || !scope.trim()) return { ok: true, scope: defaultScope };
+        if (!scope?.trim()) scope = config.scopesSupported.join(' ');
         const allowed = new Set([...config.scopesSupported, ...OIDC_SCOPES, OFFLINE_ACCESS_SCOPE].map(String));
         const requested = uniqueStrings(
             scope
@@ -3533,8 +3559,8 @@ export function createDevOAuthRuntime(options = {}) {
                 .map((item) => item.trim())
                 .filter(Boolean),
         );
-        if (requested.length === 0) return { ok: true, scope: defaultScope };
         if (
+            requested.length === 0 ||
             requested.length > MAX_SCOPE_TOKENS ||
             requested.some((item) => !allowed.has(item) || !isValidScopeToken(item))
         ) {

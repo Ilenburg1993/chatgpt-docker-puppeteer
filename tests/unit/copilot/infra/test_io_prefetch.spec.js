@@ -426,6 +426,6 @@ describe('warmFromDirectory', () => {
         assert.ok(result.paths.some((filePath) => filePath.endsWith('glob-nested/match.ts')));
         assert.ok(!result.paths.some((filePath) => filePath.endsWith('glob-nested/skip.md')));
         assert.ok(!result.paths.some((filePath) => filePath.includes('glob-excluded')));
-        assert.strictEqual(result.advisoryLimits['globEngine'], 'minimatch-v10');
+        assert.strictEqual(result.advisoryLimits['globEngine'], 'minimatch-v11');
     });
 });

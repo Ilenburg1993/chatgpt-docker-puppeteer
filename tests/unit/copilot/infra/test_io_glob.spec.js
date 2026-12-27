@@ -10,7 +10,7 @@ import {
 
 describe('canonical IO glob policy', () => {
     it('uses minimatch v10 as the shared engine', () => {
-        expect(IO_GLOB_ENGINE).toBe('minimatch-v10');
+        expect(IO_GLOB_ENGINE).toBe('minimatch-v11');
     });
 
     it('supports braces, globstar, extglob and character classes', () => {

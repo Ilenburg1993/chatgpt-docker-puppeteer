@@ -71,6 +71,9 @@ describe('Model Gateway SQLite operational fingerprint', () => {
         temporaryDirectories.push(directory);
         const dbPath = join(directory, 'current.sqlite');
         const bootstrap = new Database(dbPath);
+        // Match the runtime journal policy during schema creation. Keep the observed reopen untouched.
+        bootstrap.pragma('journal_mode = WAL');
+        bootstrap.pragma('synchronous = NORMAL');
         new SqliteModelGatewayCatalogStore({ db: adaptBetterSqliteDatabase(bootstrap) });
         bootstrap
             .prepare(
@@ -85,10 +88,12 @@ describe('Model Gateway SQLite operational fingerprint', () => {
         const observerPort = adaptBetterSqliteDatabase(observer);
         const initial = readModelGatewaySqliteFingerprint(observerPort);
         const reopened = new Database(dbPath);
-        const totalChangesBefore = Number(reopened.prepare('SELECT total_changes() AS value').get().value ?? 0);
+        const changes = reopened.prepare('SELECT total_changes()').pluck();
+        const totalChangesBefore = changes.get();
+        assert.equal(typeof totalChangesBefore, 'number');
         try {
             new SqliteModelGatewayCatalogStore({ db: adaptBetterSqliteDatabase(reopened) });
-            const totalChangesAfter = Number(reopened.prepare('SELECT total_changes() AS value').get().value ?? 0);
+            const totalChangesAfter = changes.get();
             assert.equal(totalChangesAfter, totalChangesBefore);
             assert.equal(readModelGatewaySqliteFingerprint(observerPort), initial);
         } finally {

@@ -34,6 +34,7 @@ export {
     readChatGptConnectorCurrentUrlStatus,
     readChatGptConnectorProfileReport,
     readClaudeConnectorProfileReport,
+    readGeminiConnectorProfileReport,
     readMcpConnectionReadiness,
     readMcpPostRestartReadiness,
     summarizeMcpPostRestartReadiness,

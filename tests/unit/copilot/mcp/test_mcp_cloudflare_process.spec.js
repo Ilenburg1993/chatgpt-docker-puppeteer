@@ -5,8 +5,9 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { readCloudflaredOriginDiagnostics } from '#copilot/mcp/public/cloudflare/process';
 import { createCloudflareManagedProcessController } from '#copilot/testing/mcp/cloudflare/process';
 import {
     observeForegroundCloudflared,
@@ -31,6 +32,25 @@ afterEach(() => {
 });
 
 describe('MCP Cloudflare managed readiness gating', () => {
+    it('recognizes HTTPS loopback without recommending an HTTP downgrade', async () => {
+        const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'loopback-diag-'));
+        try {
+            const config = processConfig(dir);
+            await fs.writeFile(config.managedTunnelLogFile, 'originService=https://127.0.0.1:3333');
+            expect(await readCloudflaredOriginDiagnostics(config)).toMatchObject({
+                originUsesLoopbackIp: true,
+                originUsesLocalhost: false,
+            });
+            await fs.writeFile(config.managedTunnelLogFile, 'originService=https://localhost:3333');
+            expect(await readCloudflaredOriginDiagnostics(config)).toMatchObject({
+                originUsesLoopbackIp: false,
+                originUsesLocalhost: true,
+            });
+        } finally {
+            await fs.rm(dir, { recursive: true, force: true });
+        }
+    });
+
     it('retries origin health until the listener is actually reachable', async () => {
         let clockMs = 0;
         let attempts = 0;
@@ -45,6 +65,7 @@ describe('MCP Cloudflare managed readiness gating', () => {
             },
             probe: async (_url, options) => {
                 attempts += 1;
+                assert.ok(options);
                 assert.equal(options.allowInsecureHttps, true);
                 assert.equal(options.servername, 'mcp.aurelin.org');
                 assert.ok(Number(options.timeoutMs) <= 50);
@@ -228,7 +249,7 @@ describe('MCP Cloudflare bound process supervision', () => {
                     '-e',
                     'process.stdout.write(JSON.stringify({secret:process.env.AURELIN_TEST_AMBIENT_SECRET??null,path:Boolean(process.env.PATH)}));setInterval(()=>{},1000)',
                 ],
-                env: { PATH: process.env.PATH ?? '/usr/bin:/bin' },
+                env: { PATH: process.env['PATH'] ?? '/usr/bin:/bin' },
             });
             const deadline = Date.now() + 2_000;
             let output = '';

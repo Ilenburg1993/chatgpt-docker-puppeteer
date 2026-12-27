@@ -54,9 +54,8 @@ export async function readCloudflareRulesetSnapshot(options) {
 async function loadRulesetSnapshot(apiToken, zoneId) {
     const startedAt = Date.now();
     const client = getCloudflareClient(apiToken);
-    /** @type {unknown[]} */
-    const summaries = [];
-    for await (const ruleset of client.rulesets.list({ zone_id: zoneId })) summaries.push(ruleset);
+    const summaries = await client.rulesets.list({ zone_id: zoneId });
+    if (!Array.isArray(summaries)) throw new TypeError('Cloudflare returned an invalid ruleset list.');
 
     const detailed = await mapConcurrent(summaries, MAX_RULESET_DETAIL_CONCURRENCY, async (ruleset) => {
         const record = asRecord(ruleset);

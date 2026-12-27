@@ -1,6 +1,6 @@
 // @ts-check
 /**
- * Consolidated ChatGPT/Claude connector profile and transport readiness operations.
+ * Consolidated ChatGPT/Claude/Gemini connector profile and transport readiness operations.
  *
  * @module copilot/mcp/connection/readiness
  */
@@ -201,6 +201,52 @@ export function readClaudeConnectorProfileReport(input = {}, runtimeConfig) {
             'Keep the Cloudflare route service synchronized with the selected origin transport; do not accidentally point an HTTP service to an HTTPS/HTTP2 origin.',
             'Keep the public MCP URL ending in /mcp.',
         ],
+    };
+}
+
+/**
+ * Local form guidance only. A configured issuer does not prove DCR or account eligibility.
+ * @param {{ publicMcpUrl?: string | undefined }} input
+ * @param {import('./config.js').McpConnectionRuntimeConfig} runtimeConfig
+ */
+export function readGeminiConnectorProfileReport(input, runtimeConfig) {
+    const config = requireConnectionRuntimeConfig(runtimeConfig);
+    const raw = input.publicMcpUrl ?? config.owner.profile.publicMcpUrl;
+    const candidate = URL.parse(raw);
+    if (
+        !candidate ||
+        candidate.username ||
+        candidate.password ||
+        candidate.search ||
+        candidate.hash ||
+        !['/', '/mcp', '/mcp/'].includes(candidate.pathname) ||
+        raw.length > 2048
+    ) {
+        return { success: false, reason: 'Expected a public HTTPS MCP URL without credentials, query or fragment.' };
+    }
+    const validation = validatePublicConnectorUrl(raw);
+    if (!validation.ok) return { success: false, reason: validation.reason };
+    const auth = buildConnectionAuthReadiness(config.owner.auth);
+    return {
+        success: true,
+        profile: {
+            name: 'AURELIN 4',
+            connectorUrl: validation.normalizedUrl,
+            geminiFormFields: { mcpServerUrl: validation.normalizedUrl, oauthClientId: '', oauthClientSecret: '' },
+            registration: 'dynamic',
+            verification: 'local-profile-only',
+            ownerConsentVerified: false,
+            setupSteps: [
+                'Do not link until owner authentication and per-client consent have been verified independently.',
+                'Use Connected Apps in Gemini Web. Enter the server URL and leave both advanced fields blank for DCR.',
+                'For the built-in HTTPS issuer, verify the callback and run the displayed one-time confirmation in the Dev Container. Omitted scopes grant all supported repository permissions.',
+                'Check issuer discovery, registration_endpoint, authorization code, PKCE S256 and requested scopes before consent.',
+                'Verify tool discovery and repo_status in Gemini. Never paste a bearer or tunnel token into the form.',
+            ],
+            documentation: 'https://support.google.com/gemini/answer/17209137',
+        },
+        auth,
+        http2Plus: buildHttp2PlusPosture(config, validation.normalizedUrl),
     };
 }
 

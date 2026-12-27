@@ -29,7 +29,7 @@
 /**
  * Opções de criação do CopilotClient. No SDK 1.0 o transporte é configurado via `connection` (`RuntimeConnection`), com
  * `workingDirectory`, `baseDirectory`, `mode`, `env`, `gitHubToken`, `useLoggedInUser`, `onListModels`, `telemetry`,
- * `onGetTraceContext`, `sessionFs`, `sessionIdleTimeoutSeconds` e `enableRemoteSessions`.
+ * `onGetTraceContext`, `sessionFs`, `sessionIdleTimeoutSeconds`.
  *
  * @typedef {import('@github/copilot-sdk').CopilotClientOptions} CopilotClientOptions
  */

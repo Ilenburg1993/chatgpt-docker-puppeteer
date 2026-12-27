@@ -22,6 +22,7 @@ const DEFAULT_ALLOWED_ORIGINS = /** @type {const} */ ([
     'https://platform.openai.com',
     'https://claude.ai',
     'https://www.claude.ai',
+    'https://gemini.google.com',
     'http://localhost',
     'http://127.0.0.1',
 ]);

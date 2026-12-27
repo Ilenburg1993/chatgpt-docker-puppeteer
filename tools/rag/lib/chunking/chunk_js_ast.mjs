@@ -13,7 +13,7 @@ function buildCodeFromLines(/** @type {any} */ lines) {
 
 function parserPlugins(/** @type {any} */ language) {
     /** @type {import('@babel/parser').ParserPlugin[]} */
-    const plugins = ['jsx', 'importMeta'];
+    const plugins = ['jsx'];
     if (language === 'ts') {
         plugins.push('typescript');
     }

@@ -809,6 +809,7 @@
       "authorityClasses": ["config-authority", "process-launcher"],
       "policyHooks": ["config", "process"],
       "allowedDependencies": [
+        "mcp.auth",
         "mcp.cloudflare.transport-benchmark",
         "mcp.composition.process-config",
         "mcp.composition.process-host",

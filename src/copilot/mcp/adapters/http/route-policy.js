@@ -83,7 +83,7 @@ export const KNOWN_ROUTE_METHODS = Object.freeze({
     '/.well-known/oauth-authorization-server': Object.freeze(['GET']),
     '/.well-known/openid-configuration': Object.freeze(['GET']),
     '/.well-known/oauth-client/codex-smoke.json': Object.freeze(['GET']),
-    '/oauth/authorize': Object.freeze(['GET']),
+    '/oauth/authorize': Object.freeze(['GET', 'POST']),
     '/oauth/jwks.json': Object.freeze(['GET']),
     '/oauth/register': Object.freeze(['POST']),
     '/oauth/par': Object.freeze(['POST']),

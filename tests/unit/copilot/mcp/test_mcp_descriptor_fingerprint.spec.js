@@ -71,7 +71,8 @@ describe('MCP wire descriptor fingerprint authority', () => {
         assert.equal(snapshot.schemaVersion, 2);
         assert.equal(snapshot.fingerprintKind, 'tools-list-wire-sha256-v1');
         assert.equal(snapshot.descriptors.length, 88);
-        assert.equal(snapshot.fingerprint, 'eee32b918a88abca177e4803774da0725835f3fbb91129d0cefaf8c6a9a4e7b2');
+        assert.equal(snapshot.fingerprint, '05c892b0daab7cae24947c6e9fef9c8ea3a72eebc5b1cc0db48bcb2d94197b78');
+        assert.equal(snapshot.toolRevisionTokens['mcp_connection_readiness'], 'wire-v1:966144f12f4a6a96');
         assert.equal(snapshot.toolRevisionTokens['repo_apply_patch_batch'], 'wire-v1:345553b0bc26ad02');
         assert.equal(snapshot.toolRevisionTokens['run_copilot_validator'], 'wire-v1:20ada120b6f14572');
         assert.equal(snapshot.toolRevisionTokens['repo_index_build'], 'wire-v1:adb3e310dcd61693');

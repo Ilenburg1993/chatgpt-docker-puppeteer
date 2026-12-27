@@ -53,7 +53,21 @@ npm run copilot:mcp:cloudflare:edge-policy-diff
 npm run copilot:mcp:cloudflare:edge-policy-plan
 npm run copilot:mcp:cloudflare:edge-snapshot
 npm run copilot:mcp:cloudflare:smoke
-npm run copilot:mcp:oauth:smoke
+npm run copilot:mcp:oauth:smoke -- --approve-owner
+```
+
+**Gemini e ChatGPT no emissor HTTPS embutido.** Ao cadastrar `https://mcp.aurelin.org/mcp` com
+registro dinâmico, deixe o ID e o segredo em branco. Confira a URI de retorno e os escopos. A
+omissão de `scope` concede todas as permissões de repositório após aprovação, inclusive administração.
+Execute o comando exibido pelo emissor na raiz do Dev Container e informe a resposta somente
+na página original. A prova vale por cinco minutos e uma tentativa. O acesso ao terminal e à
+chave local equivale à autoridade de aprovar clientes. O HTTP de loopback é exclusivo para desenvolvimento.
+
+Na primeira instalação, crie a chave ao lado do arquivo de clientes. O comando preserva uma chave
+existente. Use o mesmo caminho de clientes no servidor e na CLI. Mantenha os dois fora do Git.
+
+```bash
+(umask 077; set -C; openssl rand -hex 32 > "${COPILOT_MCP_DEV_OAUTH_CLIENT_FILE:-src/copilot/.ai/mcp/oauth-clients.json}.owner.key")
 ```
 
 `status` mostra a URL permanente `https://mcp.aurelin.org/mcp` para colar no ChatGPT. O modo

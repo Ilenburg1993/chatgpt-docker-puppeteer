@@ -14,5 +14,5 @@ export {
     matchesPlainPathPattern,
     normalizeBatchSize,
     scanDirectory,
-    simpleGlobToRegExp,
 } from '../../../../indexing/scanner/index.js';
+export {simpleGlobToRegExp} from '../../../../indexing/scanner/glob-match/diagnostic.js';

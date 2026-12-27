@@ -91,7 +91,7 @@ jobs:
     # incrementar a chave de cache em ~/.npm-global-copilot (step 3).
     env:
       # ── Toolchain pins (espelham ARGs do Dockerfile) ───────────────────────
-      NPM_VERSION: "12.0.2"
+      NPM_VERSION: "12.2.3"
       GH_VERSION: "2.92.0"
       ACTIONLINT_VERSION: "1.7.12"
       HADOLINT_VERSION: "2.14.0"

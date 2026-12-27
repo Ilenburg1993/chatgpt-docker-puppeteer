@@ -179,9 +179,9 @@ describe('copilot MCP tools', () => {
             statusStructured['approvalFrictionProfile']['escalationOnlyPlans'],
             expectedStatus.escalationOnlyPlans,
         );
-        const validationWorkflow = sessionStructured['preferredWriteWorkflows'].find(
-            (workflow) => workflow['task'] === 'validate',
-        );
+        const workflows = sessionStructured['preferredWriteWorkflows'];
+        assert.ok(Array.isArray(workflows));
+        const validationWorkflow = workflows.find((workflow) => workflow['task'] === 'validate');
         assert.ok(validationWorkflow);
         assert.match(String(validationWorkflow['flow'][0]), /run_copilot_validator directly/u);
         assert.match(String(validationWorkflow['flow'][1]), /dryRun=true/u);
@@ -664,11 +664,19 @@ describe('copilot MCP tools', () => {
         });
         assert.equal(first.isError, undefined);
         const firstStructured = /** @type {Record<string, unknown>} */ (first.structuredContent);
-        const firstEntries = /** @type {{path:string;type:string;depth:number;size?:number}[]} */ (firstStructured['entries']);
+        const firstEntries = /** @type {{path:string;type:string;depth:number;size?:number}[]} */ (
+            firstStructured['entries']
+        );
         assert.equal(firstEntries.length, 5);
-        assert.deepEqual(firstEntries.map((entry) => entry.path), [...firstEntries.map((entry) => entry.path)].sort());
+        assert.deepEqual(
+            firstEntries.map((entry) => entry.path),
+            [...firstEntries.map((entry) => entry.path)].sort(),
+        );
         assert.ok(firstEntries.every((entry) => entry.path.endsWith('.js')));
-        assert.equal(firstEntries.some((entry) => entry.path.includes('/testing/')), false);
+        assert.equal(
+            firstEntries.some((entry) => entry.path.includes('/testing/')),
+            false,
+        );
         assert.ok(firstEntries.every((entry) => entry.depth >= 1 && entry.depth <= 3));
         assert.ok(firstEntries.filter((entry) => entry.type === 'file').every((entry) => Number.isFinite(entry.size)));
         assert.equal(firstStructured['truncationReason'], 'entry-limit');
@@ -691,7 +699,10 @@ describe('copilot MCP tools', () => {
         const secondEntries = /** @type {{path:string}[]} */ (second.structuredContent?.['entries']);
         const firstPaths = new Set(firstEntries.map((entry) => entry.path));
         assert.ok(secondEntries.length > 0);
-        assert.equal(secondEntries.some((entry) => firstPaths.has(entry.path)), false);
+        assert.equal(
+            secondEntries.some((entry) => firstPaths.has(entry.path)),
+            false,
+        );
         assert.ok(secondEntries.every((entry) => entry.path > String(firstStructured['nextCursor'])));
     });
 
@@ -734,7 +745,9 @@ describe('copilot MCP tools', () => {
         assert.equal(typeof firstStructured['nextCursor'], 'string');
         assert.equal(firstStructured['nextCursor'], firstPaths.at(-1));
         assert.equal(firstStructured['truncationReason'], 'entry-limit');
-        assert.equal(firstStructured['hashPolicy']?.['followUpOwner'], 'repo_bulk_inspect');
+        const hashPolicy = firstStructured['hashPolicy'];
+        assert.ok(hashPolicy && typeof hashPolicy === 'object' && 'followUpOwner' in hashPolicy);
+        assert.equal(hashPolicy.followUpOwner, 'repo_bulk_inspect');
         const page = /** @type {Record<string, unknown>} */ (firstStructured['page']);
         assert.equal(page['nextCursor'], firstStructured['nextCursor']);
         assert.equal(page['budgetBytes'], 1536 * 1024);
@@ -753,7 +766,10 @@ describe('copilot MCP tools', () => {
         assert.equal(second.isError, undefined);
         const secondPaths = /** @type {string[]} */ (second.structuredContent?.['paths']);
         assert.ok(secondPaths.length > 0);
-        assert.equal(secondPaths.some((candidate) => firstPaths.includes(candidate)), false);
+        assert.equal(
+            secondPaths.some((candidate) => firstPaths.includes(candidate)),
+            false,
+        );
         assert.ok(secondPaths.every((candidate) => candidate > String(firstStructured['nextCursor'])));
     });
 
@@ -783,8 +799,14 @@ describe('copilot MCP tools', () => {
             const sourceMetadata = /** @type {Record<string, unknown>} */ (structured['sourceMetadata']);
             assert.equal(sourceMetadata['engine'], 'node:fs/promises.readdir');
             assert.ok(Number(sourceMetadata['protectedBranchesPruned'] ?? 0) >= 1);
-            assert.equal(paths.some((candidate) => candidate.includes('node_modules') || candidate.endsWith('/.env')), false);
-            assert.equal(paths.some((candidate) => candidate.endsWith('/nested')), false);
+            assert.equal(
+                paths.some((candidate) => candidate.includes('node_modules') || candidate.endsWith('/.env')),
+                false,
+            );
+            assert.equal(
+                paths.some((candidate) => candidate.endsWith('/nested')),
+                false,
+            );
         } finally {
             await rm(tempDir, { recursive: true, force: true });
         }
@@ -1162,7 +1184,12 @@ describe('copilot MCP tools', () => {
         assert.ok(Number(boundedOutline.structuredContent?.['returnedContentBytes'] ?? Infinity) <= 16 * 1024);
         assert.ok(/** @type {unknown[]} */ (boundedOutline.structuredContent?.['symbols'] ?? []).length <= 1);
         assert.equal(String(boundedOutline.content?.[0]?.text ?? '').includes('structuredContent'), true);
-        assert.equal(String(boundedOutline.content?.[0]?.text ?? '').includes(JSON.stringify(boundedOutline.structuredContent?.['symbols'])), false);
+        assert.equal(
+            String(boundedOutline.content?.[0]?.text ?? '').includes(
+                JSON.stringify(boundedOutline.structuredContent?.['symbols']),
+            ),
+            false,
+        );
 
         const secondPage = await outlineTool.handler({
             path: 'src/copilot/mcp/tools/repo-read.js',
@@ -1684,7 +1711,9 @@ describe('copilot MCP tools', () => {
         assert.equal(missingConfirmation.isError, true);
         assert.equal(missingConfirmation.structuredContent?.['code'], 'ERR_CLOUDFLARE_APPLY_CONFIRM_REQUIRED');
         assert.equal(
-            /** @type {Record<string, unknown>} */ (missingConfirmation.structuredContent?.['details'] ?? {})['retryability'],
+            /** @type {Record<string, unknown>} */ (missingConfirmation.structuredContent?.['details'] ?? {})[
+                'retryability'
+            ],
             'manual-decision',
         );
 
@@ -1763,7 +1792,16 @@ describe('copilot MCP tools', () => {
         resetMcpMetricsForTests();
         const syntheticSnapshot = {
             available: true,
-            sourceIntegrity: { status: 'materialized', lagBytes: 0, cursor: null },
+            queryScope: { includeSynthetic: false, runtimeSourceBinding: null },
+            sourceIntegrity: {
+                indexSchemaVersion: 11,
+                indexNormalizerVersion: 11,
+                expectedSchemaVersion: 11,
+                expectedNormalizerVersion: 11,
+                status: 'materialized',
+                lagBytes: 0,
+                cursor: null,
+            },
             ...summarizeMcpRoundTripRows(
                 [
                     {
@@ -2020,6 +2058,28 @@ describe('copilot MCP tools', () => {
         const claude = await tool.handler({ view: 'profile', client: 'claude' }, TOOL_OPERATION_CONTEXT);
         assert.equal(claude.isError, undefined);
         assert.equal(typeof claude.structuredContent?.['profile']?.['claudeFormFields'], 'object');
+        const gemini = await tool.handler(
+            { view: 'profile', client: 'gemini', publicMcpUrl: 'https://example.com/mcp' },
+            TOOL_OPERATION_CONTEXT,
+        );
+        assert.equal(gemini.isError, undefined);
+        assert.equal(gemini.structuredContent?.['profile']?.['ownerConsentVerified'], false);
+        assert.deepEqual(gemini.structuredContent?.['profile']?.['geminiFormFields'], {
+            mcpServerUrl: 'https://example.com/mcp',
+            oauthClientId: '',
+            oauthClientSecret: '',
+        });
+        for (const publicMcpUrl of [
+            'http://localhost/mcp',
+            'https://example.com/mcp?token=test',
+            'https://example.com/other',
+        ]) {
+            const rejected = await tool.handler(
+                { view: 'profile', client: 'gemini', publicMcpUrl },
+                TOOL_OPERATION_CONTEXT,
+            );
+            assert.equal(rejected.isError, true);
+        }
 
         const checked = await tool.handler(
             { view: 'url-check', publicMcpUrl: 'https://example.com' },

@@ -3,7 +3,9 @@
 import { startHttpMcpServer } from '#copilot/mcp/public/adapters/http1';
 import { createMcpProcessConfig } from '#copilot/mcp/public/composition/process-config';
 import { createComposedMcpProcessHost } from '#copilot/mcp/public/composition/process-host';
+import { buildMcpToolWireParityProjection } from '#copilot/mcp/public/protocol/catalog';
 import { MCP_PROTOCOL_MODERN_VERSION } from '#copilot/mcp/public/protocol/version';
+import { buildMcpToolWireDescriptorSnapshot, getCanonicalMcpTools } from '#copilot/mcp/public/registry';
 import { resetMcpAuthRuntimeForTests } from '#copilot/testing/mcp/auth';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import assert from 'node:assert/strict';
@@ -45,7 +47,7 @@ async function postForm(url, body) {
     return payload;
 }
 
-/** @param {import('node:http').Server} server */
+/** @param {import('node:net').Server} server */
 async function closeServer(server) {
     await Promise.race([
         new Promise((resolve, reject) => {
@@ -60,7 +62,7 @@ async function reserveEphemeralPort() {
     const probe = createNetServer();
     await new Promise((resolve, reject) => {
         probe.once('error', reject);
-        probe.listen(0, '127.0.0.1', resolve);
+        probe.listen(0, '127.0.0.1', () => resolve(undefined));
     });
     const address = probe.address();
     assert.ok(address && typeof address === 'object');
@@ -179,6 +181,16 @@ describe('MCP OAuth + modern 2026 shadow', () => {
 
             const tools = await shadow.client.listTools();
             assert.equal(tools.tools.length, 88);
+            const { registry, auth } = shadow.processHost.processConfig;
+            const local = getCanonicalMcpTools({
+                registryPolicy: registry.policy,
+                toolSurfacePolicy: registry.surfacePolicy,
+                authConfig: auth.config,
+            });
+            const snapshot = buildMcpToolWireDescriptorSnapshot(local);
+            const parity = buildMcpToolWireParityProjection(tools.tools, snapshot.toolFingerprints);
+            assert.equal(parity.matches, true, JSON.stringify(parity));
+            assert.equal(parity.matchingToolCount, 88);
             const read = await shadow.client.callTool({ name: 'repo_status', arguments: {} });
             assert.notEqual(read.isError, true);
             const readStructured = /** @type {Record<string, unknown>} */ (read.structuredContent ?? {});

@@ -1032,7 +1032,7 @@ const bulkTasksSchema = z.object({
         'set_priority',
         'set_execute_after',
     ]),
-    params: z.record(z.any()).optional(),
+    params: z.record(z.string(), z.unknown()).optional(),
 });
 
 router.post('/bulk', schemaGuard(bulkTasksSchema), async (req, res) => {

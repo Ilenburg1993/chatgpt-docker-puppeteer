@@ -8,7 +8,7 @@
 import { minimatch } from 'minimatch';
 import { basename, relative, resolve } from 'node:path';
 
-export const IO_GLOB_ENGINE = 'minimatch-v10';
+export const IO_GLOB_ENGINE = 'minimatch-v11';
 
 const MINIMATCH_OPTIONS = Object.freeze({
     dot: true,
@@ -20,7 +20,7 @@ const MINIMATCH_OPTIONS = Object.freeze({
 /**
  * @param {string} value
  */
-function normalizeGlobPath(value) {
+export function normalizeGlobPath(value) {
     return String(value).replace(/\\/gu, '/').replace(/^\.\//u, '');
 }
 
@@ -65,19 +65,6 @@ export function matchesGlobPattern(target, pattern) {
 export function matchesFilter(name, filter) {
     if (!filter) return true;
     return matchesGlobPattern(basename(name), filter);
-}
-
-/**
- * @param {string} pattern
- * @returns {RegExp}
- */
-export function simpleGlobToRegExp(pattern) {
-    const normalizedPattern = normalizeGlobPath(pattern);
-    const compiled = minimatch.makeRe(normalizedPattern, {
-        ...MINIMATCH_OPTIONS,
-        matchBase: !normalizedPattern.includes('/'),
-    });
-    return compiled || /$a/u;
 }
 
 /**

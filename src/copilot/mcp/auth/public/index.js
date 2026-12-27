@@ -69,3 +69,4 @@ export {
     createOAuthReplayCapability,
 } from '../persistence/replay-store.js';
 export { readOAuthReplayStoreConfig } from '../persistence/config.js';
+export { ownerProof } from '../issuer/owner-consent.js';

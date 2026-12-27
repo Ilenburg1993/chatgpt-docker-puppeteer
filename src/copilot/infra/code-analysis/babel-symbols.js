@@ -179,7 +179,7 @@ export function extractBabelFileSymbols(ast) {
                     source: node.source.value,
                     specifiers: node.specifiers.map((specifier) => {
                         if (specifier.type === 'ExportSpecifier') {
-                            return specifier.local.name;
+                            return specifier.local.type === 'Identifier' ? specifier.local.name : specifier.local.value;
                         }
                         if (specifier.type === 'ExportNamespaceSpecifier') {
                             return specifier.exported.type === 'Identifier'

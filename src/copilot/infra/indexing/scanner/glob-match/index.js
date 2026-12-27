@@ -6,5 +6,4 @@ export {
     matchesFilter,
     matchesGlobPattern,
     matchesPlainPathPattern,
-    simpleGlobToRegExp,
 } from './service.js';

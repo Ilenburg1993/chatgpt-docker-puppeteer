@@ -37,10 +37,10 @@ const createMissionSchema = z.object({
     title: z.string().min(1).max(500),
     description: z.string().max(5000).optional(),
     templateId: z.string().min(1).max(200).optional().nullable(),
-    params: z.record(z.any()).optional(),
+    params: z.record(z.string(), z.unknown()).optional(),
     autonomy_mode: AUTONOMY_SCHEMA.optional(),
     autonomyMode: AUTONOMY_SCHEMA.optional(),
-    policy: z.record(z.any()).optional(),
+    policy: z.record(z.string(), z.unknown()).optional(),
 });
 
 const patchMissionSchema = z
@@ -57,7 +57,7 @@ const patchMissionSchema = z
 const updatePolicySchema = z.object({
     autonomy_mode: AUTONOMY_SCHEMA.optional(),
     autonomyMode: AUTONOMY_SCHEMA.optional(),
-    policy: z.record(z.any()).optional(),
+    policy: z.record(z.string(), z.unknown()).optional(),
 });
 
 const feedbackSchema = z.object({
@@ -91,13 +91,9 @@ const proposalsRejectSchema = z
         all: z.boolean().optional(),
         task_ids: z.array(z.string()).max(2000).optional(),
     })
-    ['refine'](
-        (/** @type {{ all?: boolean; task_ids?: unknown[] }} */ value) =>
-            value.all === true || (Array.isArray(value.task_ids) && value.task_ids.length > 0),
-        {
-            message: 'Body inválido: forneça {all:true} ou {task_ids:[...]}',
-        },
-    );
+    ['refine']((value) => value.all === true || (Array.isArray(value.task_ids) && value.task_ids.length > 0), {
+        message: 'Body inválido: forneça {all:true} ou {task_ids:[...]}',
+    });
 
 function _asUpper(/** @type {any} */ value) {
     return value ? String(value).toUpperCase().trim() : null;

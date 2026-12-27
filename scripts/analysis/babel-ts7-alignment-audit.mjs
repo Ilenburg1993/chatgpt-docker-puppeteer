@@ -17,7 +17,7 @@ import { performance } from 'node:perf_hooks';
 import { parseArgs } from 'node:util';
 
 import { parse as babelParse } from '@babel/parser';
-import { API as TypeScriptNativeAPI } from 'typescript/unstable/sync';
+import { API as TypeScriptNativeAPI } from 'typescript/sync';
 import { globSync } from 'glob';
 
 import {
@@ -162,9 +162,11 @@ function auditTs7() {
     const started = performance.now();
     try {
         const openProjects = CANONICAL_TS7_CONFIGS.map((config) => path.join(ROOT, config));
-        const snapshot = api.updateSnapshot({ openProjects });
+        const snapshot = api.createSnapshot({ openProjects });
         try {
-            const projects = snapshot.getProjects().map((project) => {
+            const projects = openProjects.map((configFileName) => {
+                const project = snapshot.getConfiguredProject(configFileName);
+                if (!project) throw new Error(`TypeScript 7 did not load ${configFileName}`);
                 const program = project.program;
                 const diagnostics = {
                     config: program.getConfigFileParsingDiagnostics().length,
@@ -174,8 +176,8 @@ function auditTs7() {
                     global: program.getGlobalDiagnostics().length,
                 };
                 return {
-                    config: path.relative(ROOT, project.configFileName).replace(/\\/gu, '/'),
-                    roots: project.rootFiles.length,
+                    config: path.relative(ROOT, configFileName).replace(/\\/gu, '/'),
+                    roots: program.getRootFileNames().length,
                     sourceFiles: program.getSourceFileNames().length,
                     diagnostics,
                     diagnosticTotal: Object.values(diagnostics).reduce((sum, count) => sum + count, 0),
@@ -255,9 +257,7 @@ if (values.json) {
     );
     console.log(`direct transform/preset packages=${forbiddenDirect.length}`);
     if (ts7) {
-        console.log(
-            `ts7=${report.runtime.typescript} diagnostics=${ts7.diagnosticTotal} duration=${ts7.durationMs}ms`,
-        );
+        console.log(`ts7=${report.runtime.typescript} diagnostics=${ts7.diagnosticTotal} duration=${ts7.durationMs}ms`);
         for (const project of ts7.projects) {
             console.log(
                 `  ${project.config}: roots=${project.roots} sources=${project.sourceFiles} diagnostics=${project.diagnosticTotal}`,

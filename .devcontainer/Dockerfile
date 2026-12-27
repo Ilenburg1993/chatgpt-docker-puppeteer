@@ -89,7 +89,7 @@ FROM ${BASE_IMAGE}
 # - Curated tools that are too stale in Debian should be pinned explicitly.
 # - Keep these values in sync with upstream stable releases when refreshing the image.
 # ---------------------------------------------------------------------------
-ARG NPM_VERSION=12.0.2
+ARG NPM_VERSION=12.2.3
 ARG DEVCONTAINER_CLI_VERSION=0.86.1
 ARG GH_VERSION=2.92.0
 ARG ACTIONLINT_VERSION=1.7.12

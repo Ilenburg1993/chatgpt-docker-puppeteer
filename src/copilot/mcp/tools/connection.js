@@ -1,6 +1,6 @@
 // @ts-check
 /**
- * ChatGPT / Claude connection MCP wire tools.
+ * ChatGPT / Claude / Gemini connection MCP wire tools.
  *
  * Local connector/readiness projections share one least-authority owner. OAuth issuer probing remains a separate
  * fixed-external tool so local readiness never inherits network authority.
@@ -15,6 +15,7 @@ import {
     readChatGptConnectorCurrentUrlStatus,
     readChatGptConnectorProfileReport,
     readClaudeConnectorProfileReport,
+    readGeminiConnectorProfileReport,
     readMcpConnectionAuthProfile,
     readMcpConnectionReadiness,
     requireMcpToolConnectionConfig,
@@ -35,13 +36,16 @@ export const connectionTools = [
         name: 'mcp_connection_readiness',
         title: 'MCP connection readiness',
         description:
-            'Read one local connector projection: readiness, ChatGPT/Claude profile, URL validation, current URL state, or OAuth auth profile. Does not perform external probes.',
+            'Read one local connector projection: readiness, ChatGPT/Claude/Gemini profile, URL validation, current URL state, or OAuth auth profile. Does not perform external probes.',
         inputSchema: {
             view: z
                 .enum(['readiness', 'profile', 'url-check', 'current-url', 'auth-profile'])
                 .optional()
                 ['describe']('Local connection projection. Default: readiness.'),
-            client: z.enum(['chatgpt', 'claude']).optional()['describe']('view=profile only. Default: chatgpt.'),
+            client: z
+                .enum(['chatgpt', 'claude', 'gemini'])
+                .optional()
+                ['describe']('view=profile only. Default: chatgpt.'),
             publicMcpUrl: z
                 .string()
                 .max(MAX_URL_LENGTH)
@@ -65,6 +69,14 @@ export const connectionTools = [
                     });
                 }
                 const input = publicMcpUrl === undefined ? {} : { publicMcpUrl };
+                if (client === 'gemini') {
+                    const report = readGeminiConnectorProfileReport(input, config);
+                    if (!report.success)
+                        return errorResult(report.reason ?? 'Invalid Gemini URL.', {
+                            code: 'ERR_CONNECTION_URL_INVALID',
+                        });
+                    return okResult(report);
+                }
                 return okResult(
                     (client ?? 'chatgpt') === 'claude'
                         ? readClaudeConnectorProfileReport(input, config)

@@ -23,6 +23,7 @@ import { buildConfiguredClientSessionFsConfig, getConfiguredSessionIdleTimeoutSe
  * @typedef {Partial<CopilotClientOptions> & {
  *     cliPath?: string;
  *     cliArgs?: string[];
+ *     enableRemoteSessions?: boolean;
  *     cwd?: string;
  *     cliUrl?: string;
  *     useStdio?: boolean;
@@ -142,7 +143,10 @@ function normalizeCliSpawnEnv(env) {
  */
 function buildRuntimeConnectionFromCompatOptions(opts) {
     const cliPath = opts.cliPath;
-    const cliArgs = opts.cliArgs;
+    const cliArgs =
+        opts.enableRemoteSessions && !opts.cliArgs?.includes('--remote')
+            ? [...(opts.cliArgs ?? []), '--remote']
+            : opts.cliArgs;
     const connectionToken = opts.connectionToken;
 
     if (opts.cliUrl) {
@@ -176,6 +180,7 @@ function normalizeClientOptionsForSdk10(opts) {
     const {
         cliPath: _cliPath,
         cliArgs: _cliArgs,
+        enableRemoteSessions: _enableRemoteSessions,
         cwd,
         cliUrl: _cliUrl,
         useStdio: _useStdio,
@@ -188,6 +193,7 @@ function normalizeClientOptionsForSdk10(opts) {
     } = opts;
     void _cliPath;
     void _cliArgs;
+    void _enableRemoteSessions;
     void _cliUrl;
     void _useStdio;
     void _isChildProcess;

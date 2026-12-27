@@ -4,8 +4,8 @@
  */
 
 import assert from 'node:assert/strict';
-import { createHash, randomBytes } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer as createNetServer } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -249,7 +249,13 @@ describe('copilot MCP ChatGPT connection profile', () => {
         assert.equal(accepted.method, 'static-bearer');
     });
 
-    it('persists OAuth refresh-token rotation by hash across a logical restart', async () => {
+    it.each([
+        ['https://chatgpt.com', 'http://127.0.0.1/callback', 'openid repo:read repo:write repo:validate repo:admin'],
+        ['https://gemini.google.com', 'https://oauth-redirect.googleusercontent.com/r/aurelin-test', undefined],
+        ['https://gemini.google.com', 'https://oauth-redirect.googleusercontent.com/r/readonly', 'repo:read'],
+        ['https://gemini.google.com', 'https://oauth-redirect.googleusercontent.com/r/par', undefined],
+        ['https://gemini.google.com', 'https://oauth-redirect-sandbox.googleusercontent.com/a/aurelin-test', '   '],
+    ])('preserves scopes and rotates tokens after restart for %s %s', async (origin, redirectUri, requestedScope) => {
         const tempDir = await mkdtemp(path.join(os.tmpdir(), 'copilot-mcp-oauth-'));
         const oldEnv = snapshotEnv([
             'COPILOT_MCP_AUTH_MODE',
@@ -271,13 +277,16 @@ describe('copilot MCP ChatGPT connection profile', () => {
             const resource = `http://127.0.0.1:${port}`;
             process.env['COPILOT_MCP_AUTH_MODE'] = 'oauth';
             process.env['COPILOT_MCP_AUTH_ENFORCEMENT'] = 'all';
-            process.env['COPILOT_MCP_PUBLIC_URL'] = `${resource}/mcp`;
+            const issuer = origin === 'https://gemini.google.com' ? 'https://issuer.example.org' : resource;
+            const key = randomBytes(32);
+            await writeFile(path.join(tempDir, 'oauth-clients.json.owner.key'), key.toString('hex'), { mode: 0o600 });
+            process.env['COPILOT_MCP_PUBLIC_URL'] = `${issuer}/mcp`;
             process.env['COPILOT_MCP_CLOUDFLARE_PUBLIC_URL'] = 'https://mcp.aurelin.org/mcp';
             process.env['COPILOT_MCP_DEV_OAUTH_KEY_FILE'] = path.join(tempDir, 'oauth-key.pem');
             process.env['COPILOT_MCP_DEV_OAUTH_REFRESH_TOKEN_FILE'] = path.join(tempDir, 'refresh-tokens.json');
             process.env['COPILOT_MCP_DEV_OAUTH_CLIENT_FILE'] = path.join(tempDir, 'oauth-clients.json');
             process.env['COPILOT_MCP_AUDIT_FILE'] = path.join(tempDir, 'audit.jsonl');
-            process.env['COPILOT_MCP_ALLOWED_ORIGINS'] = 'https://chatgpt.com,http://127.0.0.1';
+            delete process.env['COPILOT_MCP_ALLOWED_ORIGINS'];
             processHost = createComposedMcpProcessHost({
                 hostId: `mcp-connection-profile-oauth-${randomBytes(6).toString('hex')}`,
                 env: process.env,
@@ -296,18 +305,23 @@ describe('copilot MCP ChatGPT connection profile', () => {
             const preflight = await fetch(`${resource}/.well-known/oauth-authorization-server`, {
                 method: 'OPTIONS',
                 headers: {
-                    origin: 'https://chatgpt.com',
+                    origin,
                     'access-control-request-method': 'GET',
                 },
             });
             assert.equal(preflight.status, 204);
-            assert.equal(preflight.headers.get('access-control-allow-origin'), 'https://chatgpt.com');
+            assert.equal(preflight.headers.get('access-control-allow-origin'), origin);
             assert.match(String(preflight.headers.get('access-control-allow-headers') ?? ''), /authorization/u);
 
-            const registered = await postJson(`${resource}/oauth/register`, {
-                client_name: 'Unit Test Client',
-                redirect_uris: ['http://127.0.0.1/callback'],
-            });
+            const registered = await postJson(
+                `${resource}/oauth/register`,
+                {
+                    client_name: 'Unit Test Client',
+                    redirect_uris: [redirectUri],
+                    token_endpoint_auth_method: 'none',
+                },
+                origin,
+            );
             const clientId = String(registered['client_id']);
             assert.match(clientId, /^mcp_dev_/u);
             const clientStoreText = await readFile(process.env['COPILOT_MCP_DEV_OAUTH_CLIENT_FILE'], 'utf8');
@@ -332,26 +346,78 @@ describe('copilot MCP ChatGPT connection profile', () => {
             const authorize = new URL(`${resource}/oauth/authorize`);
             authorize.searchParams.set('response_type', 'code');
             authorize.searchParams.set('client_id', clientId);
-            authorize.searchParams.set('redirect_uri', 'http://127.0.0.1/callback');
-            authorize.searchParams.set('scope', 'openid repo:read repo:write repo:validate repo:admin');
-            authorize.searchParams.set('resource', resource);
+            authorize.searchParams.set('redirect_uri', redirectUri);
+            if (requestedScope !== undefined) authorize.searchParams.set('scope', requestedScope);
+            const expectedScope = requestedScope?.trim() || 'repo:read repo:write repo:validate repo:admin';
+            authorize.searchParams.set('resource', issuer);
             authorize.searchParams.set('code_challenge', codeChallenge);
             authorize.searchParams.set('code_challenge_method', 'S256');
-            const authorizationResponse = await fetch(authorize, { redirect: 'manual' });
+            if (redirectUri.endsWith('/par')) {
+                const par = await postForm(resource + '/oauth/par', Object.fromEntries(authorize.searchParams), origin);
+                authorize.search = new URLSearchParams({
+                    client_id: clientId,
+                    request_uri: String(par['request_uri']),
+                }).toString();
+            }
+            let authorizationResponse = await fetch(authorize, { redirect: 'manual' });
+            if (issuer !== resource) {
+                assert.equal(authorizationResponse.status, 200);
+                assert.equal(authorizationResponse.headers.has('location'), false);
+                const ticket = authorizationResponse.headers.get('x-aurelin-ticket');
+                assert.ok(ticket);
+                const html = await authorizationResponse.text();
+                assert.ok(html.includes(expectedScope) && html.includes(redirectUri) && html.includes(clientId));
+                const proof = createHmac('sha256', key)
+                    .update('aurelin-consent-v1:' + ticket)
+                    .digest('hex')
+                    .slice(0, 32);
+                const submit = (requestOrigin = issuer, code = proof) =>
+                    fetch(resource + '/oauth/authorize', {
+                        method: 'POST',
+                        redirect: 'manual',
+                        headers: { origin: requestOrigin },
+                        body: new URLSearchParams({ ticket, proof: code, decision: 'approve', scope: 'repo:admin' }),
+                    });
+                assert.equal((await submit(origin)).status, 403);
+                authorizationResponse = await submit();
+                assert.equal((await submit()).status, 403);
+                if (!redirectUri.endsWith('/par')) {
+                    for (const decision of ['deny', 'approve']) {
+                        const fresh = await fetch(authorize, { redirect: 'manual' });
+                        const next = fresh.headers.get('x-aurelin-ticket');
+                        assert.ok(next && next !== ticket);
+                        const invalid = await fetch(resource + '/oauth/authorize', {
+                            method: 'POST',
+                            redirect: 'manual',
+                            headers: { origin: issuer },
+                            body: new URLSearchParams({ ticket: next, proof, decision }),
+                        });
+                        assert.equal(invalid.status, 403);
+                        assert.equal(invalid.headers.has('location'), false);
+                    }
+                }
+            }
             assert.equal(authorizationResponse.status, 302);
             const location = authorizationResponse.headers.get('location');
             assert.ok(location);
+            assert.equal(new URL(location).origin, new URL(redirectUri).origin);
+            assert.equal(new URL(location).pathname, new URL(redirectUri).pathname);
             const code = new URL(location).searchParams.get('code');
             assert.ok(code);
 
-            const tokenSet = await postForm(`${resource}/oauth/token`, {
-                grant_type: 'authorization_code',
-                client_id: clientId,
-                redirect_uri: 'http://127.0.0.1/callback',
-                code,
-                code_verifier: codeVerifier,
-                resource,
-            });
+            const tokenSet = await postForm(
+                `${resource}/oauth/token`,
+                {
+                    grant_type: 'authorization_code',
+                    client_id: clientId,
+                    redirect_uri: redirectUri,
+                    code,
+                    code_verifier: codeVerifier,
+                    resource: issuer,
+                },
+                origin,
+            );
+            assert.equal(tokenSet['scope'], expectedScope);
             const refreshToken = String(tokenSet['refresh_token']);
             assert.match(refreshToken, /^rt_/u);
             const storeText = await readFile(process.env['COPILOT_MCP_DEV_OAUTH_REFRESH_TOKEN_FILE'], 'utf8');
@@ -376,12 +442,17 @@ describe('copilot MCP ChatGPT connection profile', () => {
                 processConfig: processHost.processConfig,
             });
 
-            const refreshed = await postForm(`${resource}/oauth/token`, {
-                grant_type: 'refresh_token',
-                client_id: clientId,
-                refresh_token: refreshToken,
-                resource,
-            });
+            const refreshed = await postForm(
+                `${resource}/oauth/token`,
+                {
+                    grant_type: 'refresh_token',
+                    client_id: clientId,
+                    refresh_token: refreshToken,
+                    resource: issuer,
+                },
+                origin,
+            );
+            assert.equal(refreshed['scope'], expectedScope);
             assert.equal(typeof refreshed['access_token'], 'string');
             assert.match(String(refreshed['refresh_token']), /^rt_/u);
             assert.notEqual(refreshed['refresh_token'], refreshToken);
@@ -389,7 +460,7 @@ describe('copilot MCP ChatGPT connection profile', () => {
 
             const revokeResponse = await fetch(`${resource}/oauth/revoke`, {
                 method: 'POST',
-                headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'https://chatgpt.com' },
+                headers: { 'content-type': 'application/x-www-form-urlencoded', origin },
                 body: new URLSearchParams({
                     token: rotatedRefreshToken,
                     token_type_hint: 'refresh_token',
@@ -406,12 +477,12 @@ describe('copilot MCP ChatGPT connection profile', () => {
             assert.equal(refreshStoreAfterRevoke.revokedRefreshTokenFamilies.length, 1);
             const revokedRefreshResponse = await fetch(`${resource}/oauth/token`, {
                 method: 'POST',
-                headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'https://chatgpt.com' },
+                headers: { 'content-type': 'application/x-www-form-urlencoded', origin },
                 body: new URLSearchParams({
                     grant_type: 'refresh_token',
                     client_id: clientId,
                     refresh_token: rotatedRefreshToken,
-                    resource,
+                    resource: issuer,
                 }),
             });
             assert.equal(revokedRefreshResponse.status, 400);
@@ -422,7 +493,7 @@ describe('copilot MCP ChatGPT connection profile', () => {
                 maxEvents: 5000,
             });
             assert.ok(compatibility.oauth.clientActivity.bySource.dcr > 0);
-            assert.ok(compatibility.oauth.clientActivity.byResolution['dynamic-registration'] > 0);
+            assert.ok((compatibility.oauth.clientActivity.byResolution['dynamic-registration'] ?? 0) > 0);
             assert.ok(compatibility.oauth.grants.byGrantType.authorization_code > 0);
             assert.ok(compatibility.oauth.grants.byGrantType.refresh_token > 0);
             assert.ok(compatibility.oauth.grants.byClientSource.dcr > 0);
@@ -506,8 +577,10 @@ describe('copilot MCP ChatGPT connection profile', () => {
                 const cleanup = /** @type {Record<string, unknown>} */ (cimd['cleanup']);
                 assert.equal(cleanup['ok'], true);
 
+                /** @type {typeof baseline} */
                 const persistence = await processHost.authRuntime.issuerRuntime.readPersistenceStatus();
                 assert.equal(persistence.tokenCount, baseline.tokenCount);
+                /** @type {string} */
                 const persistedText = await readFile(process.env['COPILOT_MCP_DEV_OAUTH_REFRESH_TOKEN_FILE'], 'utf8');
                 const persisted = JSON.parse(persistedText);
                 assert.equal(persisted.tokens.length, 0);
@@ -516,7 +589,10 @@ describe('copilot MCP ChatGPT connection profile', () => {
                 assert.ok(persisted.revokedRefreshTokenFamilies.length >= iteration);
                 assert.ok(
                     persisted.revokedRefreshTokenFamilies.every(
-                        (record) =>
+                        (/** @type {unknown} */ record) =>
+                            record !== null &&
+                            typeof record === 'object' &&
+                            'expiresAt' in record &&
                             Number(record.expiresAt) > Date.now() &&
                             Number(record.expiresAt) <= Date.now() + 30 * 24 * 60 * 60 * 1000 + 5_000,
                     ),
@@ -647,7 +723,7 @@ describe('copilot MCP ChatGPT connection profile', () => {
             assert.ok(compatibility.oauth.clientActivity.bySource.cimd >= 3);
             assert.ok(compatibility.oauth.clientActivity.byHostClass.claude > 0);
             assert.ok(compatibility.oauth.clientActivity.byHostClass.chatgpt >= 2);
-            assert.ok(compatibility.oauth.clientActivity.byResolution['trusted-fallback'] >= 3);
+            assert.ok((compatibility.oauth.clientActivity.byResolution['trusted-fallback'] ?? 0) >= 3);
             const auditText = await readFile(process.env['COPILOT_MCP_AUDIT_FILE'], 'utf8');
             assert.equal(auditText.includes('https://claude.ai/oauth/mcp-oauth-client-metadata'), false);
             assert.equal(auditText.includes('https://chatgpt.com/oauth/unit_test/client.json'), false);
@@ -707,10 +783,10 @@ function hashRefreshTokenForTest(token) {
  * @param {Record<string, unknown>} body
  * @returns {Promise<Record<string, unknown>>}
  */
-async function postJson(url, body) {
+async function postJson(url, body, origin = 'https://chatgpt.com') {
     const response = await fetch(url, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', origin: 'https://chatgpt.com' },
+        headers: { 'content-type': 'application/json', origin },
         body: JSON.stringify(body),
     });
     const text = await response.text();
@@ -723,10 +799,10 @@ async function postJson(url, body) {
  * @param {Record<string, string>} body
  * @returns {Promise<Record<string, unknown>>}
  */
-async function postForm(url, body) {
+async function postForm(url, body, origin = 'https://chatgpt.com') {
     const response = await fetch(url, {
         method: 'POST',
-        headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'https://chatgpt.com' },
+        headers: { 'content-type': 'application/x-www-form-urlencoded', origin },
         body: new URLSearchParams(body),
     });
     const text = await response.text();
