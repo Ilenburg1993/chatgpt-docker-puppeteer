@@ -10,6 +10,8 @@
 
 import { normalizeStoredCatalogSnapshot } from './json-catalog-store.js';
 
+import { catalogConflictKey } from './sqlite-keys.js';
+
 const DEFAULT_ROUTE_PROFILE = 'default';
 const DEFAULT_ACCOUNT_SCOPE = 'default';
 const DEFAULT_POLICY_PROFILE = 'default';
@@ -122,11 +124,7 @@ function snapshotParityKeys(snapshot) {
         projections: snapshot.projections.map(modelRouteKey),
         importRuns: snapshot.importRuns.map((row) => optionalString(row['runId']) ?? 'unknown-run'),
         rawPayloadRefs: snapshot.rawPayloadRefs.map((row) => optionalString(row['rawPayloadRef']) ?? 'unknown-payload'),
-        conflicts: snapshot.conflicts.map(
-            (row) =>
-                optionalString(row['conflictKey']) ??
-                [modelRouteKey(row), optionalString(row['fieldPath']) ?? 'field'].join(':'),
-        ),
+        conflicts: snapshot.conflicts.map(catalogConflictKey),
         modelEligibilityRuns: snapshot.modelEligibilityRuns.map((row) => optionalString(row['runId']) ?? 'unknown-run'),
         modelEligibilityDecisions: snapshot.modelEligibilityDecisions.map(eligibilityDecisionKey),
     };

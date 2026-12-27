@@ -26,6 +26,7 @@ import { MODEL_GATEWAY_CATALOG_SCHEMA_VERSION } from './contracts.js';
 import { normalizeStoredCatalogSnapshot } from './json-catalog-store.js';
 import { toOpenAIModelCatalogList } from './openai-schema.js';
 import { parseModelGatewayRefreshLogText, summarizeModelGatewayRefreshLogEvents } from './refresh-logs.js';
+import { idOr, catalogConflictKey } from './sqlite-keys.js';
 import { applyModelGatewayOperationalRetention } from './sqlite-operational-retention.js';
 import { initializeModelGatewaySqliteSchema, readModelGatewaySqliteUserVersion } from './sqlite-schema-migration.js';
 
@@ -276,22 +277,6 @@ function eligibilityDecisionKey(row) {
         selectorKind(row),
         selectorSyntax(row),
     ].join(':');
-}
-
-/**
- * @param {Record<string, unknown>} row
- * @param {string} fallback
- * @returns {string}
- */
-function idOr(row, fallback) {
-    return (
-        optionalString(row['id']) ??
-        optionalString(row['evidenceId']) ??
-        optionalString(row['runId']) ??
-        optionalString(row['rawPayloadRef']) ??
-        optionalString(row['accountOverlayId']) ??
-        fallback
-    );
 }
 
 /**
@@ -3805,7 +3790,7 @@ export class SqliteModelGatewayCatalogStore {
             const projectionKey = optionalString(row['projectionKey']) ?? 'unknown';
             const fieldPath = optionalString(row['fieldPath']) ?? 'unknown';
             insert.run(
-                idOr(row, `${projectionKey}:${fieldPath}:${optionalString(row['selectedEvidenceId']) ?? 'selected'}`),
+                catalogConflictKey(row),
                 projectionKey,
                 fieldPath,
                 generatedAtMs,

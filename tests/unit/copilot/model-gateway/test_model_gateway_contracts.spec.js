@@ -104,6 +104,7 @@ import {
     clearByokProviderModelHealth,
     collectModelGatewaySecretAuditEnvValues,
     compareModelGatewayCatalogSnapshotParity,
+    compareModelGatewayCatalogSnapshotToStructuralParityProjection,
     compareModelGatewaySelectionAudits,
     compareModelGatewaySelectionDecisionTraces,
     createAnthropicDocsModelsImporter,
@@ -7996,6 +7997,10 @@ describe('model-gateway foundation', () => {
             });
 
             await jsonStore.writeSnapshot({
+                conflicts: [
+                    { projectionKey: 'provider:model:default', fieldPath: 'displayName', selectedEvidenceId: 'one' },
+                    { projectionKey: 'provider:model:default', fieldPath: 'displayName', selectedEvidenceId: 'two' },
+                ],
                 source: 'json-source',
                 projections: [projection],
                 routeOptions: [route],
@@ -8014,6 +8019,19 @@ describe('model-gateway foundation', () => {
                 sqliteStore,
             });
             const jsonAfter = await jsonStore.readSnapshot();
+            const storedKeys = await sqliteStore.readCatalogStructuralParityProjection();
+            assert.deepEqual(storedKeys.keys['conflicts']?.sort(), [
+                'provider:model:default:displayName:one',
+                'provider:model:default:displayName:two',
+            ]);
+            assert.equal(compareModelGatewayCatalogSnapshotToStructuralParityProjection(jsonAfter, storedKeys).ok, true);
+            const changed = normalizeStoredCatalogSnapshot({
+                ...jsonAfter,
+                conflicts: jsonAfter.conflicts.map((row) => ({ ...row, selectedEvidenceId: 'different' })),
+            });
+            const conflictMismatch = compareModelGatewayCatalogSnapshotToStructuralParityProjection(changed, storedKeys);
+            assert.equal(conflictMismatch.ok, false);
+            assert.deepEqual(conflictMismatch.keyMismatches.map((item) => item.field), ['conflicts']);
             const sqliteSummary = summarizeModelGatewayCatalogSnapshot(mirrored.sqliteSnapshot);
 
             assert.equal(mirrored.sourceSnapshot.source, 'json-source');
