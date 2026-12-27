@@ -620,3 +620,13 @@ Em uma instalação nova, gere uma vez a chave local conforme o README do MCP. O
 - [x] Preflight da origem do Gemini em /mcp e /oauth/register com HTTP 204 e origem exata reconhecida. Cliente de teste no endpoint público com retorno Google simulado, sem navegar ao Google. Registro 201, aprovação local exigida antes do redirecionamento, quatro escopos por omissão, rotação e revogação bem-sucedidas. A tentativa de renovar após revogação recebeu HTTP 400. O registro de teste fica sujeito ao TTL do cadastro.
 - [x] Manter a dependência picomatch restrita ao compilador diagnóstico do scanner. A superfície de produção usa minimatch 11. Contratos de custo e arquitetura aprovados.
 - [ ] A confirmação no aplicativo Gemini permanece separada. O teste sintético não verifica elegibilidade regional, interface da conta, catálogo efetivamente exibido pelo Google ou limites de execução do cliente.
+
+### 11.9 Estado opaco do Gemini e envio do formulário
+
+Em 26/12 o navegador chegou à autorização com um cadastro dinâmico Google e recebeu erro de validação de state. A captura não revela o comprimento nem o conteúdo. Reproduzimos o erro anterior com 513 caracteres. A primeira simulação de 40 caracteres não cobria essa condição.
+
+- [x] Aceitar até 12 KiB após codificação de state na autorização e no PAR. Limitar a URL de autorização a 16 KiB, mantendo o limite de 4 KiB nas demais rotas. Recusar controles, duplicação e excesso sem devolver código.
+- [x] Corrigir o envio da confirmação. Chromium com no-referrer enviava origem nula. Com strict-origin envia somente a origem, sem parâmetros de consulta. O servidor continua exigindo a origem configurada e a confirmação de uso único.
+- [x] Aprovar 24 testes focados, TypeScript estrito do Copilot, ESLint e Prettier nos arquivos alterados. Reiniciar o serviço QUIC e confirmar paridade pública de 88/88.
+- [x] Usar Chromium no endpoint HTTPS publicado com DCR de teste, PKCE, resource explícito, retorno Google simulado e 8.167 caracteres de estado. Interceptar o retorno antes de navegar ao Google, comparar o estado integral, trocar o código, renovar e revogar. A renovação posterior falhou como esperado.
+- [ ] Iniciar nova tentativa na interface real do Gemini. Não reutilizar URLs de autorização nem compartilhar state, códigos ou tokens.

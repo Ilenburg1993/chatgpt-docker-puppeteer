@@ -352,6 +352,28 @@ describe('copilot MCP ChatGPT connection profile', () => {
             authorize.searchParams.set('resource', issuer);
             authorize.searchParams.set('code_challenge', codeChallenge);
             authorize.searchParams.set('code_challenge_method', 'S256');
+            const state = redirectUri.endsWith('/par') ? 'p'.repeat(12288) : ' +/=%&'.padEnd(4096, 'g');
+            authorize.searchParams.set('state', state);
+            if (redirectUri.endsWith('/readonly')) {
+                for (const invalid of ['x'.repeat(12289), '+'.repeat(4097), 'abc\r\nxyz']) {
+                    const bad = new URL(authorize);
+                    bad.searchParams.set('state', invalid);
+                    const rejected = await fetch(bad, { redirect: 'manual' });
+                    assert.equal(rejected.status, 400);
+                    assert.equal(rejected.headers.has('location'), false);
+                    assert.equal(rejected.headers.has('x-aurelin-ticket'), false);
+                }
+                const duplicate = new URL(authorize);
+                duplicate.searchParams.append('state', 'other');
+                assert.equal((await fetch(duplicate, { redirect: 'manual' })).status, 400);
+                const badPar = new URLSearchParams(authorize.searchParams);
+                badPar.set('state', 'x'.repeat(12289));
+                assert.equal(
+                    (await fetch(resource + '/oauth/par', { method: 'POST', headers: { origin }, body: badPar }))
+                        .status,
+                    400,
+                );
+            }
             if (redirectUri.endsWith('/par')) {
                 const par = await postForm(resource + '/oauth/par', Object.fromEntries(authorize.searchParams), origin);
                 authorize.search = new URLSearchParams({
@@ -362,10 +384,12 @@ describe('copilot MCP ChatGPT connection profile', () => {
             let authorizationResponse = await fetch(authorize, { redirect: 'manual' });
             if (issuer !== resource) {
                 assert.equal(authorizationResponse.status, 200);
+                assert.equal(authorizationResponse.headers.get('referrer-policy'), 'strict-origin');
                 assert.equal(authorizationResponse.headers.has('location'), false);
                 const ticket = authorizationResponse.headers.get('x-aurelin-ticket');
                 assert.ok(ticket);
                 const html = await authorizationResponse.text();
+                assert.equal(html.includes(state), false);
                 assert.ok(html.includes(expectedScope) && html.includes(redirectUri) && html.includes(clientId));
                 const proof = createHmac('sha256', key)
                     .update('aurelin-consent-v1:' + ticket)
@@ -400,6 +424,7 @@ describe('copilot MCP ChatGPT connection profile', () => {
             assert.equal(authorizationResponse.status, 302);
             const location = authorizationResponse.headers.get('location');
             assert.ok(location);
+            assert.deepEqual(new URL(location).searchParams.getAll('state'), [state]);
             assert.equal(new URL(location).origin, new URL(redirectUri).origin);
             assert.equal(new URL(location).pathname, new URL(redirectUri).pathname);
             const code = new URL(location).searchParams.get('code');

@@ -52,7 +52,8 @@ export function createOwnerConsent(clientFile) {
             res.writeHead(200, {
                 'content-type': 'text/html; charset=utf-8',
                 'cache-control': 'no-store',
-                'referrer-policy': 'no-referrer',
+                // A no-referrer form navigation can send Origin: null. Expose only the origin, never the OAuth query.
+                'referrer-policy': 'strict-origin',
                 'x-frame-options': 'DENY',
                 'content-security-policy': "default-src 'none'; base-uri 'none'; frame-ancestors 'none'",
                 'x-aurelin-ticket': ticket,

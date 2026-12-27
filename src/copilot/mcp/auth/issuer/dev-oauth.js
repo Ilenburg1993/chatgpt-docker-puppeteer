@@ -70,7 +70,8 @@ const MAX_REDIRECT_URIS_PER_CLIENT = 10;
 const MAX_CLIENT_METADATA_RESPONSE_BYTES = 64 * 1024;
 const MAX_SCOPE_TOKENS = 50;
 const MAX_SCOPE_TOKEN_LENGTH = 256;
-const MAX_STATE_LENGTH = 512;
+// Bound the escaped callback value, leaving space for the redirect URI, code and issuer.
+const MAX_ENCODED_STATE_BYTES = 12 * 1024;
 const MAX_NONCE_LENGTH = 512;
 const MAX_CLIENT_ID_LENGTH = 2048;
 const MAX_REDIRECT_URI_LENGTH = 2048;
@@ -941,7 +942,7 @@ export function createDevOAuthRuntime(options = {}) {
         const resource = resourceParam || config.resource;
         const dpopJkt = boundedBodyParam(body, 'dpop_jkt', MAX_DPOP_JKT_LENGTH);
         const scopeResult = normalizeScope(String(body['scope'] ?? ''), config);
-        const stateResult = normalizeAuthorizationResponseParameter(String(body['state'] ?? ''), MAX_STATE_LENGTH);
+        const stateResult = normalizeAuthorizationState(String(body['state'] ?? ''));
         const nonceResult = normalizeAuthorizationResponseParameter(String(body['nonce'] ?? ''), MAX_NONCE_LENGTH);
 
         const errors = [];
@@ -1103,6 +1104,10 @@ export function createDevOAuthRuntime(options = {}) {
             return;
         }
         const params = approved ?? (pushed ? new URLSearchParams(pushed.params) : url.searchParams);
+        if (params.getAll('state').length > 1) {
+            writeJson(res, 400, { error: 'invalid_request', error_description: 'Duplicate state parameter.' });
+            return;
+        }
         if (params.getAll('scope').length > 1) {
             writeJson(res, 400, { error: 'invalid_scope' });
             return;
@@ -1116,14 +1121,14 @@ export function createDevOAuthRuntime(options = {}) {
         const resource = resourceParam || config.resource;
         const dpopJkt = boundedSearchParam(params, 'dpop_jkt', MAX_DPOP_JKT_LENGTH);
         const scopeResult = normalizeScope(params.get('scope'), config);
-        const stateResult = normalizeAuthorizationResponseParameter(params.get('state'), MAX_STATE_LENGTH);
+        const stateResult = normalizeAuthorizationState(params.get('state'));
         const nonceResult = normalizeAuthorizationResponseParameter(params.get('nonce'), MAX_NONCE_LENGTH);
 
         if (!stateResult.ok || !nonceResult.ok) {
             writeJson(res, 400, {
                 error: 'invalid_request',
                 error_description: !stateResult.ok
-                    ? 'state is invalid or too large.'
+                    ? `state contains control characters or exceeds ${MAX_ENCODED_STATE_BYTES} encoded bytes.`
                     : 'nonce is invalid or too large.',
             });
             return;
@@ -3586,6 +3591,20 @@ export function createDevOAuthRuntime(options = {}) {
         const value = url.searchParams.get(name) ?? '';
         if (value.length > maxLength || hasControlCharacters(value)) return '';
         return value;
+    }
+
+    /** Preserve opaque state without trimming or double decoding. URLSearchParams serializes to ASCII.
+     * @param {string | null} value
+     */
+    function normalizeAuthorizationState(value) {
+        const result = normalizeAuthorizationResponseParameter(value, MAX_ENCODED_STATE_BYTES);
+        if (
+            !result.ok ||
+            new URLSearchParams({ state: result.value }).toString().length > MAX_ENCODED_STATE_BYTES + 'state='.length
+        ) {
+            return { ok: false, value: '' };
+        }
+        return result;
     }
 
     /**

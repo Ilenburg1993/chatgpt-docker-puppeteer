@@ -38,7 +38,8 @@ export function buildRequestUrl(req, options, proxyPolicy) {
 /** @param {string} value */
 export function normalizeRequestTarget(value) {
     const target = String(value ?? '/').trim() || '/';
-    if (target.length > MAX_REQUEST_TARGET_LENGTH) throw new Error('Request target is too long.');
+    const limit = target.startsWith('/oauth/authorize?') ? 16 * 1024 : MAX_REQUEST_TARGET_LENGTH;
+    if (target.length > limit) throw new Error('Request target is too long.');
     if (target.includes('\0') || /[\r\n]/u.test(target)) throw new Error('Invalid request target.');
     if (target === '*') return '/';
     if (/^[A-Za-z][A-Za-z0-9+.-]*:/u.test(target)) throw new Error('Absolute-form request targets are not accepted.');
