@@ -12,10 +12,10 @@ export const MCP_COMPATIBILITY_RETIREMENT_POLICY_VERSION = 1;
 export const DEFAULT_MCP_COMPATIBILITY_RETIREMENT_POLICY = Object.freeze({
     minObservationWindowMs: 7 * 24 * 60 * 60 * 1000,
     minProtocolRequests: 100,
-    requiredHostClasses: Object.freeze(['chatgpt']),
+    requiredHostClasses: Object.freeze(['chatgpt', 'gemini']),
 });
 
-/** @typedef {'chatgpt' | 'claude'} McpCompatibilityRequiredHostClass */
+/** @typedef {'chatgpt' | 'claude' | 'gemini'} McpCompatibilityRequiredHostClass */
 /** @typedef {'insufficient-evidence' | 'blocked-by-use' | 'candidate'} McpCompatibilityRetirementStatus */
 
 /**
@@ -143,9 +143,15 @@ export function evaluateMcpCompatibilityRetirementReadiness(summary, policyInput
  */
 function normalizeRetirementPolicy(input) {
     const requestedHosts = Array.isArray(input.requiredHostClasses)
-        ? input.requiredHostClasses.filter((host) => host === 'chatgpt' || host === 'claude')
+        ? input.requiredHostClasses.filter((host) => host === 'chatgpt' || host === 'claude' || host === 'gemini')
         : [];
-    const requiredHostClasses = [...new Set(requestedHosts.length > 0 ? requestedHosts : ['chatgpt'])].sort();
+    const requiredHostClasses = [
+        ...new Set(
+            requestedHosts.length > 0
+                ? requestedHosts
+                : DEFAULT_MCP_COMPATIBILITY_RETIREMENT_POLICY.requiredHostClasses,
+        ),
+    ].sort();
     return Object.freeze({
         minObservationWindowMs: boundedPositiveInteger(
             input.minObservationWindowMs,

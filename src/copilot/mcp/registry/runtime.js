@@ -526,27 +526,6 @@ async function guardedToolHandler(tool, args, options, registryPolicy, serverCon
         requiredScopes,
     });
     try {
-        const rateLimitStartedAt = startPhase('rateLimit');
-        const rateLimit = consumeToolInvocationBudget(tool, options, registryPolicy);
-        finishPhase('rateLimit', rateLimitStartedAt);
-        if (!rateLimit.allowed) {
-            const durationMs = elapsedMs(startedAt);
-            await safeAppendMcpAuditEvent(operationContext.capabilities.audit, {
-                event: 'tool_call_rate_limited',
-                callId,
-                tool: tool.name,
-                durationMs,
-                retryAfterMs: rateLimit.retryAfterMs,
-                risk,
-            });
-            safeRecordMcpToolMetric(tool.name, { durationMs, isError: true, phases });
-            return errorResult('MCP tool rate limit exceeded.', {
-                code: 'MCP_TOOL_RATE_LIMITED',
-                retryAfterMs: rateLimit.retryAfterMs,
-                callId,
-            });
-        }
-
         const authorizationStartedAt = startPhase('authorization');
         const authorization = options.authRuntime?.resourceServer
             ? await options.authRuntime.resourceServer.authorize(
@@ -595,20 +574,52 @@ async function guardedToolHandler(tool, args, options, registryPolicy, serverCon
                 callId,
             });
         }
+        const rateLimitStartedAt = startPhase('rateLimit');
+        const rateLimit = consumeToolInvocationBudget(tool, authorization.principal.key, registryPolicy);
+        finishPhase('rateLimit', rateLimitStartedAt);
+        if (!rateLimit.allowed) {
+            const durationMs = elapsedMs(startedAt);
+            await safeAppendMcpAuditEvent(operationContext.capabilities.audit, {
+                event: 'tool_call_rate_limited',
+                callId,
+                tool: tool.name,
+                durationMs,
+                retryAfterMs: rateLimit.retryAfterMs,
+                risk,
+            });
+            safeRecordMcpToolMetric(tool.name, { durationMs, isError: true, phases });
+            return errorResult('MCP tool rate limit exceeded.', {
+                code: 'MCP_TOOL_RATE_LIMITED',
+                retryAfterMs: rateLimit.retryAfterMs,
+                callId,
+            });
+        }
+
         const authorizedOperationContext = withMcpToolPrincipal(operationContext, authorization.principal);
         const useText = options.authRuntime?.issuerRuntime
             ? await options.authRuntime.issuerRuntime.usesGeminiTextResults(options.authRuntime.config, authorization)
             : false;
         const handlerStartedAt = startPhase('handler');
-        const rawResult = await runToolHandlerWithCancellation(
-            tool,
-            useText ? boundTextRead(tool.name, args) : args,
-            authorizedOperationContext,
-        );
+        const effectiveArgs = useText ? boundTextRead(tool.name, args) : args;
+        const field =
+            effectiveArgs === args
+                ? undefined
+                : Object.keys(effectiveArgs).find((key) => effectiveArgs[key] !== args[key]);
+        const budget = field
+            ? { field, effectiveBudgetBytes: effectiveArgs[field], budgetClampedFrom: args[field] ?? null }
+            : undefined;
+        const rawResult = await runToolHandlerWithCancellation(tool, effectiveArgs, authorizedOperationContext);
         finishPhase('handler', handlerStartedAt);
         const executionMetric = getResultExecutionHint(rawResult) ?? undefined;
         const resultSizeStartedAt = startPhase('resultSize');
-        const result = presentToolResult(tool.name, rawResult, useText, resultLimit(registryPolicy, tool));
+        const result = presentToolResult(
+            tool.name,
+            rawResult,
+            useText,
+            resultLimit(registryPolicy, tool),
+            tool.outputSchema !== undefined,
+            budget,
+        );
         const resultSizeValidation = validateToolResultSize(result, registryPolicy, tool);
         const resultSizeError =
             typeof resultSizeValidation === 'string' ? resultSizeValidation : resultSizeValidation.error;
@@ -726,13 +737,12 @@ async function guardedToolHandler(tool, args, options, registryPolicy, serverCon
 
 /**
  * @param {McpToolDefinition} tool
- * @param {RegisterCanonicalMcpToolsOptions} options
+ * @param {string} subject
  * @param {McpRegistryPolicy} policy
  * @returns {{ allowed: true; retryAfterMs: 0 } | { allowed: false; retryAfterMs: number }}
  */
-function consumeToolInvocationBudget(tool, options, policy) {
+function consumeToolInvocationBudget(tool, subject, policy) {
     pruneToolInvocationBudgets();
-    const subject = buildToolInvocationBudgetSubject(options);
     const key = `${tool.name}:${subject}`;
     const now = Date.now();
     const current = toolInvocationBudgets.get(key);
@@ -744,15 +754,6 @@ function consumeToolInvocationBudget(tool, options, policy) {
     current.count += 1;
     if (current.count <= policy.toolRateLimitPerWindow) return { allowed: true, retryAfterMs: 0 };
     return { allowed: false, retryAfterMs: Math.max(0, current.resetAt - now) };
-}
-
-/**
- * @param {RegisterCanonicalMcpToolsOptions} options
- * @returns {string}
- */
-function buildToolInvocationBudgetSubject(options) {
-    const token = String(options.authContext?.bearerToken ?? 'anonymous');
-    return sha256String(token).slice(0, 24);
 }
 
 /**

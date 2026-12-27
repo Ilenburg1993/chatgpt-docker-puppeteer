@@ -37,7 +37,7 @@ const COMPATIBILITY_RPC_CLASSES = Object.freeze([
     'none',
 ]);
 const COMPATIBILITY_CLIENT_SOURCES = Object.freeze(['cimd', 'dcr', 'unknown']);
-const COMPATIBILITY_HOST_CLASSES = Object.freeze(['chatgpt', 'claude', 'unknown']);
+const COMPATIBILITY_HOST_CLASSES = Object.freeze(['chatgpt', 'claude', 'gemini', 'unknown']);
 const COMPATIBILITY_CLIENT_RESOLUTIONS = Object.freeze([
     'metadata-document',
     'trusted-fallback',
@@ -782,10 +782,10 @@ async function readMcpCompatibilitySummary(runtime, options = {}) {
             clientActivity: {
                 total: 0,
                 bySource: { cimd: 0, dcr: 0, unknown: 0 },
-                byHostClass: { chatgpt: 0, claude: 0, unknown: 0 },
+                byHostClass: { chatgpt: 0, claude: 0, gemini: 0, unknown: 0 },
                 byActorClass: { consumer: 0, diagnostic: 0, unknown: 0 },
                 bySourceAndActorClass: buildCompatibilitySourceActorCounters(),
-                successfulByHostClass: { chatgpt: 0, claude: 0, unknown: 0 },
+                successfulByHostClass: { chatgpt: 0, claude: 0, gemini: 0, unknown: 0 },
                 byResolution: Object.fromEntries([...COMPATIBILITY_CLIENT_RESOLUTIONS].map((key) => [key, 0])),
                 byOutcome: { attempted: 0, succeeded: 0, rejected: 0 },
             },
@@ -793,7 +793,7 @@ async function readMcpCompatibilitySummary(runtime, options = {}) {
                 total: 0,
                 byGrantType: { authorization_code: 0, refresh_token: 0 },
                 byClientSource: { cimd: 0, dcr: 0, unknown: 0 },
-                byHostClass: { chatgpt: 0, claude: 0, unknown: 0 },
+                byHostClass: { chatgpt: 0, claude: 0, gemini: 0, unknown: 0 },
                 byActorClass: { consumer: 0, diagnostic: 0, unknown: 0 },
                 bySourceAndActorClass: buildCompatibilitySourceActorCounters(),
                 byOutcome: { attempted: 0, succeeded: 0, rejected: 0 },

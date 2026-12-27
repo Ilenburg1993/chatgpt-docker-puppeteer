@@ -13,9 +13,13 @@ import { createCloudflareManagedProcessController } from './cli-process.js';
  */
 export async function readCloudflaredOriginDiagnostics(config) {
     const processes = createCloudflareManagedProcessController(config);
-    let text;
+    const tailBytes = 64_000;
+    let text, metadata;
     try {
-        text = await processes.readCloudflaredLogTail(64_000);
+        [text, metadata] = await Promise.all([
+            processes.readCloudflaredLogTail(tailBytes + 1),
+            processes.cloudflared.readMetadata(),
+        ]);
     } catch {
         return {
             logFile: processes.logs.cloudflared,
@@ -28,7 +32,32 @@ export async function readCloudflaredOriginDiagnostics(config) {
             recommendation: 'cloudflared log not found yet; run make copilot-mcp-restart and smoke after startup.',
         };
     }
-    const logLines = text.split(/\r?\n/u);
+    const lines = text.split(/\r?\n/u);
+    // Read one byte of lookbehind. A sliced timestamp must not turn an old failure into a live one.
+    if (Buffer.byteLength(text) > tailBytes) lines.shift();
+    const start = Date.parse(metadata?.startedAt ?? '');
+    const processStartedAt = Number.isFinite(start) ? new Date(start).toISOString() : null;
+    let previousGenerationErrorsCount = 0;
+    const logLines = lines.filter((line) => {
+        const timestamp = line.split(' ', 1)[0] ?? '';
+        const ms = Date.parse(timestamp);
+        if (
+            !processStartedAt ||
+            !Number.isFinite(ms) ||
+            ms >= (timestamp.includes('.') ? start : Math.floor(start / 1000) * 1000)
+        )
+            return true;
+        if (
+            isCloudflaredOriginErrorLine(line) ||
+            isCloudflaredTunnelTransportErrorLine(line) ||
+            isCloudflaredMetricsBindErrorLine(line)
+        )
+            previousGenerationErrorsCount++;
+        return false;
+    });
+    const endpointPattern = /https?:\/\/(?:localhost|\[::1\]|127\.0\.0\.1):3333\b/iu;
+    const activeEndpoint = logLines.findLast((line) => endpointPattern.test(line));
+    const endpoint = activeEndpoint ?? lines.findLast((line) => endpointPattern.test(line)) ?? '';
     const recentOriginErrorCandidates = logLines.filter(isCloudflaredOriginErrorLine);
     const recentOriginErrors = recentOriginErrorCandidates.filter(isCloudflaredActionableOriginErrorLine).slice(-8);
     const recentBenignOriginCancellations = recentOriginErrorCandidates
@@ -36,10 +65,13 @@ export async function readCloudflaredOriginDiagnostics(config) {
         .slice(-8);
     const recentTunnelTransportErrors = logLines.filter(isCloudflaredTunnelTransportErrorLine).slice(-8);
     const recentMetricsBindErrors = logLines.filter(isCloudflaredMetricsBindErrorLine).slice(-4);
-    const originUsesLocalhost = /https?:\/\/(?:localhost|\[::1\]):3333\b/iu.test(text);
-    const originUsesLoopbackIp = /https?:\/\/127\.0\.0\.1:3333\b/iu.test(text);
+    const originUsesLocalhost = /https?:\/\/(?:localhost|\[::1\]):3333\b/iu.test(endpoint);
+    const originUsesLoopbackIp = /https?:\/\/127\.0\.0\.1:3333\b/iu.test(endpoint);
     return {
         logFile: processes.logs.cloudflared,
+        processStartedAt,
+        previousGenerationErrorsCount,
+        originFromPreviousGeneration: !activeEndpoint && Boolean(endpoint),
         originUsesLocalhost,
         originUsesLoopbackIp,
         recentOriginErrors,

@@ -88,6 +88,7 @@ describe('MCP HTTP anonymous rate limiter ownership', () => {
 
         assert.equal(first.consume(req).allowed, true);
         assert.equal(first.consume(req).allowed, false);
+        assert.equal(first.consume(request('203.0.113.10', { authorization: 'Bearer unverified' })).allowed, false);
         assert.equal(first.snapshot().activeBuckets, 1);
         assert.equal(second.snapshot().activeBuckets, 0);
         assert.equal(second.consume(req).allowed, true);

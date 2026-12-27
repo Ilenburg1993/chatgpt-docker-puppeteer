@@ -1,9 +1,8 @@
 // @ts-check
 /** Generation-owned anonymous MCP HTTP rate limiter. */
 
-import { parseBearerToken } from '#copilot/mcp/public/auth';
 import { logMcp } from '#copilot/mcp/public/observability';
-import { buildAnonymousRateLimitKey, readHeader } from './request-identity.js';
+import { buildAnonymousRateLimitKey } from './request-identity.js';
 
 /** @typedef {import('node:http').IncomingMessage | import('node:http2').Http2ServerRequest} McpHttpRequest */
 
@@ -18,9 +17,7 @@ export function createMcpAnonymousRateLimiter(policy, proxyPolicy) {
     /** @param {McpHttpRequest} req */
     function consume(req) {
         if (!policy.enabled) return { allowed: /** @type {const} */ (true), retryAfterSeconds: 0 };
-        if (parseBearerToken(readHeader(req, 'authorization'))) {
-            return { allowed: /** @type {const} */ (true), retryAfterSeconds: 0 };
-        }
+        // Every request is unverified at this boundary. Per-principal quotas follow authorization.
         const nowMs = Date.now();
         const key = buildAnonymousRateLimitKey(req, proxyPolicy);
         const existing = buckets.get(key);

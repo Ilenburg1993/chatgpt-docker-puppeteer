@@ -655,9 +655,7 @@ export function createDevOAuthRuntime(options = {}) {
             await persistRegisteredClients(issuerConfig);
             recordCompatibilityObservation({
                 kind: 'oauth-client',
-                clientSource: 'dcr',
-                hostClass: 'unknown',
-                actorClass: classifyOAuthCompatibilityActorFromClientName(client.clientName),
+                ...classifyOAuthCompatibilityClientIdentity(clientId, client.clientName),
                 resolution: 'dynamic-registration',
                 outcome: 'succeeded',
             });
@@ -683,17 +681,19 @@ export function createDevOAuthRuntime(options = {}) {
 
         if (req.method === 'POST' && url.pathname === '/oauth/authorize') {
             if (req.headers.origin !== new URL(config.resource).origin || url.search) {
+                if (consent.presentError(res, req.headers.accept)) return true;
                 writeJson(res, 403, { error: 'access_denied' });
                 return true;
             }
             const body = await readOAuthRequestBody(req, res, { allowJson: false, allowForm: true });
             if (!body) return true;
             const approved = await consent.consume(body, config.resource).catch(() => null);
-            if (!approved) {
+            if (!approved?.params) {
+                if (consent.presentError(res, req.headers.accept, approved?.remaining)) return true;
                 writeJson(res, 403, { error: 'access_denied' });
                 return true;
             }
-            await handleAuthorize(res, url, config, issuerConfig, approved);
+            await handleAuthorize(res, url, config, issuerConfig, approved.params);
             return true;
         }
         if (req.method === 'GET' && url.pathname === '/oauth/authorize') {
@@ -3925,10 +3925,12 @@ export function createDevOAuthRuntime(options = {}) {
      *
      * @param {string} clientId
      * @param {string} [clientName]
-     * @returns {{ clientSource: 'cimd' | 'dcr' | 'unknown'; hostClass: 'chatgpt' | 'claude' | 'unknown'; actorClass: 'consumer' | 'diagnostic' | 'unknown' }}
+     * @returns {{ clientSource: 'cimd' | 'dcr' | 'unknown'; hostClass: 'chatgpt' | 'claude' | 'gemini' | 'unknown'; actorClass: 'consumer' | 'diagnostic' | 'unknown' }}
      */
     function classifyOAuthCompatibilityClientIdentity(clientId, clientName = '') {
         if (clientId.startsWith('mcp_dev_')) {
+            if (isGeminiRegistration(registeredClients.get(clientId)))
+                return { clientSource: 'dcr', hostClass: 'gemini', actorClass: 'consumer' };
             const registeredName = clientName || registeredClients.get(clientId)?.clientName || '';
             return {
                 clientSource: 'dcr',
@@ -3962,6 +3964,20 @@ export function createDevOAuthRuntime(options = {}) {
             // Opaque non-DCR ids intentionally remain unclassified.
         }
         return { clientSource: 'unknown', hostClass: 'unknown', actorClass: 'unknown' };
+    }
+
+    /** @param {DevOAuthClient | undefined} client */
+    function isGeminiRegistration(client) {
+        return (
+            client?.source === 'dcr' &&
+            !isRegisteredClientExpired(client) &&
+            client.redirectUris.length > 0 &&
+            client.redirectUris.every((uri) =>
+                /^https:\/\/oauth-redirect(?:-sandbox|-test)?\.googleusercontent\.com\/[ra]\/user_bound_custom-mcp-[A-Za-z0-9_-]+$/u.test(
+                    uri,
+                ),
+            )
+        );
     }
 
     /** @param {string} clientName @returns {'consumer' | 'diagnostic' | 'unknown'} */
@@ -4056,20 +4072,12 @@ export function createDevOAuthRuntime(options = {}) {
                 return false;
             await ensureRegisteredClientsLoaded(boundProcessConfig);
             const client = registeredClients.get(id);
-            return (
-                client?.source === 'dcr' &&
-                !isRegisteredClientExpired(client) &&
-                client.redirectUris.length > 0 &&
-                client.redirectUris.every((uri) =>
-                    /^https:\/\/oauth-redirect(?:-sandbox|-test)?\.googleusercontent\.com\/[ra]\/user_bound_custom-mcp-[A-Za-z0-9_-]+$/u.test(
-                        uri,
-                    ),
-                )
-            );
+            return isGeminiRegistration(client);
         },
         buildMetadata: buildBuiltInDevOAuthMetadata,
         buildClientMetadata: buildBuiltInDevOAuthClientMetadata,
         handleRequest: handleBuiltInDevOAuthRequest,
+        presentConsentError: consent.presentError,
         readTokenLifetimePolicy: readDevOAuthTokenLifetimePolicy,
         readClientLifetimePolicy: readDevOAuthClientLifetimePolicy,
         readPersistenceConfig: readDevOAuthPersistenceConfig,

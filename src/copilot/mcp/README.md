@@ -70,6 +70,19 @@ perfil limita os dados internos a 256 KiB. Se aparecer `partialText`, reduza o i
 leitura. Antes de repetir uma escrita, confira o efeito. Para voltar ao formato anterior,
 configure `COPILOT_MCP_DEV_OAUTH_GEMINI_TEXT_RESULTS=false` no processo e reinicie o MCP.
 
+**Escritas em lote.** Use `repo_apply_patch_batch` com `dryRun=true` para validar âncoras.
+Omita `confirmBatch` na prévia. Para aplicar o lote revisado, use `dryRun=false` e `confirmBatch=true`.
+Em `global-preflight`, `preflightBlockedApply=true` indica que nenhuma escrita começou.
+Confira `failures[].path`, `index`, `code` e `nextAction`. Em `EEXPECTEDHASH`, releia o arquivo
+com `hashMode=full`, revise a diferença e use o `sha256` integral como `expectedHash` do alvo.
+O `returnedSha256` identifica apenas o trecho retornado. Em aplicação parcial, confira os arquivos
+antes de repetir qualquer operação. Em `PERMISSION_DENIED` com “This website is inaccessible” e
+URL local, confira o registro do MCP e as permissões do host. Use o editor local se o aplicativo
+impedir o envio. O servidor só pode diagnosticar diretamente chamadas que recebe.
+
+A confirmação local aceita até três tentativas dentro dos mesmos cinco minutos. A recusa, o
+sucesso ou o reinício encerram o ticket. O navegador recebe orientação em HTML em caso de erro.
+
 **Gemini e ChatGPT no emissor HTTPS embutido.** Ao cadastrar `https://mcp.aurelin.org/mcp` com
 registro dinâmico, deixe o ID e o segredo em branco. Confira a URI de retorno e os escopos. A
 omissão de `scope` concede todas as permissões de repositório após aprovação, inclusive administração.
@@ -86,7 +99,8 @@ existente. Use o mesmo caminho de clientes no servidor e na CLI. Mantenha os doi
 
 `status` mostra a URL permanente `https://mcp.aurelin.org/mcp` para colar no ChatGPT. O modo
 canônico de autenticação é `OAuth`; `none-dev` fica apenas como fallback controlado. O issuer OAuth
-dev embutido persiste sua chave RS256 em `src/copilot/.ai/mcp/oauth-dev-private-key.pem` para evitar
+dev embutido usa ES256 por padrão com a chave em `src/copilot/.ai/mcp/oauth-dev-es256-private-key.pem`
+e mantém a chave RS256 legada em `src/copilot/.ai/mcp/oauth-dev-private-key.pem` para evitar
 relinking desnecessário após restart. Os refresh tokens rotativos tambem persistem, mas somente como
 hashes SHA-256, em `src/copilot/.ai/mcp/oauth-refresh-tokens.json`; isso preserva o linking do
 ChatGPT durante restarts sem gravar refresh token em claro. Clientes DCR publicos ficam em
@@ -232,7 +246,7 @@ aliases exatos `#copilot/mcp/public/...`; white-box tests usam `#copilot/testing
 apontando para uma membrane física `testing/`. Não existe aggregate root público implícito e a mera
 existência de um `index.js` não cria surface de package.
 
-Snapshot arquitetural atual: **76 public aliases** e **45 testing aliases**. O valor não é uma meta
+Snapshot arquitetural atual: **83 public aliases** e **46 testing aliases**. O valor não é uma meta
 a ser preservada: `copilot:mcp:surface-governance:check` exige, em uma única varredura, target na
 membrane correta, consumer real, owner MCP concreto, consumer operacional para public e ausência de
 testing leakage para runtime. `copilot:mcp:owner-governance:check` deriva e ratcheta ainda

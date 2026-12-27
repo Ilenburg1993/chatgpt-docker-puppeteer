@@ -47,6 +47,8 @@ function optionalHttpStatus(value) {
 
 /**
  * @param {{
+ *     hostMessage?:string | undefined;
+ *     argsShape?:string | undefined;
  *     mcpReachedServer?: boolean | undefined;
  *     httpStatus?: number | undefined;
  *     wwwAuthenticatePresent?: boolean | undefined;
@@ -74,6 +76,25 @@ function classifyByEvidence(input) {
     const toolResultIsError = optionalBoolean(input.toolResultIsError);
     const descriptorObservation = readMcpDescriptorObservationState();
 
+    const message = input.hostMessage ?? '';
+    if (
+        mcpReachedServer !== true &&
+        mcpAuditEventPresent !== true &&
+        !httpStatus &&
+        !cloudflareRayIdPresent &&
+        /PERMISSION_DENIED/iu.test(message) &&
+        /this website is inaccessible/iu.test(message)
+    ) {
+        const loopback = /localhost|127\.0\.0\.1|loopback|\[::1\]/iu.test(message + ' ' + (input.argsShape ?? ''));
+        return {
+            code: loopback ? 'GEMINI_HOST_LOOPBACK_URL_BLOCK' : 'GEMINI_HOST_URL_BLOCK',
+            layer: 'gemini-host-precall-filter',
+            confidence: loopback && mcpReachedServer === false ? 'high' : 'medium',
+            severity: 'medium',
+            reason: 'The host appears to have rejected a URL before dispatch. Check host access policy and the MCP audit before retrying.',
+            recommendedAlternatives: ['Confirm host permissions. Use a local editor for blocked content.'],
+        };
+    }
     if (
         mcpReachedServer === false &&
         schemaErrorPresent === true &&
@@ -106,7 +127,11 @@ function classifyByEvidence(input) {
             confidence: 'high',
             severity: 'medium',
             reason: 'The MCP server did not receive the call, so the block happened before the MCP handler.',
-            recommendedAlternatives: ['mcp_capabilities_summary view=status', 'mcp_capabilities_summary', 'mcp_host_block_diagnostics'],
+            recommendedAlternatives: [
+                'mcp_capabilities_summary view=status',
+                'mcp_capabilities_summary',
+                'mcp_host_block_diagnostics',
+            ],
         };
     }
     if (httpStatus === 401 || wwwAuthenticatePresent === true) {
@@ -146,7 +171,11 @@ function classifyByEvidence(input) {
             confidence: 'medium',
             severity: 'medium',
             reason: 'The call reached MCP, but available evidence is insufficient to isolate auth, schema, handler or downstream failure.',
-            recommendedAlternatives: ['mcp_runtime_health', 'mcp_tunnel_status', 'mcp_connection_readiness view=auth-profile'],
+            recommendedAlternatives: [
+                'mcp_runtime_health',
+                'mcp_tunnel_status',
+                'mcp_connection_readiness view=auth-profile',
+            ],
         };
     }
     return null;
@@ -235,7 +264,11 @@ function classifyHostBlock(input) {
         confidence: 'low',
         severity: 'medium',
         reason: 'The available evidence is insufficient to isolate the blocking layer.',
-        recommendedAlternatives: ['mcp_capabilities_summary view=status', 'mcp_capabilities_summary', 'mcp_connection_readiness'],
+        recommendedAlternatives: [
+            'mcp_capabilities_summary view=status',
+            'mcp_capabilities_summary',
+            'mcp_connection_readiness',
+        ],
     };
 }
 
@@ -296,6 +329,8 @@ export const mcpHostBlockDiagnosticsTool = defineMcpRawTool({
         toolResultIsError,
     }) => {
         const evidenceClassification = classifyByEvidence({
+            hostMessage,
+            argsShape,
             mcpReachedServer,
             httpStatus,
             wwwAuthenticatePresent,

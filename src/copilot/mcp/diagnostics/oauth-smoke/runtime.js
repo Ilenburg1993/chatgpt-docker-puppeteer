@@ -660,46 +660,58 @@ async function probeMcpUnauthorizedChallenge(mcpUrl, runtime) {
     };
 }
 
-/**
- * @param {string} url
- * @param {string} requestMethod
- * @param {OAuthSmokeRuntimeOptions} runtime
- * @returns {Promise<Record<string, unknown> & { ok: boolean }>}
- */
-async function probeCorsPreflightWithRetry(url, requestMethod, runtime) {
-    return retryOAuthSmokeOperation(
-        async () => probeCorsPreflightOnce(url, requestMethod, runtime),
-        runtime,
-        isTransientCorsProbe,
+export const REQUIRED_CORS_PREFLIGHT_ORIGINS = Object.freeze([
+    'https://chatgpt.com',
+    'https://claude.ai',
+    'https://gemini.google.com',
+]);
+export const DISALLOWED_CORS_PREFLIGHT_ORIGIN = 'https://unauthorized.invalid.example';
+/** @param {string} url @param {string} requestMethod @param {OAuthSmokeRuntimeOptions} runtime */
+export async function probeCorsPreflightWithRetry(url, requestMethod, runtime) {
+    const origins = [...REQUIRED_CORS_PREFLIGHT_ORIGINS, DISALLOWED_CORS_PREFLIGHT_ORIGIN];
+    const probes = await Promise.all(
+        origins.map((origin) =>
+            retryOAuthSmokeOperation(
+                async () => probeCorsPreflightOnce(url, requestMethod, runtime, origin),
+                runtime,
+                isTransientCorsProbe,
+            ),
+        ),
     );
+    return {
+        ...probes[0],
+        ok: probes.every((probe) => probe.ok),
+        byOrigin: Object.fromEntries(origins.map((origin, i) => [origin, probes[i]])),
+    };
 }
 
-/**
- * @param {string} url
- * @param {string} requestMethod
- * @param {OAuthSmokeRuntimeOptions} runtime
- * @returns {Promise<Record<string, unknown> & { ok: boolean; transient?: boolean }>}
+/** @param {string} url @param {string} requestMethod @param {OAuthSmokeRuntimeOptions} runtime @param {string} origin
+ * @returns {Promise<Record<string,unknown> & {ok:boolean;transient?:boolean}>}
  */
-async function probeCorsPreflightOnce(url, requestMethod, runtime) {
+async function probeCorsPreflightOnce(url, requestMethod, runtime, origin) {
     try {
         const response = await fetch(url, {
             method: 'OPTIONS',
             headers: {
-                origin: 'https://chatgpt.com',
+                origin,
                 'access-control-request-method': requestMethod,
                 'access-control-request-headers': 'authorization, content-type',
             },
             signal: AbortSignal.timeout(runtime.timeoutMs),
         });
+        await response.body?.cancel();
         const allowOrigin = response.headers.get('access-control-allow-origin');
         const allowHeaders = response.headers.get('access-control-allow-headers') ?? '';
         const allowMethods = response.headers.get('access-control-allow-methods') ?? '';
         return {
             ok:
-                response.status === 204 &&
-                allowOrigin === 'https://chatgpt.com' &&
-                /authorization/iu.test(allowHeaders) &&
-                /content-type/iu.test(allowHeaders),
+                origin === DISALLOWED_CORS_PREFLIGHT_ORIGIN
+                    ? response.status === 403 && !allowOrigin
+                    : response.status === 204 &&
+                      allowMethods.split(',').some((method) => method.trim() === requestMethod) &&
+                      allowOrigin === origin &&
+                      /authorization/iu.test(allowHeaders) &&
+                      /content-type/iu.test(allowHeaders),
             transient: isTransientOAuthSmokeHttpStatus(response.status),
             status: response.status,
             allowOrigin,

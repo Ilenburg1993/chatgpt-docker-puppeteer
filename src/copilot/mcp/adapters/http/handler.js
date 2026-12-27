@@ -267,6 +267,12 @@ export function createMcpHttpRequestHandler(options) {
                         !ownerPost &&
                         !isAllowedOrigin(requestOrigin, requestPolicy.cors.allowedOrigins)
                     ) {
+                        if (
+                            req.method === 'POST' &&
+                            url.pathname === '/oauth/authorize' &&
+                            authRuntime.issuerRuntime.presentConsentError(res, readHeader(req, 'accept'))
+                        )
+                            return;
                         writeCorsForbidden(
                             res,
                             corsPolicy ??

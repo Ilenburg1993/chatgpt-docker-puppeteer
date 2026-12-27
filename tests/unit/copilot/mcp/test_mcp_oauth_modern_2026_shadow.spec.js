@@ -10,7 +10,7 @@ import { resetMcpAuthRuntimeForTests } from '#copilot/testing/mcp/auth';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { createServer as createNetServer } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -202,6 +202,54 @@ describe('MCP OAuth + modern 2026 shadow', () => {
                     assert.deepEqual(JSON.parse(text.text), response.structuredContent);
                     assert.match(text.text, request.name === 'repo_tree' ? /runtime.js/u : /chatgpt-docker-puppeteer/u);
                 }
+                const dir = await mkdtemp(path.join(process.cwd(), 'tests/.tmp-gemini-patch-'));
+                tempDirs.push(dir);
+                const file = path.join(dir, 'fixture.txt');
+                const target = path.relative(process.cwd(), file);
+                await writeFile(file, 'alpha');
+                const other = path.join(dir, 'second.txt');
+                await writeFile(other, 'gamma');
+                const patch = async (expectedHash, old_string, dryRun = false, confirm = !dryRun) =>
+                    shadow.client.callTool({
+                        name: 'repo_apply_patch_batch',
+                        arguments: {
+                            dryRun,
+                            ...(confirm ? { confirmBatch: true } : {}),
+                            applyMode: 'global-preflight',
+                            targets: [
+                                { path: target, expectedHash, operations: [{ old_string, new_string: 'beta' }] },
+                                {
+                                    path: path.relative(process.cwd(), other),
+                                    operations: [{ old_string: 'gamma', new_string: 'delta' }],
+                                },
+                            ],
+                        },
+                    });
+                const hash = createHash('sha256').update('alpha').digest('hex');
+                for (const [expectedHash, oldString, code] of [
+                    ['0'.repeat(64), 'alpha', 'EEXPECTEDHASH'],
+                    [hash, 'absent', 'ERR_PATCH_NOT_FOUND'],
+                ]) {
+                    const failed = await patch(expectedHash, oldString);
+                    const message = failed.content[0];
+                    assert.equal(failed.isError, true);
+                    assert.ok(message && message.type === 'text');
+                    const report = JSON.parse(message.text);
+                    assert.ok(report.error, message.text);
+                    assert.equal(report.failures[0].code, code, message.text);
+                    assert.equal(report.failures[0].path, target);
+                    assert.equal(report.preflightBlockedApply, true);
+                    assert.equal(await readFile(other, 'utf8'), 'gamma');
+                    assert.equal(await readFile(file, 'utf8'), 'alpha');
+                }
+                const inactive = (await patch(hash, 'alpha', true, true)).content[0];
+                assert.ok(inactive && inactive.type === 'text');
+                assert.deepEqual(JSON.parse(inactive.text).invalidOptions, ['confirmBatch']);
+                assert.notEqual((await patch(hash, 'alpha', true)).isError, true);
+                assert.equal(await readFile(file, 'utf8'), 'alpha');
+                assert.notEqual((await patch(hash, 'alpha')).isError, true);
+                assert.equal(await readFile(file, 'utf8'), 'beta');
+                assert.equal(await readFile(other, 'utf8'), 'delta');
                 const pages = [];
                 let cursor;
                 for (let i = 0; i < 2; i++) {

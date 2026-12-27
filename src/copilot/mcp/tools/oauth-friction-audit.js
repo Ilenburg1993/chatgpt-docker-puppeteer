@@ -88,10 +88,14 @@ export const mcpOAuthFrictionAuditTool = defineMcpRawTool({
             );
         }
         if (lifetime.accessTokenTtlSeconds < lifetime.defaults.accessTokenTtlSeconds) {
-            warnings.push('Access-token TTL is below the max-autonomy default of 24 hours.');
+            warnings.push(
+                `Access-token TTL is below the configured default of ${lifetime.defaults.accessTokenTtlSeconds} seconds.`,
+            );
         }
         if (lifetime.refreshTokenTtlSeconds < lifetime.defaults.refreshTokenTtlSeconds) {
-            warnings.push('Refresh-token TTL is below the max-autonomy default of 30 days.');
+            warnings.push(
+                `Refresh-token TTL is below the configured default of ${lifetime.defaults.refreshTokenTtlSeconds} seconds.`,
+            );
         }
         if (persistence?.lastPersistenceError) {
             warnings.push(`Refresh-token persistence has a recent error: ${persistence.lastPersistenceError}`);
@@ -168,6 +172,8 @@ export const mcpOAuthFrictionAuditTool = defineMcpRawTool({
 /**
  * @param {import('#copilot/mcp/public/protocol/catalog').McpToolDefinition[]} tools
  * @returns {{
+ *     totalCatalogTools: number;
+ *     selfExcluded: false;
  *     count: number;
  *     readOnlyCount: number;
  *     boundedWriteCount: number;
@@ -181,24 +187,22 @@ export const mcpOAuthFrictionAuditTool = defineMcpRawTool({
  * }}
  */
 function summarizeToolScopes(tools) {
-    const rows = tools
-        .filter((tool) => tool.name !== 'mcp_oauth_friction_audit')
-        .map((tool) => {
-            const scopes = scopesForMcpTool(tool);
-            const securitySchemes = /** @type {{ type?: string; scopes?: string[] }[]} */ (
-                securitySchemesForMcpTool(tool)
-            );
-            return {
-                name: tool.name,
-                readOnly: tool.contract.effects.mutation === 'none',
-                destructive: tool.contract.effects.mutation === 'destructive',
-                networkAuthority: tool.contract.authority.network,
-                credentials: [...tool.contract.credentials],
-                scopes,
-                securitySchemes,
-            };
-        });
+    const rows = tools.map((tool) => {
+        const scopes = scopesForMcpTool(tool);
+        const securitySchemes = /** @type {{ type?: string; scopes?: string[] }[]} */ (securitySchemesForMcpTool(tool));
+        return {
+            name: tool.name,
+            readOnly: tool.contract.effects.mutation === 'none',
+            destructive: tool.contract.effects.mutation === 'destructive',
+            networkAuthority: tool.contract.authority.network,
+            credentials: [...tool.contract.credentials],
+            scopes,
+            securitySchemes,
+        };
+    });
     return {
+        totalCatalogTools: tools.length,
+        selfExcluded: false,
         count: rows.length,
         readOnlyCount: rows.filter((row) => row.readOnly).length,
         boundedWriteCount: rows.filter((row) => !row.readOnly && !row.destructive).length,

@@ -17,6 +17,7 @@ import { describe, it } from 'vitest';
  *   legacy2025?: number;
  *   chatgptSuccesses?: number;
  *   claudeSuccesses?: number;
+ *   geminiSuccesses?: number;
  *   dcrClients?: number;
  *   dcrGrants?: number;
  *   diagnosticDcrClients?: number;
@@ -55,6 +56,7 @@ function summary(input = {}) {
                 successfulByHostClass: {
                     chatgpt: input.chatgptSuccesses ?? 1,
                     claude: input.claudeSuccesses ?? 0,
+                    gemini: input.geminiSuccesses ?? 1,
                     unknown: 0,
                 },
             },
@@ -129,7 +131,12 @@ describe('MCP compatibility retirement readiness', () => {
 
     it('can require Claude evidence explicitly without silently changing the default consumer policy', () => {
         const defaultPolicy = evaluateMcpCompatibilityRetirementReadiness(summary());
-        assert.deepEqual(defaultPolicy.policy.requiredHostClasses, ['chatgpt']);
+        assert.deepEqual(defaultPolicy.policy.requiredHostClasses, ['chatgpt', 'gemini']);
+        assert.ok(
+            evaluateMcpCompatibilityRetirementReadiness(
+                summary({ geminiSuccesses: 0 }),
+            ).sharedEvidence.blockers.includes('required-host-not-observed:gemini'),
+        );
 
         const claudeRequired = evaluateMcpCompatibilityRetirementReadiness(summary(), {
             requiredHostClasses: ['chatgpt', 'claude'],

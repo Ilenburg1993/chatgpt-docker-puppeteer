@@ -32,6 +32,33 @@ afterEach(() => {
 });
 
 describe('MCP Cloudflare managed readiness gating', () => {
+    it('counts prior generation errors separately and keeps whole-second boot events', async () => {
+        const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'cloudflared-boot-'));
+        try {
+            const config = processConfig(dir);
+            await fs.writeFile(
+                config.managedTunnelPidFile + '.json',
+                JSON.stringify({ startedAt: '2026-12-27T16:01:24.063Z' }),
+            );
+            const old = '2026-12-27T16:01:20Z ERR Serve tunnel error';
+            const suffix = [
+                old,
+                '2026-12-27T16:01:24.001Z ERR Serve tunnel error',
+                '2026-12-27T16:01:24Z ERR Serve tunnel error',
+            ].join('\n');
+            // Force the bounded log tail to start inside the first timestamp.
+            await fs.writeFile(
+                config.managedTunnelLogFile,
+                old + '\n' + 'x'.repeat(64000 - suffix.length - old.length + 10) + '\n' + suffix,
+            );
+            expect(await readCloudflaredOriginDiagnostics(config)).toMatchObject({
+                previousGenerationErrorsCount: 2,
+                recentTunnelTransportErrors: ['2026-12-27T16:01:24Z ERR Serve tunnel error'],
+            });
+        } finally {
+            await fs.rm(dir, { recursive: true, force: true });
+        }
+    });
     it('recognizes HTTPS loopback without recommending an HTTP downgrade', async () => {
         const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'loopback-diag-'));
         try {

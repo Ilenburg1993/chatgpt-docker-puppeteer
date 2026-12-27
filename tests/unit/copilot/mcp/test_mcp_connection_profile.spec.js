@@ -395,17 +395,39 @@ describe('copilot MCP ChatGPT connection profile', () => {
                     .update('aurelin-consent-v1:' + ticket)
                     .digest('hex')
                     .slice(0, 32);
-                const submit = (requestOrigin = issuer, code = proof) =>
+                const submit = (requestOrigin = issuer, code = proof, accept = 'application/json') =>
                     fetch(resource + '/oauth/authorize', {
                         method: 'POST',
                         redirect: 'manual',
-                        headers: { origin: requestOrigin },
+                        headers: { origin: requestOrigin, accept },
                         body: new URLSearchParams({ ticket, proof: code, decision: 'approve', scope: 'repo:admin' }),
                     });
                 assert.equal((await submit(origin)).status, 403);
-                authorizationResponse = await submit();
+                const deniedOrigin = await submit('null', proof, 'text/html');
+                assert.equal(deniedOrigin.status, 403);
+                assert.match(deniedOrigin.headers.get('content-type') ?? '', /text\/html/u);
+                const typo = await submit(issuer, 'typo', 'text/html');
+                assert.equal(typo.status, 403);
+                assert.match(await typo.text(), /restantes: 2/u);
+                authorizationResponse = await submit(issuer, '  ' + proof + '  ');
                 assert.equal((await submit()).status, 403);
                 if (!redirectUri.endsWith('/par')) {
+                    const challenge = await fetch(authorize, { redirect: 'manual' });
+                    const token = challenge.headers.get('x-aurelin-ticket');
+                    assert.ok(token);
+                    const correct = createHmac('sha256', key)
+                        .update('aurelin-consent-v1:' + token)
+                        .digest('hex')
+                        .slice(0, 32);
+                    for (const code of [proof, proof, proof, correct]) {
+                        const denied = await fetch(resource + '/oauth/authorize', {
+                            method: 'POST',
+                            redirect: 'manual',
+                            headers: { origin: issuer },
+                            body: new URLSearchParams({ ticket: token, proof: code, decision: 'approve' }),
+                        });
+                        assert.equal(denied.status, 403);
+                    }
                     for (const decision of ['deny', 'approve']) {
                         const fresh = await fetch(authorize, { redirect: 'manual' });
                         const next = fresh.headers.get('x-aurelin-ticket');
@@ -562,7 +584,8 @@ describe('copilot MCP ChatGPT connection profile', () => {
             process.env['COPILOT_MCP_DEV_OAUTH_REFRESH_TOKEN_FILE'] = path.join(tempDir, 'refresh-tokens.json');
             process.env['COPILOT_MCP_DEV_OAUTH_CLIENT_FILE'] = path.join(tempDir, 'oauth-clients.json');
             process.env['COPILOT_MCP_AUDIT_FILE'] = path.join(tempDir, 'audit.jsonl');
-            process.env['COPILOT_MCP_ALLOWED_ORIGINS'] = 'https://chatgpt.com,http://127.0.0.1';
+            process.env['COPILOT_MCP_ALLOWED_ORIGINS'] =
+                'https://chatgpt.com,https://claude.ai,https://gemini.google.com,http://127.0.0.1';
 
             processHost = createComposedMcpProcessHost({
                 hostId: `mcp-oauth-smoke-hygiene-${randomBytes(6).toString('hex')}`,

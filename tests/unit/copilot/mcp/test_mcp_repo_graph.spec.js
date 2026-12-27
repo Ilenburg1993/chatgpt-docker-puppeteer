@@ -8,6 +8,7 @@ import { createMcpToolOperationContext } from '#copilot/mcp/public/protocol/tool
 import { getCanonicalMcpTools } from '#copilot/mcp/public/registry';
 import Database from 'better-sqlite3';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { afterAll, beforeAll, describe, it } from 'vitest';
 
 const PROCESS_HOST = createComposedMcpProcessHost({
@@ -35,7 +36,9 @@ const OPERATION_CONTEXT = createMcpToolOperationContext(
 beforeAll(async () => {
     testInfraDb = new Database(':memory:');
     ensureIoIndexSchema(adaptBetterSqliteDatabase(testInfraDb));
-    configureApplicationInfraSqliteProvider(createBetterSqliteProvider(() => /** @type {import('better-sqlite3').Database} */ (testInfraDb)));
+    configureApplicationInfraSqliteProvider(
+        createBetterSqliteProvider(() => /** @type {import('better-sqlite3').Database} */ (testInfraDb)),
+    );
     processHostLease = await PROCESS_HOST.acquire({ reason: 'mcp-repo-graph-test' });
 });
 
@@ -99,10 +102,18 @@ describe('MCP indexed repository graph', () => {
         assert.equal(build.isError, undefined);
         assert.equal(build.structuredContent?.['success'], true);
 
+        // HEAD may only touch a different subsystem. Select a real change within the indexed scope.
+        const gitHead = execFileSync(
+            'git',
+            ['log', '-1', '--no-merges', '--min-parents=1', '--format=%H', '--', scope],
+            { encoding: 'utf8' },
+        ).trim();
+        assert.match(gitHead, /^[a-f0-9]{40,64}$/u);
+        const gitBase = execFileSync('git', ['rev-parse', gitHead + '~1'], { encoding: 'utf8' }).trim();
         const rangeImpact = await tool('repo_change_impact')({
             path: scope,
-            gitBase: 'HEAD~1',
-            gitHead: 'HEAD',
+            gitBase,
+            gitHead,
             maxDepth: 2,
             maxResults: 20,
         });
@@ -110,8 +121,8 @@ describe('MCP indexed repository graph', () => {
         assert.equal(rangeImpact.structuredContent?.['success'], true);
         const seedSource = /** @type {Record<string, unknown>} */ (rangeImpact.structuredContent?.['seedSource']);
         assert.equal(seedSource['mode'], 'git-range');
-        assert.equal(seedSource['gitBase'], 'HEAD~1');
-        assert.equal(seedSource['gitHead'], 'HEAD');
+        assert.equal(seedSource['gitBase'], gitBase);
+        assert.equal(seedSource['gitHead'], gitHead);
         assert.ok(Number(rangeImpact.structuredContent?.['requestedSeedCount'] ?? 0) > 0);
 
         const ambiguous = await tool('repo_change_impact')({

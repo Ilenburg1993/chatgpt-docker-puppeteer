@@ -1974,6 +1974,14 @@ describe('copilot MCP tools', () => {
         assert.equal(typeof result.structuredContent?.['promptFrictionImpact'], 'string');
     });
 
+    it('distinguishes blocked local URLs from failures that reach MCP', async () => {
+        const tool = findTool('mcp_host_block_diagnostics');
+        const evidence = { hostMessage: 'PERMISSION_DENIED: This website is inaccessible', argsShape: 'loopback URL' };
+        const blocked = await tool.handler({ ...evidence, mcpReachedServer: false });
+        assert.equal(blocked.structuredContent?.['classification']?.['code'], 'GEMINI_HOST_LOOPBACK_URL_BLOCK');
+        const reached = await tool.handler({ ...evidence, mcpReachedServer: true, toolResultIsError: true });
+        assert.equal(reached.structuredContent?.['classification']?.['code'], 'MCP_TOOL_HANDLER_ERROR');
+    });
     it('mcp_host_block_diagnostics uses hard evidence before heuristic host-block labels', async () => {
         const tool = findTool('mcp_host_block_diagnostics');
         const result = await tool.handler({
@@ -2125,6 +2133,9 @@ describe('copilot MCP tools', () => {
         const metadataAlignment = /** @type {Record<string, unknown>} */ (structured['metadataAlignment']);
         assert.equal(typeof metadataAlignment['resourceMatchesAudience'], 'boolean');
         const toolScopes = /** @type {Record<string, unknown>} */ (structured['toolScopes']);
+        assert.equal(toolScopes['count'], TEST_CANONICAL_TOOLS.length);
+        assert.equal(toolScopes['totalCatalogTools'], toolScopes['count']);
+        assert.equal(toolScopes['selfExcluded'], false);
         assert.ok(Array.isArray(toolScopes['publicDiagnosticTools']));
         assert.deepEqual(toolScopes['scopeClassesAdvertised'], [
             'repo:read',
