@@ -88,6 +88,7 @@ import {
  * @property {McpAuthEnforcementMode} enforcement
  * @property {McpAuthScope[]} requiredScopes
  * @property {McpPrincipalIdentity} [principal]
+ * @property {string} [verifiedClientId] Internal DCR lookup only. Never part of tool arguments or telemetry.
  * @property {string} [method]
  * @property {string} [code]
  * @property {string} [message]
@@ -1579,12 +1580,7 @@ async function verifyBearerToken(
             required: true,
             enforcement: config.enforcement,
             requiredScopes,
-            principal: buildNonOauthPrincipal(
-                config,
-                'secure-mcp-tunnel',
-                hashSessionAuthComponent(token),
-                true,
-            ),
+            principal: buildNonOauthPrincipal(config, 'secure-mcp-tunnel', hashSessionAuthComponent(token), true),
             method: 'static-bearer',
         };
     }
@@ -1688,6 +1684,7 @@ async function verifyBearerToken(
             enforcement: config.enforcement,
             requiredScopes,
             principal: buildMcpPrincipalIdentity(principalBinding, true),
+            ...(typeof payload['client_id'] === 'string' ? { verifiedClientId: payload['client_id'] } : {}),
             method: 'oauth-jwks',
         };
         rememberMcpAuthorizationDecision(

@@ -215,7 +215,7 @@ export async function runMcpLatencyAttributionDiagnostic(
         },
         ...(includeDetails
             ? {
-                  details: {
+                  ...boundLatencyDetails({
                       endpointLatencySamples: endpointLatencyMeasurement.samples,
                       endpointLatencyHistory,
                       clientLatencyEvidence,
@@ -225,10 +225,34 @@ export async function runMcpLatencyAttributionDiagnostic(
                       publicMcpLoopback,
                       cloudflareHttpAnalytics,
                       cloudflareRawCompact: compactCloudflareRaw(cloudflareMetrics),
-                  },
+                  }),
               }
             : {}),
     };
+}
+
+/** Keep the compact diagnosis intact when optional histories outgrow the result budget.
+ * @param {Record<string, unknown>} sections
+ */
+export function boundLatencyDetails(sections) {
+    /** @type {Record<string, unknown>} */
+    const details = {};
+    /** @type {Record<string, number>} */
+    const omittedDetailBytes = {};
+    let remaining = 512 * 1024;
+    for (const [key, value] of Object.entries(sections)) {
+        if (value === undefined) continue;
+        const bytes = Buffer.byteLength(JSON.stringify(value));
+        if (bytes > remaining || bytes > 128 * 1024) {
+            omittedDetailBytes[key] = bytes;
+            continue;
+        }
+        remaining -= bytes;
+        details[key] = value;
+    }
+    return Object.keys(omittedDetailBytes).length
+        ? { details, detailsTruncated: true, omittedDetailBytes }
+        : { details };
 }
 
 /**

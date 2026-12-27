@@ -64,7 +64,8 @@ async function createFixture() {
                 schema: 'model-gateway-live-runs',
                 count: 1,
                 limit,
-                runs: [{ runId: 'fixture-run', status: 'completed' }],
+                rows: [{runId:'terminal-live:fixture', artifactDir:'artifacts/terminal-live/mcp-'+'a'.repeat(36), status:'completed', criteria:'x'.repeat(1200000)}, {runId:'foreign',artifactDir:'artifacts/terminal-live/mcp-'+'b'.repeat(36)}],
+                extra: 'foreign',
             }));
         `,
         'utf8',
@@ -149,6 +150,7 @@ describe('LLM-B readiness MCP wire contract', () => {
         assert.equal(result.structuredContent?.['schema'], 'model-gateway-live-runs');
         assert.equal(result.structuredContent?.['limit'], 7);
         assert.deepEqual(result.structuredContent?.['runs'], []);
+        assert.doesNotMatch(JSON.stringify(result), /foreign|terminal-live:fixture/u);
         assert.deepEqual(result.structuredContent?.['detachedRuns'], []);
         assert.equal(result.structuredContent?.['count'], 0);
         assert.equal(result.structuredContent?.['visibility'], 'principal-owned-detached-runs');
@@ -156,6 +158,34 @@ describe('LLM-B readiness MCP wire contract', () => {
         assert.equal(result.structuredContent?.['completeness'], 'bounded-global-source-window');
         assert.equal(result.structuredContent?.['sourceWindowLimit'], 100);
         assert.equal(fixture.sqliteFingerprintReads(), 0, 'runs view must not enter readiness fingerprint/cache path');
+    });
+
+    it('joins CLI rows to the owned manifest directory, excluding other owners and raw criteria', async () => {
+        const fixture = await createFixture();
+        const io = fixture.operationContext.workspace.io;
+        const ids = ['a', 'b'].map((letter) => 'mcp-' + letter.repeat(36));
+        io.listDirectoryNamesFresh = async () => ({ entries: ids.map((id) => id + '.json') });
+        io.statPath = async () => ({ stats: { isFile: () => true, size: 500, mtimeMs: 100 } });
+        io.readTextFresh = async (file) => {
+            const runId = ids.find((id) => file.endsWith(id + '.json'));
+            const outDir = 'artifacts/terminal-live/' + runId;
+            return {
+                content: JSON.stringify({
+                    schema: 'llmb-live-detached-run',
+                    runId,
+                    outDir,
+                    logPath: outDir + '/detached.runner.log',
+                    pid: 2147483647,
+                    startedAtMs: 100,
+                    plan: {},
+                    ownerPrincipalKey: runId === ids[0] ? 'test-llmb-wire-principal' : 'foreign',
+                }),
+            };
+        };
+        const result = await readinessTool().handler({ view: 'runs' }, fixture.operationContext);
+        assert.equal(result.structuredContent?.['count'], 1);
+        assert.match(JSON.stringify(result), /terminal-live:fixture/u);
+        assert.doesNotMatch(JSON.stringify(result), /foreign|xxxx/u);
     });
 
     it('rejects fields belonging to the other LLM-B read projection', async () => {

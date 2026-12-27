@@ -1,6 +1,6 @@
 # Copilot MCP Server
 
-Servidor MCP canônico para conectar ChatGPT ao workspace real do projeto.
+Servidor MCP canônico para conectar ChatGPT, Gemini e outros clientes ao workspace real do projeto.
 
 ## Transportes
 
@@ -55,6 +55,20 @@ npm run copilot:mcp:cloudflare:edge-snapshot
 npm run copilot:mcp:cloudflare:smoke
 npm run copilot:mcp:oauth:smoke -- --approve-owner
 ```
+
+**Resultados no Gemini.** O emissor local consulta o cadastro DCR pelo identificador do cliente
+no token verificado. Se todos os retornos registrados seguirem o padrão do Google Connected Apps
+`user_bound_custom-mcp-`, o servidor envia JSON compacto em `content[].text` junto com
+`structuredContent`. A seleção vale por chamada e preserva os escopos, o proprietário, os
+contratos de `search` e `fetch` e as respostas padrão dos demais clientes. O terminal omite
+argumentos e ambiente na cópia textual. A própria saída de um comando pode conter dados sensíveis.
+
+Para testar no Gemini, peça uma leitura de `package.json` com `repo_read_file` e confira o valor
+exato de `name` nos blocos de texto. Em seguida, peça duas páginas de `repo_tree` com
+`maxEntries=1` usando o cursor de continuação. Em páginas e lotes com orçamento ajustável, o
+perfil limita os dados internos a 256 KiB. Se aparecer `partialText`, reduza o intervalo de
+leitura. Antes de repetir uma escrita, confira o efeito. Para voltar ao formato anterior,
+configure `COPILOT_MCP_DEV_OAUTH_GEMINI_TEXT_RESULTS=false` no processo e reinicie o MCP.
 
 **Gemini e ChatGPT no emissor HTTPS embutido.** Ao cadastrar `https://mcp.aurelin.org/mcp` com
 registro dinâmico, deixe o ID e o segredo em branco. Confira a URI de retorno e os escopos. A

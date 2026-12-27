@@ -12,3 +12,5 @@ export {
     resetCanonicalMcpToolsCacheForTests,
     runToolHandlerWithCancellationForTests,
 } from '../runtime.js';
+
+export { presentToolResult, boundTextRead } from '../presentation.js';

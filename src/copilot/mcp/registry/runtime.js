@@ -49,6 +49,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { z } from 'zod';
 import { buildMcpToolCallAuditCorrelation, scopeMcpToolAuditCapability } from './audit-correlation.js';
+import { boundTextRead, presentToolResult } from './presentation.js';
 import { projectMcpToolResultOutcome } from './result-outcome.js';
 import {
     MCP_TOOL_SURFACE_MODES,
@@ -105,7 +106,7 @@ const toolInvocationBudgets = new Map();
 /**
  * @typedef {object} RegisterCanonicalMcpToolsOptions
  * @property {import('#copilot/mcp/public/auth').McpAuthContext} [authContext]
- * @property {import('#copilot/mcp/public/auth').McpAuthRuntimeConfig & { resourceServer?: ReturnType<typeof import('#copilot/mcp/public/auth').createMcpAuthResourceServerRuntime> }} [authRuntime]
+ * @property {import('#copilot/mcp/public/auth').McpAuthRuntimeConfig & { issuerRuntime?: ReturnType<typeof import('#copilot/mcp/public/auth').createDevOAuthRuntime>; resourceServer?: ReturnType<typeof import('#copilot/mcp/public/auth').createMcpAuthResourceServerRuntime> }} [authRuntime]
  * @property {import('#copilot/mcp/public/workspace').McpWorkspaceCapability} [workspace]
  * @property {import('#copilot/mcp/public/protocol/tools').McpToolConfigProjection} [toolConfig]
  * @property {import('#copilot/mcp/public/protocol/tools').McpToolCapabilityProjection} [toolCapabilities]
@@ -595,11 +596,19 @@ async function guardedToolHandler(tool, args, options, registryPolicy, serverCon
             });
         }
         const authorizedOperationContext = withMcpToolPrincipal(operationContext, authorization.principal);
+        const useText = options.authRuntime?.issuerRuntime
+            ? await options.authRuntime.issuerRuntime.usesGeminiTextResults(options.authRuntime.config, authorization)
+            : false;
         const handlerStartedAt = startPhase('handler');
-        const result = await runToolHandlerWithCancellation(tool, args, authorizedOperationContext);
+        const rawResult = await runToolHandlerWithCancellation(
+            tool,
+            useText ? boundTextRead(tool.name, args) : args,
+            authorizedOperationContext,
+        );
         finishPhase('handler', handlerStartedAt);
-        const executionMetric = getResultExecutionHint(result) ?? undefined;
+        const executionMetric = getResultExecutionHint(rawResult) ?? undefined;
         const resultSizeStartedAt = startPhase('resultSize');
+        const result = presentToolResult(tool.name, rawResult, useText, resultLimit(registryPolicy, tool));
         const resultSizeValidation = validateToolResultSize(result, registryPolicy, tool);
         const resultSizeError =
             typeof resultSizeValidation === 'string' ? resultSizeValidation : resultSizeValidation.error;
@@ -913,11 +922,7 @@ function buildToolCancellationDrainTimeoutError(tool, operationContext, executio
  * @returns {{ error: string | null; strategy: string; bytes: number | null; limitBytes: number }}
  */
 function validateToolResultSize(result, policy, tool) {
-    const requestedLimit = Number(tool.maxResultBytes);
-    const limitBytes =
-        Number.isInteger(requestedLimit) && requestedLimit > 0
-            ? Math.max(16 * 1024, Math.min(64 * 1024 * 1024, requestedLimit))
-            : policy.maxToolResultBytes;
+    const limitBytes = resultLimit(policy, tool);
     const hint = getResultSizeHint(result);
     if (hint) {
         return {
@@ -931,7 +936,7 @@ function validateToolResultSize(result, policy, tool) {
         };
     }
     try {
-        const bytes = Buffer.byteLength(stableJsonStringify(result));
+        const bytes = Buffer.byteLength(JSON.stringify(result));
         return {
             error: bytes > limitBytes ? `Tool result is ${bytes} bytes; limit is ${limitBytes} bytes.` : null,
             strategy: 'stringify',
@@ -939,8 +944,16 @@ function validateToolResultSize(result, policy, tool) {
             limitBytes,
         };
     } catch {
-        return { error: null, strategy: 'unknown', bytes: null, limitBytes };
+        return { error: 'Tool result is not JSON serializable.', strategy: 'unknown', bytes: null, limitBytes };
     }
+}
+
+/** @param {McpRegistryPolicy} policy @param {McpToolDefinition} tool */
+function resultLimit(policy, tool) {
+    const requested = Number(tool.maxResultBytes);
+    return Number.isInteger(requested) && requested > 0
+        ? Math.max(16 * 1024, Math.min(64 * 1024 * 1024, requested))
+        : policy.maxToolResultBytes;
 }
 
 /**

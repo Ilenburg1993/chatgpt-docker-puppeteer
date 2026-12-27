@@ -73,7 +73,7 @@ async function reserveEphemeralPort() {
 /**
  * @param {'max-autonomy' | 'least-privilege'} profile
  */
-async function openOAuthModernShadow(profile) {
+async function openOAuthModernShadow(profile, redirectUri = 'http://127.0.0.1/callback', legacy = false) {
     const tempDir = await mkdtemp(path.join(os.tmpdir(), `mcp-oauth-2026-${profile}-`));
     tempDirs.push(tempDir);
     vi.stubEnv('COPILOT_MCP_AUTH_MODE', 'oauth');
@@ -108,7 +108,7 @@ async function openOAuthModernShadow(profile) {
     assert.equal(config.initialScopeProfile, profile);
     const registered = await postJson(`${resource}/oauth/register`, {
         client_name: `MCP 2026 ${profile} shadow`,
-        redirect_uris: ['http://127.0.0.1/callback'],
+        redirect_uris: [redirectUri],
     });
     const clientId = String(registered['client_id']);
     assert.match(clientId, /^mcp_dev_/u);
@@ -119,7 +119,7 @@ async function openOAuthModernShadow(profile) {
     const authorize = new URL(`${resource}/oauth/authorize`);
     authorize.searchParams.set('response_type', 'code');
     authorize.searchParams.set('client_id', clientId);
-    authorize.searchParams.set('redirect_uri', 'http://127.0.0.1/callback');
+    authorize.searchParams.set('redirect_uri', redirectUri);
     authorize.searchParams.set('scope', config.initialScopes.join(' '));
     authorize.searchParams.set('resource', resource);
     authorize.searchParams.set('state', state);
@@ -139,7 +139,7 @@ async function openOAuthModernShadow(profile) {
     const tokenSet = await postForm(`${resource}/oauth/token`, {
         grant_type: 'authorization_code',
         client_id: clientId,
-        redirect_uri: 'http://127.0.0.1/callback',
+        redirect_uri: redirectUri,
         code,
         code_verifier: verifier,
         resource,
@@ -154,14 +154,14 @@ async function openOAuthModernShadow(profile) {
 
     const client = new Client(
         { name: `mcp-oauth-2026-${profile}-shadow`, version: '1.0.0' },
-        { versionNegotiation: { mode: { pin: MCP_PROTOCOL_MODERN_VERSION } } },
+        { versionNegotiation: legacy ? { mode: 'legacy' } : { mode: { pin: MCP_PROTOCOL_MODERN_VERSION } } },
     );
     const transport = new StreamableHTTPClientTransport(new URL(`${resource}/mcp`), {
         requestInit: { headers: { authorization: `Bearer ${accessToken}` } },
     });
     await client.connect(transport);
-    assert.equal(client.getProtocolEra(), 'modern');
-    assert.equal(client.getNegotiatedProtocolVersion(), MCP_PROTOCOL_MODERN_VERSION);
+    assert.equal(client.getProtocolEra(), legacy ? 'legacy' : 'modern');
+    assert.equal(client.getNegotiatedProtocolVersion(), legacy ? '2025-11-25' : MCP_PROTOCOL_MODERN_VERSION);
 
     return { server, client, config, processHost };
 }
@@ -173,6 +173,70 @@ afterEach(async () => {
 });
 
 describe('MCP OAuth + modern 2026 shadow', () => {
+    it.each([true, false])(
+        'delivers actual values through Google DCR, PKCE and repeated calls legacy=%s',
+        async (legacy) => {
+            const shadow = await openOAuthModernShadow(
+                'max-autonomy',
+                'https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-0123abc',
+                legacy,
+            );
+            try {
+                for (const request of [
+                    { name: 'repo_read_file', arguments: { path: 'package.json', startLine: 1, endLine: 5 } },
+                    { name: 'repo_read_file', arguments: { path: 'package.json', startLine: 1, endLine: 5 } },
+                    { name: 'repo_tree', arguments: { path: 'src/copilot/mcp/registry' } },
+                    {
+                        name: 'repo_search_text',
+                        arguments: { pattern: 'chatgpt-docker-puppeteer', path: 'package.json' },
+                    },
+                    {
+                        name: 'repo_read_file',
+                        arguments: { batch: [{ path: 'package.json', startLine: 1, endLine: 5 }] },
+                    },
+                ]) {
+                    const response = await shadow.client.callTool(request);
+                    const text = response.content[0];
+                    assert.equal(response.isError ?? false, false, JSON.stringify(text));
+                    assert.ok(text && text.type === 'text');
+                    assert.deepEqual(JSON.parse(text.text), response.structuredContent);
+                    assert.match(text.text, request.name === 'repo_tree' ? /runtime.js/u : /chatgpt-docker-puppeteer/u);
+                }
+                const pages = [];
+                let cursor;
+                for (let i = 0; i < 2; i++) {
+                    const response = await shadow.client.callTool({
+                        name: 'repo_tree',
+                        arguments: { path: 'src/copilot/mcp/registry', maxEntries: 1, ...(cursor ? { cursor } : {}) },
+                    });
+                    const block = response.content[0];
+                    assert.ok(block && block.type === 'text');
+                    const decoded = JSON.parse(block.text);
+                    assert.equal(decoded.entries.length, 1);
+                    pages.push(decoded.entries[0]);
+                    cursor = decoded.nextCursor;
+                    assert.ok(cursor);
+                }
+                assert.notDeepEqual(pages[0], pages[1]);
+                const marker = randomBytes(16).toString('hex');
+                const terminal = await shadow.client.callTool({
+                    name: 'terminal_exec',
+                    arguments: { command: 'printf ' + marker },
+                });
+                const block = terminal.content[0];
+                assert.ok(block && block.type === 'text');
+                const output = JSON.parse(block.text);
+                assert.equal(output.stdout, marker);
+                assert.equal(output.exitCode, 0);
+                assert.equal(output.args, undefined);
+            } finally {
+                await shadow.client.close().catch(() => undefined);
+                await closeServer(shadow.server);
+                await shadow.processHost.dispose();
+            }
+        },
+    );
+
     it('uses max-autonomy by default and executes read/write-scoped work without reauthorization', async () => {
         const shadow = await openOAuthModernShadow('max-autonomy');
         try {
@@ -191,6 +255,14 @@ describe('MCP OAuth + modern 2026 shadow', () => {
             const parity = buildMcpToolWireParityProjection(tools.tools, snapshot.toolFingerprints);
             assert.equal(parity.matches, true, JSON.stringify(parity));
             assert.equal(parity.matchingToolCount, 88);
+            const standard = await shadow.client.callTool({
+                name: 'repo_read_file',
+                arguments: { path: 'package.json', startLine: 1, endLine: 5 },
+            });
+            const compact = standard.content[0];
+            assert.ok(compact && compact.type === 'text');
+            assert.doesNotMatch(compact.text, /chatgpt-docker-puppeteer/u);
+            assert.match(JSON.stringify(standard.structuredContent), /chatgpt-docker-puppeteer/u);
             const read = await shadow.client.callTool({ name: 'repo_status', arguments: {} });
             assert.notEqual(read.isError, true);
             const readStructured = /** @type {Record<string, unknown>} */ (read.structuredContent ?? {});

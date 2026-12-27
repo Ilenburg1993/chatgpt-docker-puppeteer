@@ -209,7 +209,13 @@ export const llmBLiveTools = [
                 .boolean()
                 .optional()
                 ['describe']('view=readiness only: return the complete readiness tree. Default: compact view.'),
-            limit: z.number().int().min(1).max(100).optional()['describe']('view=runs only: persisted run limit. Default: 20.'),
+            limit: z
+                .number()
+                .int()
+                .min(1)
+                .max(100)
+                .optional()
+                ['describe']('view=runs only: persisted run limit. Default: 20.'),
         },
 
         handler: async ({ view, includeSqliteRuntimeHealth, includeDetails, limit }, operationContext) => {
@@ -218,10 +224,13 @@ export const llmBLiveTools = [
             const environmentAuthority = requireMcpToolModelGatewayLiveRunEnvironmentAuthority(operationContext);
             if (projection === 'runs') {
                 if (includeSqliteRuntimeHealth !== undefined || includeDetails !== undefined) {
-                    return errorResult('includeSqliteRuntimeHealth/includeDetails are valid only with view=readiness.', {
-                        code: 'ERR_LLMB_LIVE_READ_VIEW_FIELDS',
-                        view: projection,
-                    });
+                    return errorResult(
+                        'includeSqliteRuntimeHealth/includeDetails are valid only with view=readiness.',
+                        {
+                            code: 'ERR_LLMB_LIVE_READ_VIEW_FIELDS',
+                            view: projection,
+                        },
+                    );
                 }
                 const result = await readModelGatewayPersistedLiveRuns(workspace, limit ?? 20, {
                     environmentAuthority,
@@ -243,11 +252,15 @@ export const llmBLiveTools = [
                     view: projection,
                 });
             }
-            const execution = await executeModelGatewayLiveReadiness(workspace, includeSqliteRuntimeHealth === true, {
-                environmentAuthority,
-                ...(operationContext?.signal ? { signal: operationContext.signal } : {}),
-                sqliteFingerprint: requireMcpToolModelGatewaySqliteFingerprintCapability(operationContext),
-            });
+            const readSnapshot = () =>
+                executeModelGatewayLiveReadiness(workspace, includeSqliteRuntimeHealth === true, {
+                    environmentAuthority,
+                    ...(operationContext?.signal ? { signal: operationContext.signal } : {}),
+                    sqliteFingerprint: requireMcpToolModelGatewaySqliteFingerprintCapability(operationContext),
+                });
+            const first = await readSnapshot();
+            const execution =
+                first.unstableSnapshot && !operationContext?.signal.aborted ? await readSnapshot() : first;
             if (!execution.success || !execution.parsed) {
                 return errorResult(execution.error ?? 'LLM-B live readiness did not return valid JSON.', {
                     code: 'ERR_LLMB_LIVE_READINESS',

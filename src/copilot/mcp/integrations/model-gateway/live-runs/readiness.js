@@ -107,6 +107,7 @@ async function buildLiveReadinessFingerprint(workspace, includeSqliteRuntimeHeal
     const sqliteLogical = sqliteFingerprintCapability?.read() ?? 'unavailable:no-sqlite-fingerprint-capability';
     const sqliteMs = Number((performance.now() - sqliteStartedAt).toFixed(3));
     return {
+        cacheable: !sqliteLogical.startsWith('unavailable:'),
         value: `${workspace.workspaceRoot}:${includeSqliteRuntimeHealth ? 'sqlite-health' : 'file-health'}:${catalogFile}:${sqliteLogical}:${byokHealthFile}`,
         durationMs: Number((performance.now() - startedAt).toFixed(3)),
         catalogFileMs,
@@ -163,10 +164,10 @@ export async function executeModelGatewayLiveReadiness(workspace, includeSqliteR
         options.sqliteFingerprint,
     );
     throwIfAborted(options.signal);
-    const key = initialFingerprint.value;
+    const key = proofState.contextId + ':' + initialFingerprint.value;
     const now = options.now?.() ?? Date.now();
     pruneLiveReadinessCache(now);
-    const cached = liveReadinessCache.get(key);
+    const cached = initialFingerprint.cacheable ? liveReadinessCache.get(key) : undefined;
     if (cached && now - cached.completedAtMs <= MODEL_GATEWAY_LIVE_READINESS_CACHE_TTL_MS) {
         const totalMs = Number((performance.now() - requestStartedAt).toFixed(3));
         return {
@@ -235,7 +236,6 @@ export async function executeModelGatewayLiveReadiness(workspace, includeSqliteR
             parsed = null;
             throw new Error('LLM-B live readiness returned no valid context-bound redaction proof.');
         }
-        proofState.proof = returnedProof;
         throwIfAborted(options.signal);
         const completionFingerprintStartedAt = performance.now();
         const completedFingerprint = await buildLiveReadinessFingerprint(
@@ -256,9 +256,10 @@ export async function executeModelGatewayLiveReadiness(workspace, includeSqliteR
             unstableSnapshot = true;
             parsed = null;
             error = 'Model Gateway readiness state changed during build; retry required.';
-        } else {
+        } else if (initialFingerprint.cacheable && completedFingerprint.cacheable) {
+            proofState.proof = returnedProof;
             const completedAtMs = options.now?.() ?? Date.now();
-            liveReadinessCache.set(initialFingerprint.value, {
+            liveReadinessCache.set(key, {
                 parsed,
                 completedAtMs,
                 processDurationMs: processMs,

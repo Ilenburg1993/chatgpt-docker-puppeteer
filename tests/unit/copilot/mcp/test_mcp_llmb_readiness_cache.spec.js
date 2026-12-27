@@ -105,6 +105,25 @@ describe('LLM-B readiness cache snapshot stability', () => {
         assert.equal(await readRunCount(fixture.countPath), 1);
     });
 
+    it('isolates identical fingerprints by authority and never caches unavailable SQLite', async () => {
+        const fixture = await createReadinessFixture();
+        const first = {
+            environmentAuthority: fixture.environmentAuthority,
+            sqliteFingerprint: { read: () => 'stable' },
+        };
+        const second = { ...first, environmentAuthority: { ...fixture.environmentAuthority } };
+        await executeModelGatewayLiveReadiness(fixture.workspace, false, first);
+        const other = await executeModelGatewayLiveReadiness(fixture.workspace, false, second);
+        assert.equal(other.execution, 'fresh-process');
+        assert.deepEqual(await readRunLog(fixture.countPath), ['run:none', 'run:none']);
+        for (let i = 0; i < 2; i++) {
+            const missing = await executeModelGatewayLiveReadiness(fixture.workspace, false, {
+                environmentAuthority: fixture.environmentAuthority,
+            });
+            assert.equal(missing.execution, 'fresh-process');
+        }
+    });
+
     it('expires the operational cache at the explicit freshness budget without wall-clock sleeping', async () => {
         const fixture = await createReadinessFixture();
         const sqliteFingerprint = Object.freeze({ read: () => 'stable-ttl-state' });

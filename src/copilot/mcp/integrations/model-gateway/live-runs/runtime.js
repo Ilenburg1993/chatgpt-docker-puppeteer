@@ -451,6 +451,7 @@ export async function readModelGatewayPersistedLiveRuns(workspace, limit, option
             ...result,
             success: false,
             parsed: null,
+            ...(ownerPrincipalKey ? { stdout: '', stderr: '' } : {}),
             error: result.error ?? 'LLM-B live runs did not return valid JSON.',
         };
     }
@@ -463,19 +464,69 @@ export async function readModelGatewayPersistedLiveRuns(workspace, limit, option
         ownerPrincipalKey,
     });
     const ownedRunIds = new Set(detachedRuns.map((row) => String(row['runId'] ?? '')).filter(Boolean));
-    const sourceRuns = Array.isArray(parsed['runs']) ? parsed['runs'] : [];
-    const ownedRuns = sourceRuns
-        .filter((row) => row && typeof row === 'object' && ownedRunIds.has(String(row['runId'] ?? '')))
-        .slice(0, boundedLimit);
-    parsed['runs'] = ownedRuns;
-    parsed['detachedRuns'] = detachedRuns.slice(0, boundedLimit);
-    parsed['count'] = ownedRuns.length;
-    parsed['limit'] = boundedLimit;
-    parsed['visibility'] = 'principal-owned-detached-runs';
-    parsed['ownerProvenance'] = 'detached-manifest';
-    parsed['completeness'] = 'bounded-global-source-window';
-    parsed['sourceWindowLimit'] = sourceWindowLimit;
-    return { ...result, success: true, parsed, error: null };
+    // The CLI writes rows with a terminal-live ID, distinct from the detached manifest UUID.
+    // Only a canonical artifact directory links those records to the authenticated owner.
+    const ownedDirs = new Set([...ownedRunIds].map((id) => 'artifacts/terminal-live/' + id));
+    const sourceRuns = Array.isArray(parsed['rows'])
+        ? parsed['rows']
+        : Array.isArray(parsed['runs'])
+          ? parsed['runs']
+          : [];
+    const ownedRuns = sourceRuns.filter(
+        (row) =>
+            row &&
+            typeof row === 'object' &&
+            (typeof row.artifactDir === 'string' ? ownedDirs.has(row.artifactDir) : ownedRunIds.has(row.runId)),
+    );
+    const runs = ownedRuns.slice(0, boundedLimit).map((row) => {
+        const {
+            runId,
+            scenarioKind,
+            status,
+            ok,
+            blocked,
+            startedAt,
+            completedAt,
+            durationMs,
+            exitCode,
+            artifactDir,
+            summaryPath,
+            criteriaTotal,
+            criteriaFailed,
+        } = row;
+        return {
+            runId,
+            scenarioKind,
+            status,
+            ok,
+            blocked,
+            startedAt,
+            completedAt,
+            durationMs,
+            exitCode,
+            artifactDir,
+            summaryPath,
+            criteriaTotal,
+            criteriaFailed,
+        };
+    });
+    // Build a new projection. Never pass through unfiltered rows or future sibling collections.
+    const visible = {
+        schema: 'model-gateway-live-runs',
+        ok: parsed['ok'] !== false,
+        runs,
+        detachedRuns: detachedRuns.slice(0, boundedLimit),
+        count: runs.length,
+        limit: boundedLimit,
+        matchingRunsInWindow: ownedRuns.length,
+        matchingDetachedInWindow: detachedRuns.length,
+        truncated: ownedRuns.length > boundedLimit || detachedRuns.length > boundedLimit,
+        visibility: 'principal-owned-detached-runs',
+        ownerProvenance: 'detached-manifest',
+        completeness: 'bounded-global-source-window',
+        sourceWindowLimit,
+    };
+    return { ...result, stdout: JSON.stringify(visible), success: true, parsed: visible, error: null };
 }
 
 /**
@@ -637,7 +688,8 @@ export async function readDetachedLiveRunManifest(workspace, manifestPath, expec
         if (parsed.outDir !== expectedOutDir || parsed.logPath !== expectedLogPath) return null;
         if (
             parsed.ownerPrincipalKey !== undefined &&
-            (typeof parsed.ownerPrincipalKey !== 'string' || !normalizeOptionalLiveRunOwnerPrincipalKey(parsed.ownerPrincipalKey))
+            (typeof parsed.ownerPrincipalKey !== 'string' ||
+                !normalizeOptionalLiveRunOwnerPrincipalKey(parsed.ownerPrincipalKey))
         ) {
             return null;
         }
@@ -851,7 +903,8 @@ export async function reapCompletedDetachedLiveRuns(workspace, options = {}) {
             }
             return result;
         });
-    const deleteRunState = options.deps?.deleteRunState ?? ((runId) => deleteStoppedDetachedLiveRunState(workspace, runId));
+    const deleteRunState =
+        options.deps?.deleteRunState ?? ((runId) => deleteStoppedDetachedLiveRunState(workspace, runId));
     const rows = await listRuns();
     const candidates = rows.filter((row) => {
         if (row?.['processIdentity'] !== 'verified') return false;

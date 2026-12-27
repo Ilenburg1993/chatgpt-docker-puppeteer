@@ -4037,6 +4037,36 @@ export function createDevOAuthRuntime(options = {}) {
     return Object.freeze({
         config: boundProcessConfig,
         isEnabled: isBuiltInDevOAuthEnabled,
+        // Presentation only. A callback alone is not a credential. Check the local registration
+        // on each verified call (including decision cache hits) without changing principal ownership.
+        /**
+         * @param {import('../resource-server/service.js').McpAuthConfig} config
+         * @param {import('../resource-server/service.js').McpAuthorizationDecision} decision
+         */
+        async usesGeminiTextResults(config, decision) {
+            const id = decision.verifiedClientId;
+            if (
+                !boundProcessConfig.geminiTextResults ||
+                !decision.allowed ||
+                !decision.principal?.verified ||
+                decision.method !== 'oauth-jwks' ||
+                !id?.startsWith('mcp_dev_') ||
+                !isBuiltInDevOAuthEnabled(config)
+            )
+                return false;
+            await ensureRegisteredClientsLoaded(boundProcessConfig);
+            const client = registeredClients.get(id);
+            return (
+                client?.source === 'dcr' &&
+                !isRegisteredClientExpired(client) &&
+                client.redirectUris.length > 0 &&
+                client.redirectUris.every((uri) =>
+                    /^https:\/\/oauth-redirect(?:-sandbox|-test)?\.googleusercontent\.com\/[ra]\/user_bound_custom-mcp-[A-Za-z0-9_-]+$/u.test(
+                        uri,
+                    ),
+                )
+            );
+        },
         buildMetadata: buildBuiltInDevOAuthMetadata,
         buildClientMetadata: buildBuiltInDevOAuthClientMetadata,
         handleRequest: handleBuiltInDevOAuthRequest,

@@ -115,7 +115,7 @@ export const mcpLatencyAttributionTool = defineMcpRawTool({
         input = {},
         /** @type {import('#copilot/mcp/public/protocol/tools').McpToolOperationContext | undefined} */ operationContext,
     ) =>
-        okResult(
+        frameLatencyDiagnostic(
             await runMcpLatencyAttributionDiagnostic(
                 /** @type {{ reportedSlow?: boolean; clientSchemaProjectionStale?: boolean; timeoutMs?: number; includeDetails?: boolean }} */ (
                     input
@@ -127,3 +127,8 @@ export const mcpLatencyAttributionTool = defineMcpRawTool({
             ),
         ),
 });
+
+/** @param {Record<string, unknown>} report */
+function frameLatencyDiagnostic(report) {
+    return okResult(report, JSON.stringify(report));
+}

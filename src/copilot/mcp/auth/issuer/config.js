@@ -44,6 +44,7 @@ export const DEV_OAUTH_REQUEST_BUDGET_DEFAULTS = Object.freeze({
  *     schemaVersion: 1;
  *     kind: 'copilot-mcp-dev-oauth-process-config';
  *     enabled: boolean;
+ *     geminiTextResults: boolean;
  *     allowHttpLocalhost: boolean;
  *     cimdEnabled: boolean;
  *     diagnosticsEnabled: boolean;
@@ -123,6 +124,7 @@ export function readDevOAuthProcessConfig(env = process.env) {
         schemaVersion: DEV_OAUTH_PROCESS_CONFIG_SCHEMA_VERSION,
         kind: DEV_OAUTH_PROCESS_CONFIG_KIND,
         enabled: readBoolean(env['COPILOT_MCP_DEV_OAUTH_ENABLED'], true),
+        geminiTextResults: readBoolean(env['COPILOT_MCP_DEV_OAUTH_GEMINI_TEXT_RESULTS'], true),
         allowHttpLocalhost: readBoolean(env['COPILOT_MCP_DEV_OAUTH_ALLOW_HTTP_LOCALHOST'], true),
         cimdEnabled: readBoolean(env['COPILOT_MCP_DEV_OAUTH_CIMD_ENABLED'], true),
         diagnosticsEnabled: readBoolean(env['COPILOT_MCP_DEV_OAUTH_DIAGNOSTICS_ENABLED'], false),
