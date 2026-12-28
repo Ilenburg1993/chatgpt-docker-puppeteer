@@ -103,6 +103,7 @@ contrato vigente.
 
 - `../model-gateway/README.md` — contrato arquitetural da camada.
 - [Seleção gratuita, admissão de sondas e retenção](LLM_B_SELECAO_GRATUITA_ADMISSAO_ROADMAP_2026-12-28.md)
+- [Testes live e tutorial de seleção consecutiva de modelos](LLM_B_TESTES_LIVE_SELECAO_CONSECUTIVA_2026-12-28.md)
 - [Guia operacional da LLM-B](TERMINAL_LLM_B_COPILOT_BYOK_GUIA_2026-12-28.md)
 - `LLM_B_MODEL_GATEWAY_ROUTE_TRIAL_GAPS_ROADMAP_2026-12-28.md` — evidência operacional datada de seleção `repo_agent`, probes, handoffs same-session e gaps; não certifica a rota atual.
 - `model-gateway/CANONICAL_MODEL_GATEWAY_OPERATIONAL_AND_CODE_REFERENCE_2026-06-02.md` — referência
