@@ -446,6 +446,8 @@ export class ModelGatewayEnvProfileStore {
      *     baseUrl: string | null;
      *     model: string | null;
      *     configuredModels?: string[];
+     *     maxRequestTokens?: number|null;
+     *     tokensPerMinute?: number|null;
      *     ready: boolean;
      *     auth: { apiKeyConfigured: boolean; bearerTokenConfigured: boolean; headersConfigured: boolean };
      *     metadataKeys: string[];
@@ -469,6 +471,8 @@ export class ModelGatewayEnvProfileStore {
                 providerType: text(materialized.env['COPILOT_BYOK_PROVIDER_TYPE']),
                 baseUrl: text(materialized.env['COPILOT_BYOK_BASE_URL']),
                 model: text(materialized.env['COPILOT_BYOK_MODEL']),
+                maxRequestTokens: Number(materialized.env['COPILOT_BYOK_MAX_REQUEST_TOKENS']) || null,
+                tokensPerMinute: Number(materialized.env['COPILOT_BYOK_TOKENS_PER_MINUTE']) || null,
                 configuredModels: [
                     ...new Set(
                         (materialized.env['COPILOT_BYOK_MODELS'] ?? '')

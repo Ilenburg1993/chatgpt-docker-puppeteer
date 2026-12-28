@@ -60,6 +60,7 @@ function reasonCounts(reasons) {
  *     freshProof: boolean;
  *     historicalProof: boolean;
  *     stale: boolean;
+ *     runtimeProofAt: number|null;
  *     proofAgeMs: number | null;
  *     proofMaxAgeMs: number;
  *     verifiedProbes: string[];
@@ -87,6 +88,7 @@ function probeSummary(health, precomputedRuntimeProof = null) {
         freshProof: runtimeProof.hasFreshProof,
         historicalProof: runtimeProof.hasHistoricalProof,
         stale: runtimeProof.stale,
+        runtimeProofAt: runtimeProof.latestProofAt,
         proofAgeMs: runtimeProof.ageMs,
         proofMaxAgeMs: runtimeProof.maxAgeMs,
         verifiedProbes: [...runtimeProof.freshProbeKinds],

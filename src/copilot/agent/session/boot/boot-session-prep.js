@@ -1,4 +1,5 @@
 // @ts-check
+import { SESSION_CLEANUP_ON_BOOT } from '#copilot/config/agent';
 /**
  * @module copilot/agent/session/boot-session-prep
  * @file Seams de preparação de sessão no pipeline de boot.
@@ -6,7 +7,6 @@
 
 import { EMITTER_SESSION_CLEANUP } from '#copilot/events';
 import { defaultEventCollector } from '../../ports/event-observer-port.js';
-import { defaultMetrics } from '../../ports/metrics-port.js';
 import { cleanupStaleSessionsWithPolicy } from '../lifecycle/index.js';
 import { wireSessionEvents } from '../wiring/index.js';
 
@@ -125,28 +125,25 @@ export function stepAttachEventCollector(session, state) {
  * @returns {void}
  */
 export function stepCleanupStaleSessions(client, session, ctx) {
+    // The SDK session store is shared even when AGENT_STATE_FILE is isolated.
+    if (!SESSION_CLEANUP_ON_BOOT) return;
     void ctx.trackBackgroundTask(
         cleanupStaleSessionsWithPolicy(
             client,
-            { currentSessionId: session.sessionId },
+            { currentSessionId: session.sessionId, dryRun: true },
             { label: 'session.cleanup.stale', phase: 'boot', sessionId: session.sessionId },
         ).then((policyResult) => {
             if (!policyResult.ok) {
                 return;
             }
             const result = policyResult.value;
-            if (result.deleted > 0) {
-                for (let i = 0; i < result.deleted; i++) {
-                    defaultMetrics.recordSessionCleanup();
-                }
-            }
-            if (result.deleted > 0 || result.errors.length > 0) {
+            if (result.candidateCount || result.errors.length > 0) {
                 ctx.emit(EMITTER_SESSION_CLEANUP, result);
             }
         }),
         {
             label: 'session.cleanup.stale',
-            description: 'Cleanup stale SDK sessions after boot',
+            description: 'Report stale SDK sessions without deleting shared history',
         },
     );
 }

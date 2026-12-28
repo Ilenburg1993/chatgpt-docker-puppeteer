@@ -769,6 +769,22 @@ export class SqliteModelGatewayCatalogStore {
         initializedSqliteCatalogDatabases.add(this.#db);
     }
 
+    /** Exact default projection only. Never borrow a price from another provider or route.
+     * @param {string} provider
+     * @param {string} model
+     */
+    readDefaultModelProjection(provider, model) {
+        const key = [provider, model, 'default'].join(':');
+        const row = this.#db
+            .prepare(
+                'SELECT payload_json FROM copilot_model_gateway_model_projections WHERE projection_key=? AND provider_id=? AND provider_model=? AND route_profile=?',
+            )
+            .get(key, provider, model, 'default');
+        return row && typeof row === 'object' && 'payload_json' in row && typeof row.payload_json === 'string'
+            ? parsePayload(row.payload_json)
+            : null;
+    }
+
     /**
      * @returns {Promise<ReturnType<typeof normalizeStoredCatalogSnapshot>>}
      */
@@ -818,39 +834,47 @@ export class SqliteModelGatewayCatalogStore {
      * @returns {Promise<ReturnType<typeof normalizeStoredCatalogSnapshot>>}
      */
     async readRoutingSnapshot(options = {}) {
-        const meta = /** @type {{ payload_json: string } | undefined} */ (
-            this.#db
-                .prepare(
-                    `
-                        SELECT payload_json
-                        FROM copilot_model_gateway_snapshots
-                        WHERE snapshot_id = ?
-                        LIMIT 1
-                    `,
-                )
-                .get(ACTIVE_SNAPSHOT_ID)
-        );
-        const base = meta ? parsePayload(meta.payload_json) : {};
-        return normalizeStoredCatalogSnapshot({
-            ...base,
-            sources: readPayloadRows(this.#db, 'copilot_model_gateway_catalog_sources', 'source_id'),
-            routeOptions: readPayloadRows(this.#db, 'copilot_model_gateway_route_options', 'route_key'),
-            accountOverlays: readPayloadRows(this.#db, 'copilot_model_gateway_account_overlays', 'account_overlay_id'),
-            providerProjections: readPayloadRows(
-                this.#db,
-                'copilot_model_gateway_provider_projections',
-                'projection_key',
-            ),
-            projections: readPayloadRows(this.#db, 'copilot_model_gateway_model_projections', 'projection_key'),
-            importRuns: options.includeImportRuns
-                ? readPayloadRows(this.#db, 'copilot_model_gateway_import_runs', 'run_id')
-                : [],
-            modelEligibilityDecisions: readPayloadRows(
-                this.#db,
-                'copilot_model_gateway_eligibility_decisions',
-                'decision_key',
-            ),
+        // A single read transaction prevents a refresh from mixing two catalog revisions.
+        // Older stores embedded the full catalog here. Project only the revision id in SQLite.
+        const read = this.#db.transaction(() => {
+            const meta =
+                /** @type {{revision:string;schema_version:number;generated_at_ms:number;source:string}|undefined} */ (
+                    this.#db
+                        .prepare(
+                            `SELECT schema_version,source,generated_at_ms,json_extract(payload_json,'$.snapshotId') AS revision FROM copilot_model_gateway_snapshots WHERE snapshot_id=? LIMIT 1`,
+                        )
+                        .get(ACTIVE_SNAPSHOT_ID)
+                );
+            if (!meta) return null;
+            return {
+                schemaVersion: meta.schema_version,
+                snapshotId: meta.revision,
+                source: meta.source,
+                generatedAt: new Date(meta.generated_at_ms).toISOString(),
+                sources: readPayloadRows(this.#db, 'copilot_model_gateway_catalog_sources', 'source_id'),
+                routeOptions: readPayloadRows(this.#db, 'copilot_model_gateway_route_options', 'route_key'),
+                accountOverlays: readPayloadRows(
+                    this.#db,
+                    'copilot_model_gateway_account_overlays',
+                    'account_overlay_id',
+                ),
+                providerProjections: readPayloadRows(
+                    this.#db,
+                    'copilot_model_gateway_provider_projections',
+                    'projection_key',
+                ),
+                projections: readPayloadRows(this.#db, 'copilot_model_gateway_model_projections', 'projection_key'),
+                importRuns: options.includeImportRuns
+                    ? readPayloadRows(this.#db, 'copilot_model_gateway_import_runs', 'run_id')
+                    : [],
+                modelEligibilityDecisions: readPayloadRows(
+                    this.#db,
+                    'copilot_model_gateway_eligibility_decisions',
+                    'decision_key',
+                ),
+            };
         });
+        return normalizeStoredCatalogSnapshot(read());
     }
 
     /**
@@ -3431,7 +3455,7 @@ export class SqliteModelGatewayCatalogStore {
         const normalized = normalizeStoredCatalogSnapshot({
             ...snapshot,
             schemaVersion: MODEL_GATEWAY_CATALOG_SCHEMA_VERSION,
-            generatedAt: new Date().toISOString(),
+            generatedAt: new Date(dateMs(snapshot.generatedAt) ?? Date.now()).toISOString(),
             source: snapshot.source ?? 'catalog',
         });
         const generatedAtMs = dateMs(normalized.generatedAt) ?? Date.now();
@@ -3476,7 +3500,14 @@ export class SqliteModelGatewayCatalogStore {
                 snapshot.source,
                 generatedAtMs,
                 1,
-                payloadJson(snapshot),
+                // All other arrays have their own relational owner. Tombstones do not.
+                payloadJson({
+                    schemaVersion: snapshot.schemaVersion,
+                    snapshotId: snapshot.snapshotId,
+                    generatedAt: snapshot.generatedAt,
+                    source: snapshot.source,
+                    modelTombstones: snapshot.modelTombstones,
+                }),
             );
     }
 
@@ -3789,13 +3820,7 @@ export class SqliteModelGatewayCatalogStore {
         for (const row of rows) {
             const projectionKey = optionalString(row['projectionKey']) ?? 'unknown';
             const fieldPath = optionalString(row['fieldPath']) ?? 'unknown';
-            insert.run(
-                catalogConflictKey(row),
-                projectionKey,
-                fieldPath,
-                generatedAtMs,
-                payloadJson(row),
-            );
+            insert.run(catalogConflictKey(row), projectionKey, fieldPath, generatedAtMs, payloadJson(row));
         }
     }
 

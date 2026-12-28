@@ -7,6 +7,16 @@
 
 import { utf8ByteLength } from '#copilot/infra/public/platform/buffer';
 
+/**
+ * @param {{maxRequestTokens?:number|null,tokensPerMinute?:number|null}} [limits]
+ */
+export function probeTokenLimit(limits = {}) {
+    const values = [limits.maxRequestTokens, limits.tokensPerMinute]
+        .filter((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0)
+        .map(Number);
+    return values.length ? Math.min(...values) : null;
+}
+
 export const MODEL_GATEWAY_PROBE_LOW_REQUEST_TOKEN_LIMIT = 8_000;
 export const MODEL_GATEWAY_PROBE_RESPONSE_RESERVE_TOKENS = 1_024;
 export const MODEL_GATEWAY_PROBE_REQUEST_FLOOR_TOKENS = 16_384;
@@ -25,13 +35,7 @@ function estimateMessageTokens(message) {
  * @param {string} prompt
  */
 export function evaluateModelGatewayProbeAdmission(byok, mode, prompt) {
-    const limits = byok.limits;
-    const limit =
-        typeof limits.maxRequestTokens === 'number'
-            ? limits.maxRequestTokens
-            : typeof limits.tokensPerMinute === 'number'
-              ? limits.tokensPerMinute
-              : null;
+    const limit = probeTokenLimit(byok.limits);
     const estimatedRequestTokens = Math.max(
         MODEL_GATEWAY_PROBE_REQUEST_FLOOR_TOKENS,
         estimateMessageTokens(prompt) + MODEL_GATEWAY_PROBE_RESPONSE_RESERVE_TOKENS,
@@ -80,4 +84,69 @@ export function evaluateModelGatewayProbeAdmission(byok, mode, prompt) {
         limit,
         utilization: null,
     };
+}
+
+/** @typedef {ReturnType<typeof import('../profiles/env-profile-store.js').readModelGatewayByokProfileSummaries>[number]} Profile */
+/**
+ * @param {Profile[]} profiles
+ * @param {string} provider
+ * @param {string|null} [name]
+ */
+export function accountAdmission(profiles, provider, name = null) {
+    const accounts = profiles.filter((p) => p.preset === provider || (provider === 'kilo' && p.preset === 'kilo-code'));
+    const profile = name ? accounts.find((p) => p.name === name) : accounts.length === 1 ? accounts[0] : null;
+    const limit = profile ? probeTokenLimit(profile) : null;
+    const reason =
+        name && !profile
+            ? 'profile_provider_mismatch'
+            : accounts.length > 1 && !profile
+              ? 'ambiguous_provider_profile'
+              : profile && !profile.ready
+                ? 'profile_not_ready'
+                : limit !== null && limit < MODEL_GATEWAY_PROBE_REQUEST_FLOOR_TOKENS
+                  ? 'probe_token_limit'
+                  : null;
+    return {
+        profile: profile?.name ?? null,
+        limit,
+        requiredTokens: MODEL_GATEWAY_PROBE_REQUEST_FLOOR_TOKENS,
+        reason,
+        providerAttempted: false,
+    };
+}
+
+/** A task name such as repo_agent is not an account. Only propagate an attributed credential failure.
+ * @param {Record<string,unknown>[]} records
+ * @param {string} provider
+ * @param {string|null} profile
+ * @param {number} now
+ */
+export function accountCooldown(records, provider, profile, now) {
+    if (!profile) return null;
+    let success = 0,
+        failure = 0;
+    for (const record of records) {
+        const id = record['providerId'];
+        if (id !== provider && !(provider === 'kilo' && id === 'kilo-code')) continue;
+        const probes = record['probes'];
+        if (!probes || typeof probes !== 'object') continue;
+        for (const p of Object.values(probes)) {
+            if (
+                p?.accountProfile !== profile ||
+                p.providerAttempted !== true ||
+                typeof p.lastAt !== 'number' ||
+                p.lastAt > now
+            )
+                continue;
+            if (p.ok) success = Math.max(success, p.lastAt);
+            else if (
+                p.lastFailureStatusCode === 401 ||
+                (p.lastFailureStatusCode === 400 &&
+                    p.lastFailureKind === 'auth' &&
+                    /invalid api key|api[_ ]key[_ ](?:not valid|invalid|expired|disabled)/iu.test(p.lastMessage ?? ''))
+            )
+                failure = Math.max(failure, p.lastAt);
+        }
+    }
+    return failure > success && now - failure < 900000 ? 'account_auth_cooldown' : null;
 }

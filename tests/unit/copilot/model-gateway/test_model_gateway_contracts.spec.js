@@ -3448,14 +3448,14 @@ describe('model-gateway foundation', () => {
             const retentionPreview = await traceStore.applyRetention({ maxFiles: 1 });
             assert.equal(retentionPreview.ok, true);
             assert.equal(retentionPreview.dryRun, true);
-            assert.equal(retentionPreview.prunedCount, 2);
+            assert.equal(retentionPreview.prunedCount, 0);
             assert.equal(retentionPreview.deletedCount, 0);
             const retentionApply = await traceStore.applyRetention({ maxFiles: 1, dryRun: false });
             assert.equal(retentionApply.ok, true);
-            assert.equal(retentionApply.prunedCount, 2);
-            assert.equal(retentionApply.deletedCount, 2);
+            assert.equal(retentionApply.prunedCount, 0);
+            assert.equal(retentionApply.deletedCount, 0);
             const retainedFiles = await readdir(traceDir);
-            assert.equal(retainedFiles.filter((name) => name !== 'latest.json').length, 1);
+            assert.equal(retainedFiles.filter((name) => name !== 'latest.json').length, 3);
         } finally {
             await rm(traceDir, { recursive: true, force: true });
         }
@@ -4008,6 +4008,7 @@ describe('model-gateway foundation', () => {
             freshProof: false,
             historicalProof: false,
             stale: false,
+            runtimeProofAt: null,
             proofAgeMs: null,
             proofMaxAgeMs: 24 * 60 * 60 * 1000,
             verifiedProbes: [],

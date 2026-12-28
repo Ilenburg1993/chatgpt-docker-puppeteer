@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { freeSelectionOnly } from '../../../src/copilot/model-gateway/routing/cost.js';
 import { createConfiguredFsGrant, createConfiguredFsIo } from '#copilot/infra/public/composition/filesystem/configured';
 import {
     DEFAULT_MODEL_GATEWAY_CATALOG_PATH,
@@ -166,12 +167,14 @@ const effectiveSnapshot = {
     ],
 };
 const selection = auditModelGatewayPreRuntimeSelection(effectiveSnapshot, {
+    freeOnly: freeSelectionOnly(),
     strict,
     profiles: readProfiles(),
     secretRegistry,
     ...(runtimeProofWeights ? { runtimeProofWeights } : {}),
 });
 const postRuntimeSelection = auditModelGatewayPostRuntimeSelection(effectiveSnapshot, {
+    freeOnly: freeSelectionOnly(),
     strict,
     profiles: readProfiles(),
     secretRegistry,

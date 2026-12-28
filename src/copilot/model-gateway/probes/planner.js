@@ -1,4 +1,5 @@
 // @ts-check
+import { routeIsFree } from '../routing/cost.js';
 /**
  * Cost-bounded probe planning.
  *
@@ -83,7 +84,8 @@ export function estimateProbeCostUsd(projection, kind) {
     const input = finiteNumber(pricing['inputUsdPerMillion']);
     const output = finiteNumber(pricing['outputUsdPerMillion']);
     const request = finiteNumber(pricing['requestUsd']) ?? 0;
-    if (input === null && output === null && request === 0) return null;
+    if (routeIsFree(projection) === true) return 0;
+    if (input === null || output === null) return null;
     return ((input ?? 0) * estimate.input + (output ?? 0) * estimate.output) / 1_000_000 + request;
 }
 
@@ -111,8 +113,8 @@ export function estimateProbeCostUsd(projection, kind) {
  */
 export function planCostBoundedCatalogProbes(input) {
     const maxProbeCount = finiteNumber(input.maxProbeCount) ?? Number.POSITIVE_INFINITY;
-    const maxEstimatedCostUsd = finiteNumber(input.maxEstimatedCostUsd);
-    const unknownCostPolicy = input.unknownCostPolicy ?? (maxEstimatedCostUsd === null ? 'allow' : 'skip');
+    const maxEstimatedCostUsd = finiteNumber(input.maxEstimatedCostUsd) ?? 0;
+    const unknownCostPolicy = maxEstimatedCostUsd === 0 ? 'skip' : (input.unknownCostPolicy ?? 'skip');
     const allowedKinds = stringSet(input.allowedProbeKinds);
     const blockedKinds = stringSet(input.blockedProbeKinds);
     const projectionsByKey = new Map(
@@ -146,6 +148,14 @@ export function planCostBoundedCatalogProbes(input) {
                 continue;
             }
             const estimatedCostUsd = projection ? estimateProbeCostUsd(projection, kind) : null;
+            if (maxEstimatedCostUsd === 0 && projection && routeIsFree(projection) !== true) {
+                skipped.push({
+                    key,
+                    kind,
+                    reason: routeIsFree(projection) === false ? 'probe_cost_limit_reached' : 'probe_cost_unknown',
+                });
+                continue;
+            }
             if (estimatedCostUsd === null && unknownCostPolicy === 'skip') {
                 skipped.push({ key, kind, reason: 'probe_cost_unknown' });
                 continue;

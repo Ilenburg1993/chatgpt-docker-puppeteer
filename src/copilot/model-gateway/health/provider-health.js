@@ -56,6 +56,7 @@ const DEFAULT_BYOK_PROVIDER_HEALTH_PATH = join(process.cwd(), 'data', 'copilot-t
  * @property {string} kind
  * @property {string} status
  * @property {boolean} ok
+ * @property {string|null} [accountProfile]
  * @property {boolean} providerAttempted
  * @property {number} count
  * @property {number} successCount
@@ -332,6 +333,7 @@ function normalizeProbeRecord(kind, value) {
         kind,
         status,
         ok: value['ok'] === true,
+        accountProfile: typeof value['accountProfile'] === 'string' ? value['accountProfile'] : null,
         providerAttempted: value['providerAttempted'] !== false,
         count: normalizeCount(value['count']),
         successCount: normalizeCount(value['successCount']),
@@ -365,6 +367,7 @@ function normalizeProbeRecords(value) {
  *     kind: string;
  *     status: string;
  *     ok: boolean;
+ *     accountProfile?:string|null;
  *     providerAttempted?: boolean;
  *     message?: string | null | undefined;
  *     errorContext?: string | null | undefined;
@@ -381,6 +384,7 @@ function createUpdatedProbeRecord(previousProbe, input, now) {
         kind: input.kind,
         status: input.status,
         ok: input.ok,
+        accountProfile: input.accountProfile ?? null,
         providerAttempted: input.providerAttempted !== false,
         count: (previousProbe?.count ?? 0) + 1,
         successCount: (previousProbe?.successCount ?? 0) + (input.ok ? 1 : 0),
@@ -388,16 +392,10 @@ function createUpdatedProbeRecord(previousProbe, input, now) {
         lastAt: now,
         lastMessage: sanitizeHealthText(input.message) ?? previousProbe?.lastMessage ?? null,
         lastErrorContext: sanitizeHealthText(input.errorContext) ?? previousProbe?.lastErrorContext ?? null,
-        lastFailureKind: input.ok
-            ? null
-            : (sanitizeHealthText(input.failureKind) ?? previousProbe?.lastFailureKind ?? null),
-        lastFailureStatusCode: input.ok
-            ? null
-            : (normalizeOptionalNumber(input.failureStatusCode) ?? previousProbe?.lastFailureStatusCode ?? null),
-        lastRetryAfterSeconds: input.ok
-            ? null
-            : (normalizeOptionalNumber(input.retryAfterSeconds) ?? previousProbe?.lastRetryAfterSeconds ?? null),
-        lastResetAt: input.ok ? null : (normalizeIsoTimestamp(input.resetAt) ?? previousProbe?.lastResetAt ?? null),
+        lastFailureKind: input.ok ? null : sanitizeHealthText(input.failureKind),
+        lastFailureStatusCode: input.ok ? null : normalizeOptionalNumber(input.failureStatusCode),
+        lastRetryAfterSeconds: input.ok ? null : normalizeOptionalNumber(input.retryAfterSeconds),
+        lastResetAt: input.ok ? null : normalizeIsoTimestamp(input.resetAt),
     };
 }
 
@@ -1020,6 +1018,7 @@ export function recordByokProviderModelAgentProbeSuccess(input) {
  *     probeKind: string;
  *     status: string;
  *     ok?: boolean;
+ *     accountProfile?:string|null;
  *     providerAttempted?: boolean;
  *     message?: string | null;
  *     errorContext?: string | null;
@@ -1046,6 +1045,7 @@ export function recordByokProviderModelProbeResult(input) {
             kind: probeKind,
             status,
             ok,
+            accountProfile: input.accountProfile ?? null,
             providerAttempted: input.providerAttempted !== false,
             message: input.message,
             errorContext: input.errorContext,

@@ -1,4 +1,6 @@
 // @ts-check
+import { probeTokenLimit } from '../../model-gateway/probes/admission.js';
+import { freeSelectionOnly, routeIsFree } from '../../model-gateway/routing/cost.js';
 /**
  * src/copilot/terminal/commands/byok.js
  *
@@ -8,7 +10,7 @@
  * @module copilot/terminal/commands/byok
  */
 
-import { terminalByokGuide, guideSelection, returnToCopilot } from './byok-guide.js';
+import { terminalByokGuide, guideSelection, returnToCopilot, allowTerminalProbe, probeScope } from './byok-guide.js';
 import { rankTerminalProfiles } from '../../model-gateway/profiles/index.js';
 import { getApplicationWorkspaceInfra } from '#copilot/boot/application-infra';
 import { createConfiguredFsGrant, createConfiguredFsIo } from '#copilot/infra/public/composition/filesystem/configured';
@@ -491,7 +493,7 @@ function toGatewayRouteCandidate(model) {
             ? 'catalog'
             : 'static_seed');
     const cost = classifyByokModelCost(model);
-    const freeCost = meta?.freeTier === true || cost.kind === 'profile-free';
+    const freeCost = meta?.freeTier === true;
 
     return {
         id: optionalScalarString(meta?.gatewayId) ?? `${providerId}:${providerModel}`,
@@ -553,12 +555,7 @@ function toGatewayRouteCandidate(model) {
                 : {}),
         },
         routing: {
-            tier:
-                cost.kind === 'free' || cost.kind === 'profile-free'
-                    ? 'free'
-                    : cost.kind === 'metered'
-                      ? 'paid'
-                      : 'balanced',
+            tier: cost.kind === 'free' ? 'free' : cost.kind === 'metered' ? 'paid' : 'balanced',
             useCases: [],
         },
         verification: {
@@ -650,7 +647,8 @@ function classifyByokModelCost(model) {
     const meta = getByokModelMetadata(model);
     if (meta?.freeTier === true) return { kind: 'free', label: 'gratuito' };
     if (meta?.freeTier === false) return { kind: 'metered', label: 'pago/medido' };
-    if (meta?.profileFreeTier === true) return { kind: 'profile-free', label: 'gratuito pelo perfil' };
+    if (meta?.profileFreeTier === true)
+        return { kind: 'profile-free', label: 'perfil com indicação gratuita, preço do modelo não confirmado' };
     return { kind: 'unknown', label: 'custo desconhecido' };
 }
 
@@ -712,7 +710,7 @@ function scoreByokModel(model) {
     const ctxTokens = model.capabilities?.limits?.max_context_window_tokens ?? 0;
     let score = 0;
     if (cost.kind === 'free') score += 1_000_000_000;
-    if (cost.kind === 'profile-free') score += 900_000_000;
+    if (cost.kind === 'profile-free') score += 1;
     if (supportsByokReasoning(model)) score += 100_000_000;
     if (model.capabilities?.supports?.vision) score += 10_000_000;
     score += Math.min(Number(ctxTokens) || 0, 2_000_000);
@@ -898,8 +896,8 @@ function matchesRecommendFilters(model, filters, runtimeBudget = null) {
     const meta = getByokModelMetadata(model);
     const cost = classifyByokModelCost(model);
     const context = model.capabilities?.limits?.max_context_window_tokens ?? 0;
-    const maxRequest = meta?.rateLimits?.maxRequestTokens ?? meta?.rateLimits?.tokensPerMinute ?? null;
-    if (filters.freeOnly && cost.kind !== 'free' && cost.kind !== 'profile-free') return false;
+    const maxRequest = probeTokenLimit(meta?.rateLimits ?? {});
+    if (filters.freeOnly && cost.kind !== 'free') return false;
     if (filters.meteredOnly && cost.kind !== 'metered') return false;
     if (filters.unknownCostOnly && cost.kind !== 'unknown') return false;
     if (!matchesByokProviderFilter(model, filters.provider)) return false;
@@ -1347,6 +1345,9 @@ async function renderByokModelRoute(println, projection, rest, eventBus = null) 
     let route;
     try {
         route = routeGatewayModels(candidates, profileId, {
+            ...(freeSelectionOnly()
+                ? { selectionBlocker: (model) => (routeIsFree(model) === true ? null : 'free_route_required') }
+                : {}),
             routeProfile: projection.summary.profile ?? null,
             excludeFailed: true,
             requireAgentProbeOk: strict,
@@ -4502,12 +4503,14 @@ async function renderByokGatewaySelectionAudit(println, rest) {
           }
         : snapshot;
     const selection = auditModelGatewayPreRuntimeSelection(selectionSnapshot, {
+        freeOnly: freeSelectionOnly(),
         strict: args.strict,
         profiles: args.profiles,
         secretRegistry,
     });
     const postRuntimeSelection = args.effective
         ? auditModelGatewayPostRuntimeSelection(selectionSnapshot, {
+              freeOnly: freeSelectionOnly(),
               strict: args.strict,
               profiles: args.profiles,
               secretRegistry,
@@ -7249,6 +7252,7 @@ async function recordByokProbeHealth(mode, probe) {
     const providerAttempted = didConfiguredByokProbeAttemptProvider(probe);
     recordByokProviderModelProbeResult({
         ...healthIdentity,
+        accountProfile: probe.profile,
         probeKind: mode,
         status: probe.status,
         ok: probe.ok,
@@ -7644,12 +7648,25 @@ export async function cmdByok({ println, eventBus = null }, arg) {
     }
     const { envKeys, models, profiles, summary } = projection;
     if (['list', 'plan', 'sync', 'find', 'connect', 'test'].includes(sub)) {
-        return guideSelection(sub, rest, () => rankTerminalProfiles(profiles, readHealthForByokProfile), {
-            println,
-            selectors: BYOK_RUNTIME_SELECTOR_ENV_KEYS,
-            clearRuntimeSelectors,
-            probe: async (selection) => (await runByokProbe('agent', selection, eventBus)).probe,
-        });
+        const store = new SqliteModelGatewayCatalogStore();
+        return guideSelection(
+            sub,
+            rest,
+            (model) =>
+                rankTerminalProfiles(
+                    model ? profiles.map((p) => ({ ...p, model })) : profiles,
+                    readHealthForByokProfile,
+                    Date.now(),
+                    (provider, id) => store.readDefaultModelProjection?.(provider, id) ?? null,
+                    listByokProviderModelHealth(),
+                ),
+            {
+                println,
+                selectors: BYOK_RUNTIME_SELECTOR_ENV_KEYS,
+                clearRuntimeSelectors,
+                probe: async (selection) => (await runByokProbe('agent', selection, eventBus)).probe,
+            },
+        );
     }
 
     if (sub === 'env') {
@@ -8049,12 +8066,15 @@ export async function cmdByok({ println, eventBus = null }, arg) {
                 shortlistArgs.filter((item) => /^(?:--)?timeout[:=]/iu.test(item)),
             ).timeoutMs;
             if (!filters.avoidLowLimit) filters.avoidLowLimit = true;
+            if (freeSelectionOnly()) filters.freeOnly = true;
             if (!hasExplicitByokProbeLimit(shortlistArgs)) filters.limit = DEFAULT_BYOK_SHORTLIST_PROBE_LIMIT;
             const runtimeBudget = readCurrentByokRequestBudget();
             const discovered = await discoverByokCatalogForCommand(projection, filters);
             const modelList = discovered.models.length > 0 ? discovered.models : models;
-            const eligibleModels = rankByokModels(modelList).filter((model) =>
-                matchesRecommendFilters(model, filters, runtimeBudget),
+            const eligibleModels = rankByokModels(modelList).filter(
+                (model) =>
+                    matchesRecommendFilters(model, filters, runtimeBudget) &&
+                    (!freeSelectionOnly() || classifyByokModelCost(model).kind === 'free'),
             );
             const candidates = eligibleModels.slice(0, filters.limit);
             println('');
@@ -8155,14 +8175,18 @@ export async function cmdByok({ println, eventBus = null }, arg) {
         println(
             terminalThemeRow(
                 'Escopo',
-                `sessão SDK descartável; não troca a conversa viva nem grava transcript live.${mode === 'chat' ? ' Sonda de chat não usa ferramentas.' : mode === 'agent' ? ' Sonda agente exige ferramentas representativas do terminal + ask_user com resposta sintética.' : mode === 'streaming' ? ' Sonda de streaming exige delta real; não degrada saúde de chat.' : mode === 'json' ? ' Sonda JSON exige payload parseável; não degrada saúde de chat.' : ' Sonda de visão anexa fixture PNG hermética e exige identificação visual; não degrada saúde de chat.'}${selection.profile ? ` perfil ${selection.profile}` : ''}${selection.provider ? ` provedor ${selection.provider}` : ''}${selection.model ? ` modelo ${selection.model}` : ''}${selection.baseUrl ? ` base URL ${selection.baseUrl}` : ''}${selection.wireApi ? ` protocolo ${renderByokWireLabel(selection.wireApi)}` : ''}`,
+                probeScope(mode, selection, selection.wireApi ? renderByokWireLabel(selection.wireApi) : ''),
             ),
         );
+        if (!allowTerminalProbe(selection, profiles, summary)) {
+            println('Gratuidade não confirmada. Sonda cancelada antes da chamada. Use /byok plan ou /byok copilot.');
+            return;
+        }
         const { probe, providerAttempted } = await runByokProbe(mode, selection, eventBus);
         renderByokProbeResult(println, mode, probe, { providerAttempted });
         const probeGuidance =
             mode === 'agent'
-                ? 'sonda agente confirma streaming + ferramentas representativas + ask_user; sonda de chat isolada segue disponível com /byok probe chat'
+                ? 'sonda agente testa ferramentas representativas + ask_user. Para certificar streaming, use /byok probe streaming'
                 : mode === 'streaming'
                   ? 'sonda de streaming separa resposta final de delta incremental; falha no delta não torna chat inutilizável, mas deixa a UX live cega'
                   : mode === 'json'
@@ -8456,6 +8480,7 @@ export async function cmdByok({ println, eventBus = null }, arg) {
 
     if (sub === 'recommend' || sub === 'rec') {
         const filters = parseRecommendArgs(rest);
+        if (freeSelectionOnly() && !filters.meteredOnly && !filters.unknownCostOnly) filters.freeOnly = true;
         const runtimeBudget = readCurrentByokRequestBudget();
         const discovered = await discoverByokCatalogForCommand(projection, filters);
         const modelList = discovered.models.length > 0 ? discovered.models : models;

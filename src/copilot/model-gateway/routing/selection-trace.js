@@ -361,14 +361,55 @@ export function createModelGatewaySelectionTraceStore(binding) {
             const dryRun = options.dryRun !== false;
             try {
                 const files = await listSelectionTraceMetadata(directory, io);
+                const cutoff = Date.now() - 30 * 86400000;
                 const retained = files.slice(0, maxFiles);
-                const pruned = files.slice(maxFiles);
+                const pruned = [];
                 let deletedCount = 0;
-                if (!dryRun) {
-                    for (const file of pruned) {
-                        const removed = await io.deleteFile(file.filePath, { ignoreMissing: true });
-                        if (removed) deletedCount += 1;
+                const latest = await io
+                    .readTextFresh(resolve(directory, 'latest.json'))
+                    .then((row) => optionalRecord(JSON.parse(row.content)))
+                    .catch(() => null);
+                for (const file of files.slice(maxFiles)) {
+                    retained.push(file);
+                    if (!latest?.['traceId'] || file.mtimeMs >= cutoff) continue;
+                    const { stats } = await io.lstatPath(file.filePath);
+                    if (
+                        !stats.isFile() ||
+                        stats.nlink !== 1 ||
+                        ![stats.atimeMs, stats.mtimeMs, stats.ctimeMs].every((ts) => ts > 0 && ts < cutoff)
+                    )
+                        continue;
+                    const trace = await io
+                        .readTextFresh(file.filePath)
+                        .then((row) => optionalRecord(JSON.parse(row.content)))
+                        .catch(() => null);
+                    if (
+                        trace?.['schema'] !== 'model-gateway-selection-decision-trace' ||
+                        trace['traceId'] === latest['traceId'] ||
+                        trace['traceId'] !== file.name.slice(0, -5) ||
+                        !Array.isArray(trace['rows'])
+                    )
+                        continue;
+                    const created = Date.parse(String(trace['generatedAt']));
+                    if (!(created > 0 && created < cutoff)) continue;
+                    const after = (await io.lstatPath(file.filePath)).stats;
+                    if (
+                        stats.dev !== after.dev ||
+                        stats.ino !== after.ino ||
+                        stats.ctimeMs !== after.ctimeMs ||
+                        stats.mtimeMs !== after.mtimeMs
+                    )
+                        continue;
+                    if (!dryRun) {
+                        const removed = await io.deleteFile(file.filePath, {
+                            ignoreMissing: true,
+                            expectedFile: after,
+                        });
+                        if (!removed) continue;
+                        deletedCount++;
                     }
+                    retained.pop();
+                    pruned.push(file);
                 }
                 return {
                     schema: /** @type {const} */ ('model-gateway-selection-trace-retention'),

@@ -674,17 +674,10 @@ export function readGatewayModelHealthFromIndex(model, index, options = {}) {
     if (exact) return /** @type {ReturnType<typeof readGatewayModelHealth>} */ (exact);
     const global = index.global.get(modelKey);
     if (global) return /** @type {ReturnType<typeof readGatewayModelHealth>} */ (global);
-    const identity = { routeProfile, providerId, providerModel };
-    const match = index.records.find((record) => {
-        if (allowRouteProfileFallback) return healthRecordMatches(record, identity);
-        const recordIdentity = healthIdentity(record);
-        if (recordIdentity.providerId !== providerId || recordIdentity.providerModel !== providerModel) return false;
-        return routeProfile
-            ? recordIdentity.routeProfile === routeProfile || recordIdentity.routeProfile === null
-            : recordIdentity.routeProfile === null;
-    });
-    if (match) return /** @type {ReturnType<typeof readGatewayModelHealth>} */ (match);
     if (!allowRouteProfileFallback) return null;
+    const identity = { routeProfile, providerId, providerModel };
+    const match = index.records.find((record) => healthRecordMatches(record, identity));
+    if (match) return /** @type {ReturnType<typeof readGatewayModelHealth>} */ (match);
     const providerModelMatch = index.providerModel.get(modelKey);
     return providerModelMatch ? /** @type {ReturnType<typeof readGatewayModelHealth>} */ (providerModelMatch) : null;
 }

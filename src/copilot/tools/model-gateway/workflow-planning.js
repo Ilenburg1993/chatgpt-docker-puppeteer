@@ -206,6 +206,8 @@ function normalizeWorkflowCandidate(candidate, rank) {
         score: typeof candidate['score'] === 'number' ? candidate['score'] : null,
         proofState: freshProof ? 'fresh_proved' : stale ? 'historical_stale' : 'unproved',
         freshProof,
+        freshAgentProof: probes['agentProbeVerified'] === true,
+        runtimeProofAt: probes['runtimeProofAt'] ?? null,
         historicalProof,
         stale,
         proofAgeMs: typeof probes['proofAgeMs'] === 'number' ? probes['proofAgeMs'] : null,
@@ -242,37 +244,16 @@ export function buildWorkflowProbeCandidateChain(routeData, input) {
         ];
     }
     if (explicitIds.length > 0) {
-        // Catalog IDs are exact. A bare model name may occur in several accounts.
-        const byId = new Map();
-        const byModel = new Map();
-        for (const candidate of candidates) {
-            if (!byId.has(candidate['id'])) byId.set(candidate['id'], candidate);
-            if (!byModel.has(candidate['providerModel'])) byModel.set(candidate['providerModel'], candidate);
-        }
-        candidates = explicitIds
-            .map((id, index) => {
-                const matched = byId.get(id) ?? byModel.get(id);
-                if (matched) return { ...matched, rank: index + 1 };
-                const providerId = optionalWorkflowString(input.providerId);
-                return providerId
-                    ? {
-                          rank: index + 1,
-                          id: `${providerId}:${id}`,
-                          providerId,
-                          providerModel: id,
-                          score: null,
-                          proofState: 'unproved',
-                          freshProof: false,
-                          historicalProof: false,
-                          stale: false,
-                          proofAgeMs: null,
-                          failedProbes: [],
-                          positiveReasons: ['explicit_candidate'],
-                          rejectedReasons: [],
-                      }
-                    : null;
-            })
-            .filter((candidate) => candidate !== null);
+        const ids = new Set(explicitIds);
+        candidates = candidates
+            .filter(
+                (c) =>
+                    (!preferred || c['providerId'] === preferred || ids.has(c['id'])) &&
+                    [c['id'], c['providerModel'], String(c['providerId']) + ':' + String(c['providerModel'])].some(
+                        (id) => ids.has(id),
+                    ),
+            )
+            .sort((a, b) => (b['score'] ?? -Infinity) - (a['score'] ?? -Infinity));
     }
     const unique = [];
     const seen = new Set();
@@ -318,7 +299,11 @@ export function buildWorkflowSelectionDecision(input) {
         provedModel !== null &&
         input.currentModel === provedModel &&
         provedProvider !== null &&
-        input.currentProviderId === provedProvider &&
+        (input.currentProviderId === provedProvider ||
+            (input.currentProviderId === 'kilo-code' &&
+                provedProvider === 'kilo' &&
+                provedProfile !== null &&
+                provedProfile === input.currentProviderProfile)) &&
         (!provedProfile || input.currentProviderProfile === provedProfile);
     const betterDiscoveryNeedsProof =
         input.requireRuntimeProof && discoveryCandidate !== null && !discoveryMatchesProved;
@@ -468,4 +453,66 @@ export function guideObjectivePhase(objective) {
         default:
             return null;
     }
+}
+
+/**
+ * @param {{overview:Record<string,unknown>,routeData:Record<string,unknown>,provedRouteData:Record<string,unknown>,probeCandidates:Record<string,unknown>[],discoverySelectedRoute:Record<string,unknown>|null,provedSelectedRoute:Record<string,unknown>|null,modelEvaluation:Record<string,unknown>|null,probePlan:Record<string,unknown>|null,catalogRefreshPlan:Record<string,unknown>|null}} input
+ */
+export function compactWorkflowEvidence(input) {
+    const {
+        overview,
+        routeData,
+        provedRouteData,
+        probeCandidates,
+        discoverySelectedRoute,
+        provedSelectedRoute,
+        modelEvaluation,
+        probePlan,
+        catalogRefreshPlan,
+    } = input;
+    return {
+        detailLevel: 'compact',
+        overview: {
+            ok: overview['ok'] === true,
+            status: optionalWorkflowString(overview['status']),
+            warningCount: resultWarnings(overview).length,
+        },
+        discovery: {
+            selectedRoute: discoverySelectedRoute,
+            candidateCount: Array.isArray(routeData['candidates']) ? routeData['candidates'].length : 0,
+            topCandidates: probeCandidates.slice(0, 4),
+            freeOnly: routeData['freeOnly'],
+            snapshotGeneratedAt: routeData['snapshotGeneratedAt'],
+            rejectedReasonCounts: routeData['rejectedReasonCounts'],
+            rejected: Array.isArray(routeData['rejected']) ? routeData['rejected'].slice(0, 4) : [],
+        },
+        proved: {
+            selectedRoute: provedSelectedRoute,
+            candidateCount: Array.isArray(provedRouteData['candidates']) ? provedRouteData['candidates'].length : 0,
+            available: Boolean(provedSelectedRoute),
+        },
+        modelEvaluation: modelEvaluation
+            ? {
+                  included: true,
+                  status: optionalWorkflowString(modelEvaluation['status']),
+                  warningCount: resultWarnings(modelEvaluation).length,
+              }
+            : null,
+        probePlan: probePlan
+            ? {
+                  included: true,
+                  status: optionalWorkflowString(probePlan['status']),
+                  admissions: operationData(probePlan)['admissions'],
+                  skipped: asRecord(operationData(probePlan)['budget'])['skipped'],
+                  warningCount: resultWarnings(probePlan).length,
+              }
+            : null,
+        catalogRefreshPlan: catalogRefreshPlan
+            ? {
+                  included: true,
+                  status: optionalWorkflowString(catalogRefreshPlan['status']),
+                  warningCount: resultWarnings(catalogRefreshPlan).length,
+              }
+            : null,
+    };
 }

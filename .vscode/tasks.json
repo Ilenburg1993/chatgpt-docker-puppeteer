@@ -431,9 +431,14 @@
       "label": "terminal:llm-b",
       "type": "shell",
       "command": "npm --silent run terminal:llm-b",
-      "options": { "env": { "LLM_B_PROFILE": "sdk" } },
+      "options": {
+        "env": {
+          "LLM_B_PROFILE": "sdk",
+          "COPILOT_MODEL": "auto"
+        }
+      },
       "group": "none",
-      "detail": "LLM-B com Copilot · /byok help para escolher outro modelo",
+      "detail": "LLM-B com Copilot Auto · /byok help para escolher outro modelo",
       "presentation": {
         "panel": "dedicated",
         "reveal": "always",

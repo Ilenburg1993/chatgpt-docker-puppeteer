@@ -184,6 +184,7 @@ function buildProbeCommand(projection, kind) {
  * @param {Record<string, unknown>[]} [input.eligibilityDecisions]
  * @param {boolean} [input.requireEligibilityDecision]
  * @param {boolean} [input.allowUnknownEligibility]
+ * @param {boolean} [input.verifyUnknownStreaming]
  * @param {number} [input.limit]
  * @returns {{
  *     key: string;
@@ -247,7 +248,13 @@ export function recommendCatalogDiffProbes(input) {
         if (!surface.highValue && !changedKinds.includes('capabilities_changed')) continue;
         const probeKinds = [
             'chat',
-            surface.streaming ? 'streaming' : null,
+            surface.streaming ||
+            (input.verifyUnknownStreaming === true &&
+                surface.agent &&
+                asRecord(projection['capabilities'])['streaming'] == null &&
+                stringList(asRecord(projection['modalities'])['output']).includes('text'))
+                ? 'streaming'
+                : null,
             surface.json ? 'json' : null,
             surface.agent ? 'agent' : null,
             surface.vision ? 'vision' : null,

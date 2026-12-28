@@ -98,7 +98,7 @@ async function assertNoSymlinkComponents(candidate) {
  * @typedef {ConfiguredListOptions} ConfiguredStatOptions
  * @typedef {{mode?:number;durability?:ConfiguredFsDurability;failIfExists?:boolean}} ConfiguredWriteOptions
  * @typedef {{recursive?:boolean;mode?:number;durability?:ConfiguredFsDurability}} ConfiguredMkdirOptions
- * @typedef {{ignoreMissing?:boolean;durability?:ConfiguredFsDurability}} ConfiguredDeleteOptions
+ * @typedef {{ignoreMissing?:boolean;durability?:ConfiguredFsDurability;expectedFile?:import('node:fs').Stats}} ConfiguredDeleteOptions
  * @typedef {{durability?:ConfiguredFsDurability}} ConfiguredChmodOptions
  * @typedef {{mode?:number;durability?:ConfiguredFsDurability}} ConfiguredAppendOptions
  * @typedef {{overwrite?:boolean;durability?:ConfiguredFsDurability}} ConfiguredMoveOptions

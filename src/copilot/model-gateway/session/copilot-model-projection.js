@@ -1,4 +1,5 @@
 // @ts-check
+import { routeIsFree } from '../routing/cost.js';
 /**
  * Projection from gateway model records to GitHub Copilot SDK ModelInfo.
  *
@@ -116,10 +117,7 @@ export function toCopilotModelInfo(model) {
     const promptPrice = optionalNumber(pricing['inputUsdPerMillion']);
     const completionPrice = optionalNumber(pricing['outputUsdPerMillion']);
     const requestPrice = optionalNumber(pricing['requestUsd']);
-    const pricingKnown = promptPrice !== null || completionPrice !== null || requestPrice !== null;
-    const freeTier = pricingKnown
-        ? (promptPrice ?? 0) === 0 && (completionPrice ?? 0) === 0 && (requestPrice ?? 0) === 0
-        : null;
+    const freeTier = routeIsFree(model);
     const routeProfile = optionalString(model['routeProfile']) ?? optionalString(provenance['profile']);
     const profileFreeTier = typeof provenance['profileFreeTier'] === 'boolean' ? provenance['profileFreeTier'] : null;
     /** @type {ModelGatewayCopilotModelInfo} */

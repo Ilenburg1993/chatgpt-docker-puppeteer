@@ -1,4 +1,6 @@
 // @ts-check
+import { freeSelectionOnly, routeIsFree } from '../routing/cost.js';
+import { accountAdmission, accountCooldown } from '../probes/admission.js';
 /**
  * Read-only Model Gateway application service.
  *
@@ -17,7 +19,7 @@ import { searchModelGatewayCatalogEntries } from '../catalog/search.js';
 import { SqliteModelGatewayCatalogStore } from '../catalog/sqlite-catalog-store.js';
 import { createModelGatewayModelIdentity } from '../contracts/model-identity.js';
 import { evaluateModelGatewayModelLifecycle } from '../contracts/model-lifecycle.js';
-import { listByokProviderModelHealth } from '../health/provider-health.js';
+import { readHydratedByokProviderHealthSnapshot } from '../health/provider-health.js';
 import { applyModelGatewayBindingStrategy } from '../ingress/binding-strategy.js';
 import { planModelGatewayProbeBackoff } from '../probes/backoff-planner.js';
 import { planCostBoundedCatalogProbes } from '../probes/planner.js';
@@ -419,6 +421,7 @@ function buildReadiness(diagnostics, maxSnapshotAgeHours, now) {
     const structuralReady = structuralReasons.length === 0;
     const operationalReady = operationalReasons.length === 0;
     return {
+        snapshotGeneratedAt: generatedAtMs === null ? null : new Date(generatedAtMs).toISOString(),
         ready: structuralReady && operationalReady && liveReady,
         structuralReady,
         operationalReady,
@@ -634,6 +637,7 @@ export class ModelGatewayReadControlPlane {
             operation: 'catalog.search',
             data: {
                 snapshotId: snapshot.snapshotId,
+                snapshotGeneratedAt: snapshot.generatedAt,
                 generatedAt: snapshot.generatedAt,
                 source: snapshot.source,
                 matchCount: entries.length,
@@ -649,6 +653,8 @@ export class ModelGatewayReadControlPlane {
      *     taskProfile: string;
      *     maxCandidates: number;
      *     evaluateEligibility: boolean;
+     *     candidateModelIds?:string[];
+     *     providerId?:string|null;
      *     requireAgentProbeOk?: boolean;
      *     requireRuntimeProof?: boolean;
      *     maxRuntimeProofAgeMs?: number;
@@ -664,34 +670,90 @@ export class ModelGatewayReadControlPlane {
     async planRoute(input) {
         const startedAtMs = this.#now();
         const snapshot = await this.#readRoutingSnapshot();
-        const route = routeModelGatewayCatalogSnapshot(snapshot, input.taskProfile, {
-            evaluateEligibility: input.evaluateEligibility,
-            ...(input.requireAgentProbeOk === undefined ? {} : { requireAgentProbeOk: input.requireAgentProbeOk }),
-            ...(input.requireRuntimeProof === undefined ? {} : { requireRuntimeProof: input.requireRuntimeProof }),
-            ...(typeof input.maxRuntimeProofAgeMs === 'number'
-                ? { maxRuntimeProofAgeMs: input.maxRuntimeProofAgeMs }
-                : {}),
-            ...(input.ignoreRuntimeHealth === undefined ? {} : { ignoreRuntimeHealth: input.ignoreRuntimeHealth }),
-            ...(typeof input.pricePenaltyWeight === 'number' ? { pricePenaltyWeight: input.pricePenaltyWeight } : {}),
-            ...(typeof input.latencyPenaltyWeight === 'number'
-                ? { latencyPenaltyWeight: input.latencyPenaltyWeight }
-                : {}),
-            ...(input.runtimeProofWeights ? { runtimeProofWeights: input.runtimeProofWeights } : {}),
-            ...(Array.isArray(input.preferredProbeKinds) ? { preferredProbeKinds: input.preferredProbeKinds } : {}),
-            ...(Array.isArray(input.blockFailedProbeKinds)
-                ? { blockFailedProbeKinds: input.blockFailedProbeKinds }
-                : {}),
-            ...(typeof input.temporaryFailureCooldownMs === 'number'
-                ? { temporaryFailureCooldownMs: input.temporaryFailureCooldownMs }
-                : {}),
+        const requested = new Set(input.candidateModelIds ?? []);
+        const profiles = this.#profileStore.listTerminalSummaries?.() ?? [];
+        const freeOnly = freeSelectionOnly(this.#env);
+        const { records } = await readHydratedByokProviderHealthSnapshot();
+        const admission = new Map(
+            [...new Set(snapshot.projections.map((p) => String(p['providerId'])))].map((id) => [
+                id,
+                accountAdmission(profiles, id),
+            ]),
+        );
+        for (const [id, a] of admission) a.reason ??= accountCooldown(records, id, a.profile, startedAtMs);
+        const selectedProjections = snapshot.projections.filter((p) => {
+            if (
+                input.providerId &&
+                p['providerId'] !== input.providerId &&
+                !requested.has(String(p['id'])) &&
+                !requested.has(String(p['providerId']) + ':' + String(p['providerModel']))
+            )
+                return false;
+            const key = String(p['providerId']) + ':' + String(p['providerModel']);
+            return (
+                !requested.size ||
+                requested.has(key) ||
+                requested.has(String(p['id'])) ||
+                requested.has(String(p['providerModel'])) ||
+                [...requested].some((id) => id.startsWith(key + ':'))
+            );
         });
+        const route = routeModelGatewayCatalogSnapshot(
+            { ...snapshot, projections: selectedProjections },
+            input.taskProfile,
+            {
+                routeProfile: input.taskProfile,
+                runtimeHealthRecords: records,
+                includeRuntimeOnlyCandidates: false,
+                selectionBlocker: (model) => {
+                    const key = String(model['providerId']) + ':' + String(model['providerModel']);
+                    if (
+                        requested.size &&
+                        ![key, model['id'], model['canonicalModelId'], model['providerModel']].some((id) =>
+                            requested.has(String(id)),
+                        )
+                    )
+                        return 'outside_requested_shortlist';
+                    const reason = admission.get(String(model['providerId']))?.reason;
+                    if (reason) return reason;
+                    if (!freeOnly) return null;
+                    const free = routeIsFree(model);
+                    return free === true ? null : free === false ? 'metered_route' : 'price_unknown';
+                },
+                evaluateEligibility: input.evaluateEligibility,
+                ...(input.requireAgentProbeOk === undefined ? {} : { requireAgentProbeOk: input.requireAgentProbeOk }),
+                ...(input.requireRuntimeProof === undefined ? {} : { requireRuntimeProof: input.requireRuntimeProof }),
+                ...(typeof input.maxRuntimeProofAgeMs === 'number'
+                    ? { maxRuntimeProofAgeMs: input.maxRuntimeProofAgeMs }
+                    : {}),
+                ...(input.ignoreRuntimeHealth === undefined ? {} : { ignoreRuntimeHealth: input.ignoreRuntimeHealth }),
+                ...(typeof input.pricePenaltyWeight === 'number'
+                    ? { pricePenaltyWeight: input.pricePenaltyWeight }
+                    : {}),
+                ...(typeof input.latencyPenaltyWeight === 'number'
+                    ? { latencyPenaltyWeight: input.latencyPenaltyWeight }
+                    : {}),
+                ...(input.runtimeProofWeights ? { runtimeProofWeights: input.runtimeProofWeights } : {}),
+                ...(Array.isArray(input.preferredProbeKinds) ? { preferredProbeKinds: input.preferredProbeKinds } : {}),
+                ...(Array.isArray(input.blockFailedProbeKinds)
+                    ? { blockFailedProbeKinds: input.blockFailedProbeKinds }
+                    : {}),
+                ...(typeof input.temporaryFailureCooldownMs === 'number'
+                    ? { temporaryFailureCooldownMs: input.temporaryFailureCooldownMs }
+                    : {}),
+            },
+        );
         const explanation = explainGatewayRouteDecision(route);
         const byok = importConfiguredByokFromEnv(this.#env);
         const active = byok.active;
         const activeProvider = byok.provider;
         const activeProviderId = optionalString(active.providerId) ?? optionalString(activeProvider?.id);
+        const winner = route.selected?.model;
+        const profileName = winner ? admission.get(String(winner['providerId']))?.profile : null;
         const selectedRouteBase = buildLiveRouteSwitchTarget(
-            route.selected?.model ?? null,
+            winner && profileName
+                ? { ...winner, providerProfile: winner['providerProfile'] ?? profileName }
+                : (winner ?? null),
             explanation.selectedId,
             input.taskProfile,
         );
@@ -743,6 +805,8 @@ export class ModelGatewayReadControlPlane {
                 snapshotId: snapshot.snapshotId,
                 latency,
                 taskProfile: input.taskProfile,
+                freeOnly,
+                snapshotGeneratedAt: snapshot.generatedAt,
                 selectedId: explanation.selectedId,
                 selectedRoute,
                 bindingDecision,
@@ -798,9 +862,27 @@ export class ModelGatewayReadControlPlane {
                 .map((item) => String(item).toLowerCase());
             return identities.some((identity) => requested.has(identity));
         });
+        const { records: runtimeHealthRecords } = await readHydratedByokProviderHealthSnapshot();
+        const profiles = this.#profileStore.listTerminalSummaries?.() ?? [];
+        const freeOnly = freeSelectionOnly(this.#env);
         const evaluated = candidates
             .map((candidate) =>
                 scoreGatewayModelCandidate(candidate, profile, {
+                    routeProfile: input.taskProfile,
+                    selectionBlocker: (model) => {
+                        const provider = String(model['providerId']);
+                        const account = accountAdmission(profiles, provider);
+                        return (
+                            account.reason ??
+                            accountCooldown(runtimeHealthRecords, provider, account.profile, this.#now()) ??
+                            (freeOnly && routeIsFree(model) !== true
+                                ? routeIsFree(model) === false
+                                    ? 'metered_route'
+                                    : 'price_unknown'
+                                : null)
+                        );
+                    },
+                    runtimeHealthRecords,
                     routeOptions: snapshot.routeOptions,
                     accountOverlays: snapshot.accountOverlays,
                     eligibilityDecisions: snapshot.modelEligibilityDecisions,
@@ -823,13 +905,21 @@ export class ModelGatewayReadControlPlane {
                 lifecycle: evaluateModelGatewayModelLifecycle(item.model),
                 score: item.score,
                 included: item.include,
+                free: routeIsFree(item.model),
+                runtimeProofAt: item.runtimeProof?.latestProofAt ?? null,
+                freshAgentProof: item.runtimeProof?.agentFresh ?? false,
                 positiveReasons: item.reasons,
                 rejectedReasons: item.rejectedReasons,
                 eligibility: item.eligibility,
             }));
         const resolvedIds = new Set(
             evaluated
-                .flatMap((item) => [item.id, item.canonicalModelId, item.providerModel])
+                .flatMap((item) => [
+                    item.id,
+                    item.canonicalModelId,
+                    item.providerModel,
+                    String(item.providerId) + ':' + String(item.providerModel),
+                ])
                 .filter(Boolean)
                 .map(String),
         );
@@ -842,6 +932,7 @@ export class ModelGatewayReadControlPlane {
             status: evaluated.length > 0 ? 'completed' : 'not_found',
             data: {
                 snapshotId: snapshot.snapshotId,
+                snapshotGeneratedAt: snapshot.generatedAt,
                 taskProfile: input.taskProfile,
                 requestedModelIds: input.modelIds,
                 unresolvedModelIds,
@@ -934,6 +1025,7 @@ export class ModelGatewayReadControlPlane {
      *     routeProfile?: string | null;
      *     allowedProbeKinds: string[];
      *     maxProbeCount: number;
+     *     profileId?:string|null;
      *     maxEstimatedCostUsd: number;
      *     unknownCostPolicy: 'allow' | 'skip';
      *     recommendationLimit: number;
@@ -957,27 +1049,47 @@ export class ModelGatewayReadControlPlane {
             projections,
             eligibilityDecisions: snapshot.modelEligibilityDecisions,
             requireEligibilityDecision: snapshot.modelEligibilityDecisions.length > 0,
+            verifyUnknownStreaming:
+                input.modelIds.length === 1 &&
+                !!input.providerId &&
+                input.allowedProbeKinds.length === 1 &&
+                input.allowedProbeKinds[0] === 'streaming',
             limit: input.recommendationLimit,
         })
             .filter((recommendation) => !input.providerId || recommendation.providerId === input.providerId)
             .map((recommendation) =>
                 requestedRouteProfile ? { ...recommendation, routeProfile: requestedRouteProfile } : recommendation,
             );
+        const { records } = await readHydratedByokProviderHealthSnapshot();
         const backoff = planModelGatewayProbeBackoff({
-            recommendations,
+            recommendations: recommendations.map((row) => ({
+                ...row,
+                probeKinds: row.probeKinds.filter(
+                    (kind) => !input.allowedProbeKinds.length || input.allowedProbeKinds.includes(kind),
+                ),
+            })),
             accountOverlays: snapshot.accountOverlays,
-            healthRecords: listByokProviderModelHealth(),
+            healthRecords: records,
             now: this.#now(),
             probeFailureCooldownSeconds: input.probeFailureCooldownSeconds,
         });
-        const readyKeys = new Set(backoff.ready.map((item) => item.key));
+        const profiles = this.#profileStore.listTerminalSummaries?.() ?? [];
+        const admissions = backoff.ready.map((item) => ({
+            key: item.key,
+            ...accountAdmission(profiles, item.providerId, input.profileId),
+        }));
+        for (const a of admissions)
+            a.reason ??= accountCooldown(records, a.key.split(':')[0] ?? '', a.profile, this.#now());
+        const readyKeys = new Set(admissions.filter((a) => !a.reason).map((a) => a.key));
+        const maxEstimatedCostUsd = freeSelectionOnly(this.#env) ? 0 : input.maxEstimatedCostUsd;
+        const unknownCostPolicy = maxEstimatedCostUsd === 0 ? 'skip' : input.unknownCostPolicy;
         const budget = planCostBoundedCatalogProbes({
             recommendations: recommendations.filter((item) => readyKeys.has(item.key)),
             projections,
             allowedProbeKinds: input.allowedProbeKinds,
             maxProbeCount: input.maxProbeCount,
-            maxEstimatedCostUsd: input.maxEstimatedCostUsd,
-            unknownCostPolicy: input.unknownCostPolicy,
+            maxEstimatedCostUsd,
+            unknownCostPolicy,
         });
         const projectionsByKey = new Map(projections.map((projection) => [projectionKey(projection), projection]));
         const executionRoutes = budget.selected.flatMap((selectedProbe) => {
@@ -988,13 +1100,22 @@ export class ModelGatewayReadControlPlane {
                 selectedProbe.key,
                 requestedRouteProfile ?? optionalString(projection['routeProfile']) ?? 'runtime_probe',
             );
-            return route ? [{ key: selectedProbe.key, kind: selectedProbe.kind, route }] : [];
+            const profile = admissions.find((a) => a.key === selectedProbe.key)?.profile;
+            return route
+                ? [
+                      {
+                          key: selectedProbe.key,
+                          kind: selectedProbe.kind,
+                          route: profile ? { ...route, providerProfile: profile } : route,
+                      },
+                  ]
+                : [];
         });
         const noCandidates = recommendations.length === 0;
         return createModelGatewayControlPlaneResult({
             operation: 'probe.plan',
-            ok: !noCandidates,
-            status: noCandidates ? 'no_candidates' : 'planned',
+            ok: budget.selected.length > 0,
+            status: noCandidates ? 'no_candidates' : budget.selected.length ? 'planned' : 'blocked',
             dryRun: true,
             data: {
                 snapshotId: snapshot.snapshotId,
@@ -1008,11 +1129,13 @@ export class ModelGatewayReadControlPlane {
                     routeProfile: requestedRouteProfile,
                     allowedProbeKinds: input.allowedProbeKinds,
                     maxProbeCount: input.maxProbeCount,
-                    maxEstimatedCostUsd: input.maxEstimatedCostUsd,
-                    unknownCostPolicy: input.unknownCostPolicy,
+                    maxEstimatedCostUsd,
+                    unknownCostPolicy,
                     recommendationLimit: input.recommendationLimit,
                     probeFailureCooldownSeconds: input.probeFailureCooldownSeconds,
                 },
+                admissions,
+                providerAttempted: false,
                 recommendationCount: recommendations.length,
                 recommendations,
                 backoff,
@@ -1025,6 +1148,7 @@ export class ModelGatewayReadControlPlane {
                 },
             },
             warnings: [
+                ...new Set(admissions.flatMap((a) => (a.reason ? [a.reason] : []))),
                 ...(noCandidates ? ['no_probe_candidates'] : []),
                 ...(backoff.deferred.length > 0 ? ['probe_candidates_deferred_by_rate_limit_or_cooldown'] : []),
                 ...(budget.skipped.length > 0 ? ['probe_candidates_skipped_by_budget_or_kind_policy'] : []),
@@ -1060,7 +1184,14 @@ export class ModelGatewayReadControlPlane {
         const deferredOperations = matchedHandoffs.flatMap((handoff) => {
             const operation = isRecord(handoff['operation']) ? handoff['operation'] : null;
             if (!operation || operation['state'] !== 'deferred_until_turn_boundary') return [];
-            return [classifyModelGatewayDeferredRouteOperation(operation, { now: this.#now() })];
+            return [
+                {
+                    ...classifyModelGatewayDeferredRouteOperation(operation, { now: this.#now() }),
+                    originSessionId: handoff['sessionId'] ?? null,
+                    triggerSource: handoff['source'] ?? null,
+                    targetModel: handoff['targetModel'] ?? null,
+                },
+            ];
         });
         const data = {
             operationId: input.operationId,
@@ -1071,6 +1202,15 @@ export class ModelGatewayReadControlPlane {
             deferredOperations,
             deferredSummary: {
                 total: deferredOperations.length,
+                bySessionAndTarget: Object.entries(
+                    Object.groupBy(deferredOperations, (entry) =>
+                        JSON.stringify([entry.originSessionId, entry.targetModel]),
+                    ),
+                ).map(([, entries]) => ({
+                    sessionId: entries?.[0]?.originSessionId,
+                    targetModel: entries?.[0]?.targetModel,
+                    count: entries?.length,
+                })),
                 promotable: deferredOperations.filter((entry) => entry.promotable).length,
                 expired: deferredOperations.filter((entry) => entry.expired).length,
                 reviewRequired: deferredOperations.filter((entry) => entry.requiresReview).length,

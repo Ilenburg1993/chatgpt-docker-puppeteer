@@ -1,4 +1,5 @@
 // @ts-check
+import { routeIsFree } from './cost.js';
 /**
  * Pre-runtime selection audit.
  *
@@ -232,9 +233,7 @@ function hasCapability(row, capability) {
     const capabilities = rowCapabilities(row);
     if (capability === 'text') return capabilities['text'] !== false;
     if (capability === 'free') {
-        const routing = isRecord(row['routing']) ? row['routing'] : {};
-        const pricing = isRecord(row['pricing']) ? row['pricing'] : {};
-        return routing['tier'] === 'free' || pricing['inputUsdPerMillion'] === 0;
+        return routeIsFree(row) === true;
     }
     return capabilities[capability] === true;
 }
@@ -339,6 +338,7 @@ function profileExplicitlyRequestsLocal(profileId, requestedProfiles) {
  *     runtimeHealthRecords?: Record<string, unknown>[];
  *     runtimeHealthIndex?: Record<string, unknown>;
  *     runtimeRouteProfile?: string | null;
+ *     freeOnly?:boolean;
  *     requireRuntimeProof?: boolean;
  *     now?: string | number | Date;
  *     maxRuntimeProofAgeMs?: number;
@@ -413,6 +413,12 @@ function auditPreparedModelGatewaySelection(preparedSnapshot, options, auditOpti
         const routeOptions = {
             evaluateEligibility: true,
             requireAgentProbeOk: false,
+            ...(options.freeOnly
+                ? {
+                      selectionBlocker: (model) => (routeIsFree(model) === true ? null : 'free_route_required'),
+                      includeRuntimeOnlyCandidates: false,
+                  }
+                : {}),
             requireRuntimeProof: options.requireRuntimeProof === true,
             requireKnownEligibility: strict,
             ignoreRuntimeHealth: auditOptions.ignoreRuntimeHealth,

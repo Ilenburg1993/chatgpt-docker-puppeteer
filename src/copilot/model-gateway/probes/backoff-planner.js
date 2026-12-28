@@ -127,7 +127,7 @@ function runtimeProbeFailureState(health, kind, nowMs, cooldownSeconds) {
     const probes = isRecord(health['probes']) ? health['probes'] : {};
     const probe = isRecord(probes[kind]) ? probes[kind] : null;
     const failed =
-        probe?.['ok'] === false ||
+        (probe?.['ok'] === false && probe['providerAttempted'] !== false) ||
         (kind === 'agent' &&
             optionalString(health['agentProbeStatus']) === 'failed' &&
             (dateMs(health['lastAgentProbeFailureAt']) ?? 0) >= (dateMs(health['lastAgentProbeSuccessAt']) ?? 0));

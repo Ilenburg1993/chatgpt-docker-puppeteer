@@ -174,6 +174,7 @@ async function recordProbeHealth(kind, probe, identityOverride = null) {
     const resetAt = providerFailure?.resetAt ?? null;
     recordByokProviderModelProbeResult({
         ...identity,
+        accountProfile: probe.profile,
         probeKind: kind,
         status: String(probe['status'] ?? 'unknown'),
         ok: probe.ok,

@@ -1,4 +1,5 @@
 // @ts-check
+import { probeTokenLimit } from '../../model-gateway/probes/admission.js';
 /**
  * Política canônica de admissão BYOK no terminal.
  *
@@ -37,7 +38,7 @@ function estimateMessageTokens(message) {
  * @returns {number | null}
  */
 function readByokRequestLimit(byok) {
-    return byok.limits?.maxRequestTokens ?? byok.limits?.tokensPerMinute ?? null;
+    return probeTokenLimit(byok.limits);
 }
 
 /**

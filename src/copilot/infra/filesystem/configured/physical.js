@@ -509,13 +509,23 @@ export async function mkdirConfiguredPath(dirPath, options = {}, revalidate = un
     );
 }
 
-/** @param {string} filePath @param {{ignoreMissing?:boolean;durability?:ConfiguredPhysicalDurability}} [options] */
+/** @param {string} filePath @param {{ignoreMissing?:boolean;durability?:ConfiguredPhysicalDurability;expectedFile?:import('node:fs').Stats}} [options] */
 export async function deleteConfiguredFile(filePath, options = {}) {
     const durability = durabilityMode(options.durability);
     return withConfiguredResourceLocks(
         [filePath],
         async () => {
             try {
+                if (options.expectedFile) {
+                    const current = await fs.lstat(filePath);
+                    if (
+                        !current.isFile() ||
+                        current.nlink !== 1 ||
+                        current.atimeMs !== options.expectedFile.atimeMs ||
+                        !samePhysicalSnapshot(current, options.expectedFile)
+                    )
+                        return null;
+                }
                 await fs.unlink(filePath);
             } catch (error) {
                 if (options.ignoreMissing === true && (errorCode(error) === 'ENOENT' || errorCode(error) === 'ENOTDIR'))

@@ -29,6 +29,19 @@ describe('cleanupStaleSessions', () => {
         assert.equal(result.kept, 0);
     });
 
+    it('em modo de inspeção contabiliza antigas e preserva histórico compartilhado', async () => {
+        const old = new Date(Date.now() - 90 * 86400000);
+        const sessions = [{ sessionId: 'old', startTime: old, modifiedTime: old }];
+        const client = mockClient(sessions);
+        let calls = 0;
+        client.deleteSession = async () => {
+            calls++;
+        };
+        const result = await cleanupStaleSessions(client, { dryRun: true });
+        assert.equal(result.candidateCount, 1);
+        assert.equal(calls, 0);
+        assert.equal(result.kept, 1);
+    });
     it('deve preservar sessão atual', async () => {
         const client = mockClient([{ sessionId: 'current-1', startTime: new Date(Date.now() - 48 * 3600_000) }]);
         const result = await cleanupStaleSessions(client, { currentSessionId: 'current-1' });
@@ -78,6 +91,17 @@ describe('cleanupStaleSessions', () => {
         assert.equal(result.deleted, 1);
         assert.ok(result.deletedIds.includes('old-1'));
         assert.equal(result.kept, 1);
+    });
+
+    it('preserva sessão antiga com atividade recente e sessões remotas', async () => {
+        const old = new Date(Date.now() - 86400000 * 3);
+        const rows = [
+            { sessionId: 'live', startTime: old, modifiedTime: new Date() },
+            { sessionId: 'remote', startTime: old, isRemote: true },
+        ];
+        const result = await cleanupStaleSessions(mockClient(rows), { maxAgeMs: 86400000 });
+        assert.equal(result.kept, 2);
+        assert.equal(result.deleted, 0);
     });
 
     it('deve preservar sessões sem startTime', async () => {

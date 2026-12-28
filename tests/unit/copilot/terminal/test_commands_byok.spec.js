@@ -2971,7 +2971,8 @@ describe('ordem dos perfis BYOK', () => {
         const profiles = ['cold', 'hot', 'paid', 'failed'].map((name) =>
             byokProfileFixture({
                 name,
-                model: name === 'failed' ? 'pool/free' : 'org/m',
+                preset: 'openrouter',
+                model: name === 'paid' ? 'org/m' : 'org/m:free',
                 ready: true,
                 profileFreeTier: name !== 'paid',
             }),
@@ -3090,6 +3091,23 @@ describe('terminal /byok command', () => {
         expect(process.env['COPILOT_BYOK_PROFILE']).toBe('kilo');
         expect(runConfiguredByokAgentProbe).not.toHaveBeenCalled();
     });
+    it('bloqueia sonda explícita com preço desconhecido antes do SDK mesmo com perfil free', async () => {
+        mockProjection({
+            profiles: [
+                byokProfileFixture({
+                    name: 'named-free',
+                    preset: 'groq',
+                    ready: true,
+                    model: 'unknown',
+                    profileFreeTier: true,
+                }),
+            ],
+        });
+        const ctx = mockCtx();
+        await cmdByok(ctx, 'probe agent profile:named-free model:unknown');
+        expect(ctx.output()).toContain('Gratuidade não confirmada');
+        expect(runConfiguredByokAgentProbe).not.toHaveBeenCalled();
+    });
     it('não testa perfil sem indicação gratuita automaticamente', async () => {
         mockProjection({
             profiles: [byokProfileFixture({ name: 'paid', ready: true, model: 'provider/m', profileFreeTier: false })],
@@ -3108,6 +3126,7 @@ describe('terminal /byok command', () => {
     });
 
     afterEach(() => {
+        vi.unstubAllEnvs();
         discoverConfiguredByokModelsFromEnv.mockReset();
         readConfiguredByokModelDiscoveryCacheFromEnv.mockReset();
         readConfiguredByokModelDiscoveryCacheFromEnv.mockReturnValue(null);
@@ -3902,6 +3921,7 @@ describe('terminal /byok command', () => {
     });
 
     it('roda probe descartável e registra chat health sem expor segredo', async () => {
+        vi.stubEnv('COPILOT_MODEL_GATEWAY_COST_POLICY', 'allow-metered');
         mockProjection();
         runConfiguredByokChatProbe.mockResolvedValue({
             ok: true,
@@ -3967,6 +3987,7 @@ describe('terminal /byok command', () => {
     });
 
     it('roda probe contra provider/model explícitos para promover rota do runtime selector', async () => {
+        vi.stubEnv('COPILOT_MODEL_GATEWAY_COST_POLICY', 'allow-metered');
         mockProjection();
         runConfiguredByokAgentProbe.mockResolvedValue({
             ok: true,
@@ -4014,6 +4035,7 @@ describe('terminal /byok command', () => {
     });
 
     it('roda agent probe descartável e separa compatibilidade agente do chat canário', async () => {
+        vi.stubEnv('COPILOT_MODEL_GATEWAY_COST_POLICY', 'allow-metered');
         mockProjection();
         runConfiguredByokAgentProbe.mockResolvedValue({
             ok: false,
@@ -4062,6 +4084,7 @@ describe('terminal /byok command', () => {
     });
 
     it('explica bloqueio externo de credito/cota em probe BYOK sem degradar o diagnostico em erro cru', async () => {
+        vi.stubEnv('COPILOT_MODEL_GATEWAY_COST_POLICY', 'allow-metered');
         mockProjection();
         runConfiguredByokAgentProbe.mockResolvedValue({
             ok: false,
@@ -4391,6 +4414,7 @@ describe('terminal /byok command', () => {
     });
 
     it('não degrada health real quando admission bloqueia a probe antes do provider', async () => {
+        vi.stubEnv('COPILOT_MODEL_GATEWAY_COST_POLICY', 'allow-metered');
         mockProjection();
         runConfiguredByokChatProbe.mockResolvedValue({
             ok: false,
@@ -4426,6 +4450,7 @@ describe('terminal /byok command', () => {
     });
 
     it('roda probe streaming sem passar pelo wrapper terminal legado nem degradar chat health', async () => {
+        vi.stubEnv('COPILOT_MODEL_GATEWAY_COST_POLICY', 'allow-metered');
         mockProjection();
         runConfiguredByokStreamingProbe.mockResolvedValue({
             ok: false,
@@ -4474,6 +4499,7 @@ describe('terminal /byok command', () => {
     });
 
     it('roda probe JSON como capacidade estruturada sem degradar chat health', async () => {
+        vi.stubEnv('COPILOT_MODEL_GATEWAY_COST_POLICY', 'allow-metered');
         mockProjection();
         runConfiguredByokJsonProbe.mockResolvedValue({
             ok: true,
@@ -4526,6 +4552,7 @@ describe('terminal /byok command', () => {
     });
 
     it('roda probe vision com fixture de imagem sem degradar chat health', async () => {
+        vi.stubEnv('COPILOT_MODEL_GATEWAY_COST_POLICY', 'allow-metered');
         mockProjection();
         runConfiguredByokVisionProbe.mockResolvedValue({
             ok: true,
@@ -4581,6 +4608,7 @@ describe('terminal /byok command', () => {
     });
 
     it('explica probe vision sem prova como resultado multimodal não conclusivo', async () => {
+        vi.stubEnv('COPILOT_MODEL_GATEWAY_COST_POLICY', 'allow-metered');
         mockProjection();
         runConfiguredByokVisionProbe.mockResolvedValue({
             ok: false,
@@ -7709,7 +7737,7 @@ describe('terminal /byok command', () => {
         expect(ctx.output()).toContain('/byok connect groq-free groq/free-reasoning');
     });
 
-    it('trata plano gratuito declarado no perfil como gratuito pelo perfil sem mascarar custo por modelo desconhecido', async () => {
+    it('separa o indício do perfil da gratuidade comprovada no filtro free', async () => {
         readConfiguredByokProfilesFromEnv.mockReturnValue({
             'groq-free': {
                 preset: 'groq',
@@ -7756,8 +7784,10 @@ describe('terminal /byok command', () => {
 
         await cmdByok({ println: ctx.println }, 'models all-providers provider:groq free reasoning 5');
 
+        expect(ctx.output()).not.toContain('qwen/qwen3-32b');
+        await cmdByok({ println: ctx.println }, 'models all-providers provider:groq reasoning 5');
         expect(ctx.output()).toContain('qwen/qwen3-32b');
-        expect(ctx.output()).toContain('gratuito pelo perfil');
+        expect(ctx.output()).toContain('preço do modelo não confirmado');
         expect(ctx.output()).toContain('hint gratuito 6k TPM observed on current plan');
         expect(ctx.output()).not.toContain('Nenhum modelo BYOK encontrado');
     });
@@ -7820,7 +7850,7 @@ describe('terminal /byok command', () => {
                         limits: { max_context_window_tokens: 131072 },
                     },
                     byok: {
-                        freeTier: null,
+                        freeTier: true,
                         provider: 'groq',
                         rateLimits: { maxRequestTokens: 6000, tokensPerMinute: 6000 },
                     },

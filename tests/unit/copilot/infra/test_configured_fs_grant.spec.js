@@ -19,6 +19,18 @@ async function tempRoot() {
 }
 
 describe('configured filesystem grants', () => {
+    it('não apaga um arquivo substituído entre a inspeção e a exclusão', async () => {
+        const root = await tempRoot();
+        const file = join(root, 'test.json');
+        const io = createConfiguredFsIo(
+            createConfiguredFsGrant({ id: 'unit.retention', roots: [root], operations: ['stat', 'delete'] }),
+        );
+        await writeFile(file, 'initial');
+        const expectedFile = (await io.lstatPath(file)).stats;
+        await writeFile(file, 'replacement');
+        expect(await io.deleteFile(file, { expectedFile })).toBeNull();
+        expect(await readFile(file, 'utf8')).toBe('replacement');
+    });
     it('autoriza somente operações e paths declarados sob um root canônico', async () => {
         const root = await tempRoot();
         const sibling = `${root}-sibling`;

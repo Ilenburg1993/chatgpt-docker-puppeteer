@@ -1,5 +1,7 @@
 // @ts-check
+import { freeSelectionOnly, routeIsFree } from '../../model-gateway/routing/cost.js';
 import {
+    SqliteModelGatewayCatalogStore,
     activateModelGatewayByokProfileEnv,
     materializeModelGatewayActiveByokProfileEnv,
 } from '#copilot/model-gateway';
@@ -14,7 +16,9 @@ export function terminalByokGuide(example) {
         '/byok copilot   Voltar ao Copilot na mesma sessão. Use /model auto ou /model <id> no Copilot.',
         '/byok list   Ver perfis, modelos, custo indicado e saúde.',
         '/byok plan [perfil]   Inspecionar a ordem e as alternativas locais sem chamar APIs.',
-        '/byok find   Testar até 3 perfis indicados como gratuitos, sem trocar.',
+        '/byok find   Testar até 3 modelos gratuitos confirmados, sem trocar.',
+        'Preço desconhecido ou positivo sai da fila. Ter uma chave não determina o preço.',
+        'A sonda agent não certifica streaming. Use /byok plan para ver bloqueios locais.',
         '/byok connect   Testar e conectar o primeiro aprovado. Atalho equivalente: /byok auto select.',
         '/byok test ' + choice + '   Testar só este perfil, sem trocar.',
         '/byok connect ' + choice + '   Testar e usar o perfil escolhido.',
@@ -41,7 +45,7 @@ export function probeAdvice(code, status) {
 /**
  * @param {string} sub
  * @param {string[]} rest
- * @param {()=>ReturnType<typeof import('../../model-gateway/profiles/index.js').rankTerminalProfiles>} rank
+ * @param {(model?:string)=>ReturnType<typeof import('../../model-gateway/profiles/index.js').rankTerminalProfiles>} rank
  * @param {{
  * println:(line:string)=>void,selectors:readonly string[],clearRuntimeSelectors:()=>void,
  * probe:(selection:{env:Record<string,string|undefined>,profile:string,provider:string,model:string,baseUrl:string|null,wireApi:string|null,timeoutMs:number})=>Promise<{ok:boolean,model:string|null,status:string,providerFailure?:{statusCode?:number|null,operatorAction?:string|null,operatorLabel?:string|null}|null}>
@@ -60,7 +64,7 @@ export async function guideSelection(sub, rest, rank, { println, selectors, clea
         return;
     }
 
-    const ranked = rank();
+    const ranked = rank(sub === 'connect' || sub === 'test' || sub === 'find' ? rest[1] : undefined);
     if (sub === 'sync') {
         if (rest.length) return println('Uso: /byok sync');
         const inventory = await listTerminalSdkSessionInventory().catch(() => null);
@@ -102,7 +106,7 @@ export async function guideSelection(sub, rest, rank, { println, selectors, clea
     }
     if (sub === 'plan') {
         println(
-            'Pré-seleção local sem chamadas externas. A indicação de custo vale para o perfil, não para cada alternativa.',
+            'Pré-seleção local sem chamadas externas. Somente modelos gratuitos confirmados entram na fila. A chave não indica preço.',
         );
         const queue = ranked.filter((row) => row.automatic).slice(0, 3);
         const rows = ranked.filter((row) => !rest[0] || row.profile.name === rest[0]);
@@ -122,13 +126,14 @@ export async function guideSelection(sub, rest, rank, { println, selectors, clea
             const alternatives = (p.configuredModels ?? []).filter((id) => id !== p.model);
             if (alternatives.length)
                 println('Alternativas configuradas (confira o preço): ' + alternatives.slice(0, 10).join(', '));
-            if (p.ready && p.model) println('/byok test ' + p.name + ' · /byok connect ' + p.name + ' ' + p.model);
-            else println('Confira /byok env e /byok reload --keep-selection.');
+            if (row.automatic && p.model)
+                println('/byok test ' + p.name + ' · /byok connect ' + p.name + ' ' + p.model);
+            else if (!p.ready) println('Confira /byok env e /byok reload --keep-selection.');
         }
         println(
-            queue.length
+            rows.some((row) => row.automatic)
                 ? 'Teste sem trocar com /byok find. Para testar e trocar use /byok connect.'
-                : 'Sem candidato automático. Use /byok copilot ou teste um perfil explicitamente.',
+                : 'Sem candidato automático nesta seleção. Use /byok plan ou /byok copilot.',
         );
         return;
     }
@@ -140,7 +145,7 @@ export async function guideSelection(sub, rest, rank, { println, selectors, clea
                     ' · ' +
                     (p.model ?? 'sem modelo') +
                     ' · ' +
-                    (free ? 'gratuito indicado' : 'verifique o custo') +
+                    (free ? 'gratuito confirmado' : 'verifique o custo') +
                     ' · ' +
                     status,
             );
@@ -159,7 +164,7 @@ export async function guideSelection(sub, rest, rank, { println, selectors, clea
         println(
             name
                 ? 'Perfil não encontrado. Veja /byok list.'
-                : 'Nenhum perfil gratuito elegível agora. Veja /byok list ou teste um perfil explicitamente.',
+                : 'Nenhum perfil gratuito elegível agora. Veja /byok plan ou volte com /byok copilot.',
         );
         println('Para voltar ao Copilot, use /byok copilot.');
         return;
@@ -179,6 +184,10 @@ export async function guideSelection(sub, rest, rank, { println, selectors, clea
         const model = requestedModel || p.model;
         if (!model || model === 'auto' || !p.preset) {
             println('Faltam modelo ou provedor em ' + p.name + '. Veja /byok env.');
+            continue;
+        }
+        if (!next.canTest || (!next.automatic && (!name || freeSelectionOnly()))) {
+            println(p.name + ' · ' + next.status + ' · sem chamada externa. Use /byok plan ou /byok copilot.');
             continue;
         }
         let wireApi;
@@ -301,4 +310,33 @@ export async function returnToCopilot(println, clearRuntimeSelectors) {
     );
     println('');
     return;
+}
+
+/** @typedef {{model:string|null,provider:string|null,profile:string|null,baseUrl:string|null,wireApi:string|null}} ProbeTarget */
+/** @param {string} mode @param {ProbeTarget} selection @param {string} wireLabel */
+export function probeScope(mode, selection, wireLabel) {
+    return `sessão SDK descartável; não troca a conversa viva nem grava transcript live.${mode === 'chat' ? ' Sonda de chat não usa ferramentas.' : mode === 'agent' ? ' Sonda agente exige ferramentas representativas do terminal + ask_user com resposta sintética.' : mode === 'streaming' ? ' Sonda de streaming exige delta real; não degrada saúde de chat.' : mode === 'json' ? ' Sonda JSON exige payload parseável; não degrada saúde de chat.' : ' Sonda de visão anexa fixture PNG hermética e exige identificação visual; não degrada saúde de chat.'}${selection.profile ? ` perfil ${selection.profile}` : ''}${selection.provider ? ` provedor ${selection.provider}` : ''}${selection.model ? ` modelo ${selection.model}` : ''}${selection.baseUrl ? ` base URL ${selection.baseUrl}` : ''}${selection.wireApi ? ` protocolo ${wireLabel}` : ''}`;
+}
+/**
+ * @param {ProbeTarget} selection
+ * @param {{name:string,preset:string|null,model:string|null}[]} profiles
+ * @param {{preset?:string|null,model?:string|null,profile?:string|null}} summary
+ */
+export function allowTerminalProbe(selection, profiles, summary) {
+    if (!freeSelectionOnly()) return true;
+    const selected = profiles.find(
+        (p) => p.name === (selection.profile ?? (!selection.provider ? summary.profile : null)),
+    );
+    if (
+        selection.baseUrl ||
+        (selection.profile && !selected) ||
+        (selected && selection.provider && selection.provider !== selected.preset)
+    )
+        return false;
+    const raw = selected?.preset ?? selection.provider ?? summary.preset;
+    const provider = raw === 'kilo-code' ? 'kilo' : raw;
+    const model = selection.model ?? selected?.model ?? summary.model;
+    if (!provider || !model) return false;
+    const projection = new SqliteModelGatewayCatalogStore().readDefaultModelProjection?.(provider, model);
+    return routeIsFree(projection ?? { providerId: provider, providerModel: model }) === true;
 }

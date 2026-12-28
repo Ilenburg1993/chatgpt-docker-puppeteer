@@ -5,7 +5,7 @@
  * F43.1 (GAP-SD-01): Limpeza proativa de sessões antigas no boot do agente.
  *
  * - Lista todas as sessões via `client.listSessions()`
- * - Deleta sessões com mais de `maxAgeMs` (padrão: 24h)
+ * - No boot, apenas informa candidatas. Exclusão exige manutenção fora do boot.
  * - Preserva a sessão ativa atual (se houver)
  *
  * @module copilot/agent/session/cleanup
@@ -26,6 +26,7 @@ import { startSpan } from '../../ports/tracing-port.js';
 /**
  * @typedef {Object} SessionCleanupResult
  * @property {number} total - Sessões encontradas
+ * @property {number} [candidateCount] - Candidatas na inspeção sem exclusão
  * @property {number} deleted - Sessões removidas
  * @property {string[]} deletedIds - IDs removidos
  * @property {number} kept - Sessões mantidas
@@ -39,6 +40,7 @@ import { startSpan } from '../../ports/tracing-port.js';
  * @param {import('#copilot/sdk/types').CopilotClient} client - Cliente SDK
  * @param {{
  *     maxAgeMs?: number;
+ *     dryRun?:boolean;
  *     currentSessionId?: string | null;
  *     preserveSessionIds?: (string | null | undefined)[];
  * }} [options]
@@ -93,12 +95,25 @@ export async function cleanupStaleSessions(client, options = {}) {
 
                     // Verificar idade — se `startTime` não estiver disponível, pular
                     const createdAt = session.startTime ? new Date(session.startTime).getTime() : null;
-                    if (createdAt === null || isNaN(createdAt)) {
+                    if (
+                        createdAt === null ||
+                        !Number.isFinite(createdAt) ||
+                        createdAt <= 0 ||
+                        !Number.isSafeInteger(maxAgeMs) ||
+                        maxAgeMs <= 0 ||
+                        (options.dryRun && session.modifiedTime == null)
+                    ) {
                         result.kept++;
                         continue;
                     }
 
-                    const ageMs = now - createdAt;
+                    const modified =
+                        session.modifiedTime == null ? createdAt : new Date(session.modifiedTime).getTime();
+                    if (!Number.isFinite(modified) || modified <= 0 || session.isRemote) {
+                        result.kept++;
+                        continue;
+                    }
+                    const ageMs = now - Math.max(createdAt, modified);
                     if (ageMs > maxAgeMs) {
                         toDelete.push({ id, ageMs });
                     } else {
@@ -106,6 +121,11 @@ export async function cleanupStaleSessions(client, options = {}) {
                     }
                 }
 
+                if (options.dryRun) {
+                    result.candidateCount = toDelete.length;
+                    result.kept += toDelete.length;
+                    return result;
+                }
                 // F70.2: Deletar em paralelo com Promise.allSettled (batched)
                 if (toDelete.length > 0) {
                     const outcomes = await Promise.allSettled(
@@ -152,6 +172,7 @@ export async function cleanupStaleSessions(client, options = {}) {
  * @param {import('#copilot/sdk/types').CopilotClient} client
  * @param {{
  *     maxAgeMs?: number;
+ *     dryRun?:boolean;
  *     currentSessionId?: string | null;
  *     preserveSessionIds?: (string | null | undefined)[];
  * }} [options]
@@ -191,5 +212,8 @@ export async function cleanupStaleSessionsWithPolicy(client, options = {}, polic
     if (typeof resolvedSessionId === 'string' && resolvedSessionId.length > 0) {
         policyOptions.sessionId = resolvedSessionId;
     }
-    return withAgentErrorPolicy(() => cleanupStaleSessions(client, options), policyOptions);
+    return withAgentErrorPolicy(
+        () => cleanupStaleSessions(client, policy.phase === 'boot' ? { ...options, dryRun: true } : options),
+        policyOptions,
+    );
 }

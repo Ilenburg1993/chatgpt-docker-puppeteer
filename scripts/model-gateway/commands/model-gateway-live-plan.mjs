@@ -13,7 +13,7 @@ const args = process.argv.slice(2);
 const readArg = createArgReader(args);
 const argSet = new Set(args);
 
-/** @typedef {Awaited<ReturnType<typeof import('./model-gateway-live-readiness.mjs').buildModelGatewayLiveReadiness>>} LiveReadiness */
+/** @typedef {Awaited<ReturnType<typeof import('#copilot/model-gateway/readiness').buildModelGatewayLiveReadiness>>} LiveReadiness */
 
 if (argSet.has('--help') || argSet.has('-h')) {
     process.stdout

@@ -253,7 +253,7 @@ describe('session-snapshot', async () => {
     });
 
     describe('pruneSnapshotsAsync()', () => {
-        it('remove snapshots antigos mantendo keep', async () => {
+        it('preserva arquivos recentes e pontos de recuperação de outras sessões acima de keep', async () => {
             // Criar 5 snapshots
             for (let i = 0; i < 5; i++) {
                 const s = mod.createSnapshot({
@@ -273,10 +273,36 @@ describe('session-snapshot', async () => {
 
             // Prunar mantendo 2
             const removed = await mod.pruneSnapshotsAsync(2);
-            assert.equal(removed, 3);
-            assert.equal((await mod.listSnapshotsAsync()).length, 2);
+            assert.equal(removed, 0);
+            assert.equal(await mod.pruneSnapshotsAsync(-1), 0);
+            assert.equal((await mod.listSnapshotsAsync()).length, 5);
         });
 
+        it('só remove auto-shutdown antigo substituído da mesma sessão durante manutenção explícita', async () => {
+            const original = Date.now;
+            const now = Date.now();
+            try {
+                for (const [i, reason] of ['auto-shutdown', 'manual', 'auto-shutdown', 'auto-shutdown'].entries()) {
+                    Date.now = () => now + i;
+                    const s = mod.createSnapshot({
+                        sessionId: 'one',
+                        model: 'a',
+                        status: 'idle',
+                        sendCount: i,
+                        dialogLoopActive: false,
+                        dialogPaused: false,
+                        pendingQuestion: i === 2 ? 'pendente' : null,
+                        reason,
+                    });
+                    await mod.saveSnapshotAsync(s);
+                }
+                Date.now = () => now + 32 * 86400000;
+                assert.equal(await mod.pruneSnapshotsAsync(1), 1);
+                assert.equal((await mod.listSnapshotsAsync()).length, 3);
+            } finally {
+                Date.now = original;
+            }
+        });
         it('não remove nada se count <= keep', async () => {
             const s = mod.createSnapshot({
                 sessionId: 's1',

@@ -291,7 +291,10 @@ export class JsonModelGatewayCatalogStore {
         /** @type {Record<string, unknown>} */
         const next = {
             schemaVersion: MODEL_GATEWAY_CATALOG_SCHEMA_VERSION,
-            generatedAt: new Date().toISOString(),
+            generatedAt:
+                typeof snapshot.generatedAt === 'string' && Number.isFinite(Date.parse(snapshot.generatedAt))
+                    ? snapshot.generatedAt
+                    : new Date().toISOString(),
             source: snapshot.source ?? 'catalog',
         };
         for (const field of CATALOG_ARRAY_FIELDS) {

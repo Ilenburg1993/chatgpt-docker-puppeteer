@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { freeSelectionOnly } from '../../../src/copilot/model-gateway/routing/cost.js';
 import '../bootstrap-sqlite.mjs';
 /**
  * Canonical live runner for `terminal:llm-b`.
@@ -772,7 +773,7 @@ const LIVE_SCENARIOS = Object.freeze({
         answerSteps: [{ answer: 'SIM', trigger: 'ask', delayMs: 500 }],
         beforeDeltaInstructions: [
             'Depois do read_file_content, invoque a ferramenta real model_gateway_control_plane_guide com objective="same_session_switch", includeTerminalCommands=true e includeApplyExamples=true.',
-            'Em seguida invoque a ferramenta real model_gateway_workflow_plan com objective="same_session_route_switch", taskProfile="repo_agent", runtimeId=null, providerId=null, candidateModelIds=[], preferredProbeKinds=["agent"], maxSnapshotAgeHours=720, maxCandidates=8, maxProbeCount=1, maxEstimatedCostUsd=10, idempotencyKeyPrefix="live-readonly-workflow-20260814", includeCatalogRefreshPlan=false, includeRouteSwitchPlan=true, requireRuntimeProof=true, selectionGoal="quality_first", probeStrategy="aggressive" e maxRuntimeProofAgeHours=24.',
+            'Em seguida invoque a ferramenta real model_gateway_workflow_plan com objective="same_session_route_switch", taskProfile="repo_agent", runtimeId=null, providerId=null, candidateModelIds=[], preferredProbeKinds=["agent"], maxSnapshotAgeHours=720, maxCandidates=8, maxProbeCount=1, maxEstimatedCostUsd=0, idempotencyKeyPrefix="live-readonly-workflow-20260814", includeCatalogRefreshPlan=false, includeRouteSwitchPlan=true, requireRuntimeProof=true, selectionGoal="quality_first", probeStrategy="aggressive" e maxRuntimeProofAgeHours=24.',
             'Não invoque model_gateway_probe_execute, model_gateway_route_switch, model_gateway_model_switch, model_gateway_runtime_reconcile nem qualquer outra tool mutável neste cenário; somente planeje e leia.',
             'Aguarde as duas tools model-gateway read-only concluírem e só então escreva as oito linhas DELTA-CANONICAL.',
         ],
@@ -817,7 +818,7 @@ const LIVE_SCENARIOS = Object.freeze({
             'Você é o operador real de seleção do terminal:llm-b. Há autorização explícita para consumir chamadas BYOK necessárias. Não otimize por custo; otimize pela melhor rota plenamente funcional para repo_agent.',
             'Depois do read_file_content, chame model_gateway_overview com runtimeId=null, maxSnapshotAgeHours=24 e operationLimit=10.',
             'Em seguida entre num ciclo adaptativo limitado a no máximo 8 model_gateway_probe_execute applies.',
-            `Em cada iteração chame model_gateway_workflow_plan com objective="same_session_route_switch", taskProfile="repo_agent", runtimeId=null, providerId=null, candidateModelIds=[], preferredProbeKinds=["agent"], maxSnapshotAgeHours=24, maxCandidates=12, maxProbeCount=1, maxEstimatedCostUsd=10, idempotencyKeyPrefix="${ADAPTIVE_PROBE_IDEMPOTENCY_PREFIX}", includeCatalogRefreshPlan=false, includeRouteSwitchPlan=true, requireRuntimeProof=true, selectionGoal="quality_first", probeStrategy="aggressive" e maxRuntimeProofAgeHours=24.`,
+            `Em cada iteração chame model_gateway_workflow_plan com objective="same_session_route_switch", taskProfile="repo_agent", runtimeId=null, providerId=null, candidateModelIds=[], preferredProbeKinds=["agent"], maxSnapshotAgeHours=24, maxCandidates=12, maxProbeCount=1, maxEstimatedCostUsd=0, idempotencyKeyPrefix="${ADAPTIVE_PROBE_IDEMPOTENCY_PREFIX}", includeCatalogRefreshPlan=false, includeRouteSwitchPlan=true, requireRuntimeProof=true, selectionGoal="quality_first", probeStrategy="aggressive" e maxRuntimeProofAgeHours=24.`,
             'Leia selectionDecision antes de agir. Se status="probe_required", extraia do próprio workflow o model_gateway_probe_execute mode=plan da candidata atual #1 e execute esse plan exatamente; depois execute mode=apply com confirm=true e a MESMA idempotencyKey/argumentos autorizados pelo plan.',
             'Um resultado probe.execute status="planned" não é prova funcional. Um apply com replayed=true apenas reproduz evidência anterior e não autoriza, por si só, ADAPTIVE-SELECTION-READY. Nunca altere/invente idempotencyKey ou idempotencyKeyPrefix para contornar replay; use somente o workflow fresco.',
             'Depois de TODO probe result, tanto sucesso quanto falha, descarte o ranking anterior e chame model_gateway_workflow_plan novamente. Não pergunte ao usuário se deve tentar a próxima candidata quando a falha for objetiva.',
@@ -857,14 +858,14 @@ const LIVE_SCENARIOS = Object.freeze({
             'Depois do read_file_content, invoque exatamente as 16 tools model_gateway_* abaixo, nesta ordem, usando chamadas reais do SDK e os argumentos exatos informados.',
             '1) model_gateway_overview com runtimeId=null, maxSnapshotAgeHours=720, operationLimit=5.',
             '2) model_gateway_control_plane_guide com objective="all", includeTerminalCommands=true, includeApplyExamples=false.',
-            '3) model_gateway_workflow_plan com objective="same_session_route_switch", taskProfile="repo_agent", runtimeId=null, providerId=null, candidateModelIds=[], preferredProbeKinds=["agent"], maxSnapshotAgeHours=720, maxCandidates=8, maxProbeCount=1, maxEstimatedCostUsd=10, idempotencyKeyPrefix="live-all-tools-20260814", includeCatalogRefreshPlan=true, includeRouteSwitchPlan=true, requireRuntimeProof=true, selectionGoal="quality_first", probeStrategy="aggressive" e maxRuntimeProofAgeHours=24.',
+            '3) model_gateway_workflow_plan com objective="same_session_route_switch", taskProfile="repo_agent", runtimeId=null, providerId=null, candidateModelIds=[], preferredProbeKinds=["agent"], maxSnapshotAgeHours=720, maxCandidates=8, maxProbeCount=1, maxEstimatedCostUsd=0, idempotencyKeyPrefix="live-all-tools-20260814", includeCatalogRefreshPlan=true, includeRouteSwitchPlan=true, requireRuntimeProof=true, selectionGoal="quality_first", probeStrategy="aggressive" e maxRuntimeProofAgeHours=24.',
             '4) model_gateway_catalog_search com query="nex", providerId=null, onlyEligible=false, requireTools=false, requireStreaming=false, requireReasoning=false, limit=5.',
             '5) model_gateway_route_plan com taskProfile="repo_agent", maxCandidates=8, evaluateEligibility=true, selectionGoal="quality_first", proofPolicy="metadata_only" e maxRuntimeProofAgeHours=24.',
             '6) model_gateway_operation_status com operationId=null, limit=5.',
             '7) model_gateway_model_evaluate com modelIds=["nex-agi/nex-n2-pro:free"], taskProfile="repo_agent", maxResults=5.',
             '8) model_gateway_policy_propose com objective="prefer_runtime_proved", taskProfile="repo_agent", candidateModelIds=["nex-agi/nex-n2-pro:free"], maxCandidates=5.',
-            '9) model_gateway_probe_plan com modelIds=["nex-agi/nex-n2-pro:free"], providerId="kilo-code", routeProfile="repo_agent", allowedProbeKinds=["agent"], maxProbeCount=1, maxEstimatedCostUsd=10, unknownCostPolicy="allow", recommendationLimit=5, probeFailureCooldownSeconds=900.',
-            '10) model_gateway_probe_execute com mode="plan", probeKind="agent", providerId="kilo-code", modelId="nex-agi/nex-n2-pro:free", routeProfile="repo_agent", profileId="kilo", maxEstimatedCostUsd=10, unknownCostPolicy="allow", timeoutMs=60000, idempotencyKey="live-all-tools-20260814:probe-plan", confirm=false.',
+            '9) model_gateway_probe_plan com modelIds=["nex-agi/nex-n2-pro:free"], providerId="kilo-code", routeProfile="repo_agent", allowedProbeKinds=["agent"], maxProbeCount=1, maxEstimatedCostUsd=0, unknownCostPolicy="skip", recommendationLimit=5, probeFailureCooldownSeconds=900.',
+            '10) model_gateway_probe_execute com mode="plan", probeKind="agent", providerId="kilo-code", modelId="nex-agi/nex-n2-pro:free", routeProfile="repo_agent", profileId="kilo", maxEstimatedCostUsd=0, unknownCostPolicy="skip", timeoutMs=60000, idempotencyKey="live-all-tools-20260814:probe-plan", confirm=false.',
             '11) model_gateway_model_switch com mode="plan", modelId="nex-agi/nex-n2-pro:free", runtimeId=null, idempotencyKey="live-all-tools-20260616:model-switch-plan", confirm=false.',
             '12) model_gateway_route_switch com mode="plan", route={providerId:"kilo-code", providerModel:"nex-agi/nex-n2-pro:free", selectorSyntax:"nex-agi/nex-n2-pro:free", baseUrl:"https://api.kilo.ai/api/gateway", openAICompatibleBaseUrl:"https://api.kilo.ai/api/gateway", wireApi:"completions", providerProfile:"kilo", routeProfile:"repo_agent", selectedRouteKey:"live-all-tools-route-plan"}, runtimeId=null, timeoutMs=60000, idempotencyKey="live-all-tools-20260616:route-switch-plan", confirm=false.',
             '13) model_gateway_catalog_refresh com mode="plan", includePublic=true, includeAuthenticated=false, force=false, sourceIds=[], refreshAccountOverlays=false, maxSourceResults=5, idempotencyKey="live-all-tools-20260616:catalog-refresh-plan", confirm=false.',
@@ -1272,7 +1273,7 @@ function buildIncompleteExpectedToolRecoveryPrompt(
     if (missing.includes('model_gateway_workflow_plan')) {
         if (!appendScenarioSpecificRecoveryInstructions(instructions, scenario, 'model_gateway_workflow_plan')) {
             instructions.push(
-                'Se model_gateway_workflow_plan ainda estiver faltando, invoque model_gateway_workflow_plan com objective="same_session_route_switch", taskProfile="repo_agent", runtimeId=null, providerId=null, candidateModelIds=[], preferredProbeKinds=["agent"], maxSnapshotAgeHours=720, maxCandidates=8, maxProbeCount=1, maxEstimatedCostUsd=10, idempotencyKeyPrefix="live-readonly-workflow-20260814", includeCatalogRefreshPlan=false, includeRouteSwitchPlan=true, requireRuntimeProof=true, selectionGoal="quality_first", probeStrategy="aggressive" e maxRuntimeProofAgeHours=24.',
+                'Se model_gateway_workflow_plan ainda estiver faltando, invoque model_gateway_workflow_plan com objective="same_session_route_switch", taskProfile="repo_agent", runtimeId=null, providerId=null, candidateModelIds=[], preferredProbeKinds=["agent"], maxSnapshotAgeHours=720, maxCandidates=8, maxProbeCount=1, maxEstimatedCostUsd=0, idempotencyKeyPrefix="live-readonly-workflow-20260814", includeCatalogRefreshPlan=false, includeRouteSwitchPlan=true, requireRuntimeProof=true, selectionGoal="quality_first", probeStrategy="aggressive" e maxRuntimeProofAgeHours=24.',
             );
         }
     }
@@ -1777,13 +1778,20 @@ async function buildRealByokRuntime(
     if (agentAdmissionRequired && allowNamedProfiles) {
         const { rankTerminalProfiles, readModelGatewayByokProfileSummaries } =
             await import('../../../src/copilot/model-gateway/profiles/index.js');
-        const { readByokProviderModelHealth, readHydratedByokProviderHealthSnapshot } =
+        const { readByokProviderModelHealth, readHydratedByokProviderHealthSnapshot, SqliteModelGatewayCatalogStore } =
             await import('../../../src/copilot/model-gateway/index.js');
-        await readHydratedByokProviderHealthSnapshot();
-        const rows = rankTerminalProfiles(readModelGatewayByokProfileSummaries(mergedEnv), (p) =>
-            readByokProviderModelHealth({ routeProfile: p.name, providerId: p.preset, providerModel: p.model }),
+        const { records } = await readHydratedByokProviderHealthSnapshot();
+        const catalog = new SqliteModelGatewayCatalogStore();
+        const profiles = readModelGatewayByokProfileSummaries(mergedEnv);
+        const rows = rankTerminalProfiles(
+            requestedModel ? profiles.map((p) => ({ ...p, model: requestedModel })) : profiles,
+            (p) => readByokProviderModelHealth({ routeProfile: p.name, providerId: p.preset, providerModel: p.model }),
+            Date.now(),
+            (provider, model) => catalog.readDefaultModelProjection(provider, model),
+            records,
         );
-        for (const { profile: p, automatic } of rows) {
+        for (const { profile: p, automatic, canTest, free } of rows) {
+            if (!canTest || (!free && freeSelectionOnly(mergedEnv))) continue;
             if (requestedProfile ? p.name !== requestedProfile : !automatic) continue;
             const model = requestedModel || p.model;
             if (!p.preset || !model || !p.ready) continue;

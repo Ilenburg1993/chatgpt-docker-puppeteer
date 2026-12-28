@@ -1,4 +1,5 @@
 // @ts-check
+import { routeIsFree } from './cost.js';
 /**
  * Deterministic policy scoring for model-gateway candidates.
  *
@@ -176,10 +177,8 @@ function resolveRuntimeProofWeights(value) {
  */
 function hasCapability(model, capability) {
     const capabilities = isRecord(model['capabilities']) ? model['capabilities'] : {};
-    const routing = isRecord(model['routing']) ? model['routing'] : {};
-    const pricing = isRecord(model['pricing']) ? model['pricing'] : {};
     if (capability === 'text') return capabilities['text'] !== false;
-    if (capability === 'free') return routing['tier'] === 'free' || pricing['inputUsdPerMillion'] === 0;
+    if (capability === 'free') return routeIsFree(model) === true;
     return capabilities[capability] === true;
 }
 
@@ -299,6 +298,8 @@ function collectModelGatewayFamilyHints(model) {
  */
 function inferNonConversationalModelFamily(model) {
     const capabilities = isRecord(model['capabilities']) ? model['capabilities'] : {};
+    if (capabilities['liveApi'] === true && /(?:^|-)native-audio(?:-|$)/iu.test(String(model['providerModel'])))
+        return 'native-audio';
     const hints = collectModelGatewayFamilyHints(model);
     const explicitHint = NON_CONVERSATIONAL_MODALITIES.find((kind) => hints.includes(kind));
     if (explicitHint) return explicitHint;
@@ -605,6 +606,7 @@ function buildScoreBreakdown(reasons, rejectedReasons, baseScore, finalScore) {
  * @property {string[]} [preferredProbeKinds]
  * @property {string[]} [requiredProbeKinds]
  * @property {string[]} [blockFailedProbeKinds]
+ * @property {(model:Record<string,unknown>)=>string|null} [selectionBlocker]
  * @property {boolean} [includeRuntimeOnlyCandidates]
  * @property {boolean} [allowLocalProviders]
  * @property {boolean} [excludeLocalProvidersByDefault]
@@ -694,6 +696,8 @@ function buildGatewayModelScoringContext(profile, options) {
 export function scoreGatewayModelCandidate(model, profile, options = {}) {
     const reasons = [];
     const rejectedReasons = [];
+    const blocked = options.selectionBlocker?.(model);
+    if (blocked) rejectedReasons.push(blocked);
     const providerId = typeof model['providerId'] === 'string' ? model['providerId'] : '';
     const scoringContext =
         MODEL_GATEWAY_SCORING_CONTEXTS.get(options) ?? buildGatewayModelScoringContext(profile, options);
@@ -819,6 +823,7 @@ export function scoreGatewayModelCandidate(model, profile, options = {}) {
     if (nonConversationalFamily) rejectedReasons.push(`non_chat_model_family:${nonConversationalFamily}`);
 
     for (const capability of requires) {
+        if (capability === 'streaming' && !hasCapability(model, capability)) continue;
         if (!hasCapability(model, capability)) rejectedReasons.push(`missing_capability:${capability}`);
         else score += 50;
     }
@@ -889,6 +894,19 @@ export function scoreGatewayModelCandidate(model, profile, options = {}) {
         );
     }
     const runtimeProof = healthDecision.runtimeProof;
+    if (requires.includes('streaming') && !hasCapability(model, 'streaming')) {
+        const caps = isRecord(model['capabilities']) ? model['capabilities'] : {};
+        if (
+            caps['streaming'] == null &&
+            options.routeProfile &&
+            healthDecision.health &&
+            runtimeHealthRouteProfile(healthDecision.health) === options.routeProfile &&
+            runtimeProof?.freshProbeKinds.includes('streaming')
+        ) {
+            reasons.push('streaming_verified_by_dedicated_probe');
+            score += 50;
+        } else rejectedReasons.push('missing_capability:streaming');
+    }
     if (healthDecision.health) {
         const requestedRouteProfile = optionalString(options.routeProfile);
         const healthRouteProfile = runtimeHealthRouteProfile(healthDecision.health);

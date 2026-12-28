@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { freeSelectionOnly } from '../../../src/copilot/model-gateway/routing/cost.js';
 import {
     DEFAULT_MODEL_GATEWAY_CATALOG_PATH,
     JsonModelGatewayCatalogStore,
@@ -278,6 +279,7 @@ async function buildRuntimeSelectorContext(
     const profileIds = readProfiles();
     const selection = measuredSync(timings, 'selection.pre_runtime_audit', () =>
         auditModelGatewayPreRuntimeSelection(effectiveSnapshot, {
+            freeOnly: freeSelectionOnly(),
             strict,
             profiles: profileIds,
             secretRegistry,
@@ -289,6 +291,7 @@ async function buildRuntimeSelectorContext(
     );
     const postRuntimeSelection = measuredSync(timings, 'selection.post_runtime_audit', () =>
         auditModelGatewayPostRuntimeSelection(effectiveSnapshot, {
+            freeOnly: freeSelectionOnly(),
             strict,
             profiles: profileIds,
             secretRegistry,

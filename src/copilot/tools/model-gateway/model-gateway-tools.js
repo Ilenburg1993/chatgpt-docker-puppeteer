@@ -45,6 +45,7 @@ import {
     READ_ONLY_ANNOTATIONS,
 } from './tool-contracts.js';
 import {
+    compactWorkflowEvidence,
     buildWorkflowProbeCandidateChain,
     buildWorkflowSelectionDecision,
     cleanWorkflowKeyPart,
@@ -443,8 +444,8 @@ export const modelGatewayControlPlaneGuideTool = buildTool({
                           providerId: '<provider-id>',
                           modelId: '<provider-model>',
                           profileId: null,
-                          maxEstimatedCostUsd: 10,
-                          unknownCostPolicy: 'allow',
+                          maxEstimatedCostUsd: 0,
+                          unknownCostPolicy: 'skip',
                           timeoutMs: 60000,
                           idempotencyKey: '<stable-workflow-key>:probe-chat',
                           confirm: true,
@@ -583,7 +584,10 @@ export const modelGatewayWorkflowPlanTool = buildTool({
             typeof args.maxRuntimeProofAgeHours === 'number' ? args.maxRuntimeProofAgeHours : 24;
         const maxRuntimeProofAgeMs = maxRuntimeProofAgeHours * 60 * 60 * 1000;
         const rankingWeights = selectionGoalRouteOptions(selectionGoal);
+        const candidateModelIds = Array.isArray(args.candidateModelIds) ? args.candidateModelIds.map(String) : [];
         const discoveryRoutePlan = await readPlane.planRoute({
+            providerId: preferredProviderId,
+            candidateModelIds,
             taskProfile: args.taskProfile,
             maxCandidates: args.maxCandidates,
             evaluateEligibility: true,
@@ -595,6 +599,8 @@ export const modelGatewayWorkflowPlanTool = buildTool({
             ...rankingWeights,
         });
         const provedRoutePlan = await readPlane.planRoute({
+            providerId: preferredProviderId,
+            candidateModelIds,
             taskProfile: args.taskProfile,
             maxCandidates: args.maxCandidates,
             evaluateEligibility: true,
@@ -606,9 +612,9 @@ export const modelGatewayWorkflowPlanTool = buildTool({
         });
         const routeData = operationData(discoveryRoutePlan);
         const provedRouteData = operationData(provedRoutePlan);
+        const probeBudget = routeData['freeOnly'] === true ? 0 : args.maxEstimatedCostUsd;
         const discoverySelectedRoute = normalizeWorkflowRoute(asRecord(routeData['selectedRoute']));
         const provedSelectedRoute = normalizeWorkflowRoute(asRecord(provedRouteData['selectedRoute']));
-        const candidateModelIds = Array.isArray(args.candidateModelIds) ? args.candidateModelIds.map(String) : [];
         const probeCandidates = buildWorkflowProbeCandidateChain(routeData, {
             candidateModelIds,
             providerId: preferredProviderId,
@@ -634,7 +640,7 @@ export const modelGatewayWorkflowPlanTool = buildTool({
         const selectedRoute = shouldSwitch || selectionDecision.status === 'use_current' ? provedSelectedRoute : null;
         const selectedProviderId = optionalWorkflowString(selectedRoute?.['providerId']);
         const selectedModelId = optionalWorkflowString(selectedRoute?.['providerModel']);
-        const modelIds = probeCandidates.map((candidate) => String(candidate['providerModel']));
+        const modelIds = probeCandidates.map((candidate) => String(candidate['id']));
         const firstProbeCandidate = probeCandidates[0] ?? null;
         const providerForProbe = optionalWorkflowString(firstProbeCandidate?.['providerId']);
         const probeModelId = optionalWorkflowString(firstProbeCandidate?.['providerModel']);
@@ -664,8 +670,8 @@ export const modelGatewayWorkflowPlanTool = buildTool({
                       routeProfile: args.taskProfile,
                       allowedProbeKinds: args.preferredProbeKinds,
                       maxProbeCount: Math.min(args.maxProbeCount, args.preferredProbeKinds.length),
-                      maxEstimatedCostUsd: args.maxEstimatedCostUsd,
-                      unknownCostPolicy: selectionGoal === 'quality_first' ? 'allow' : 'skip',
+                      maxEstimatedCostUsd: probeBudget,
+                      unknownCostPolicy: 'skip',
                       recommendationLimit: args.maxCandidates,
                       probeFailureCooldownSeconds: 900,
                   })
@@ -786,8 +792,8 @@ export const modelGatewayWorkflowPlanTool = buildTool({
                         routeProfile: args.taskProfile,
                         allowedProbeKinds: args.preferredProbeKinds,
                         maxProbeCount: Math.min(args.maxProbeCount, args.preferredProbeKinds.length),
-                        maxEstimatedCostUsd: args.maxEstimatedCostUsd,
-                        unknownCostPolicy: selectionGoal === 'quality_first' ? 'allow' : 'skip',
+                        maxEstimatedCostUsd: probeBudget,
+                        unknownCostPolicy: 'skip',
                         recommendationLimit: args.maxCandidates,
                         probeFailureCooldownSeconds: 900,
                     },
@@ -802,7 +808,13 @@ export const modelGatewayWorkflowPlanTool = buildTool({
             const candidateRank = Number(firstProbeCandidate['rank'] ?? 1);
             const candidateProviderId = String(firstProbeCandidate['providerId']);
             const candidateModelId = String(firstProbeCandidate['providerModel']);
-            const probeKinds = args.preferredProbeKinds.slice(0, args.maxProbeCount);
+            const selectedBudget = asRecord(probePlan ? operationData(probePlan)['budget'] : null)['selected'];
+            const probeKinds = args.preferredProbeKinds
+                .filter(
+                    (/** @type {string} */ kind) =>
+                        Array.isArray(selectedBudget) && selectedBudget.some((row) => asRecord(row)['kind'] === kind),
+                )
+                .slice(0, args.maxProbeCount);
             for (const probeKind of probeKinds) {
                 const suffix = `probe-${args.taskProfile}-r${candidateRank}-${probeKind}-${candidateProviderId}-${candidateModelId}`;
                 const idSuffix = `r${candidateRank}_${cleanWorkflowKeyPart(probeKind)}`;
@@ -813,8 +825,8 @@ export const modelGatewayWorkflowPlanTool = buildTool({
                     providerId: candidateProviderId,
                     modelId: candidateModelId,
                     routeProfile: args.taskProfile,
-                    maxEstimatedCostUsd: args.maxEstimatedCostUsd,
-                    unknownCostPolicy: selectionGoal === 'quality_first' ? 'allow' : 'skip',
+                    maxEstimatedCostUsd: probeBudget,
+                    unknownCostPolicy: 'skip',
                     timeoutMs: 60000,
                     idempotencyKey: workflowIdempotencyKey(args.idempotencyKeyPrefix, suffix),
                 };
@@ -1047,45 +1059,17 @@ export const modelGatewayWorkflowPlanTool = buildTool({
                 ? ['runtime_proof_required_but_no_probe_apply_step_planned']
                 : []),
         ];
-        const compactEvidence = {
-            detailLevel: 'compact',
-            overview: {
-                ok: overview['ok'] === true,
-                status: optionalWorkflowString(overview['status']),
-                warningCount: resultWarnings(overview).length,
-            },
-            discovery: {
-                selectedRoute: discoverySelectedRoute,
-                candidateCount: Array.isArray(routeData['candidates']) ? routeData['candidates'].length : 0,
-                topCandidates: probeCandidates.slice(0, 4),
-            },
-            proved: {
-                selectedRoute: provedSelectedRoute,
-                candidateCount: Array.isArray(provedRouteData['candidates']) ? provedRouteData['candidates'].length : 0,
-                available: Boolean(provedSelectedRoute),
-            },
-            modelEvaluation: modelEvaluation
-                ? {
-                      included: true,
-                      status: optionalWorkflowString(modelEvaluation['status']),
-                      warningCount: resultWarnings(modelEvaluation).length,
-                  }
-                : null,
-            probePlan: probePlan
-                ? {
-                      included: true,
-                      status: optionalWorkflowString(probePlan['status']),
-                      warningCount: resultWarnings(probePlan).length,
-                  }
-                : null,
-            catalogRefreshPlan: catalogRefreshPlan
-                ? {
-                      included: true,
-                      status: optionalWorkflowString(catalogRefreshPlan['status']),
-                      warningCount: resultWarnings(catalogRefreshPlan).length,
-                  }
-                : null,
-        };
+        const compactEvidence = compactWorkflowEvidence({
+            overview,
+            routeData,
+            provedRouteData,
+            probeCandidates,
+            discoverySelectedRoute,
+            provedSelectedRoute,
+            modelEvaluation,
+            probePlan,
+            catalogRefreshPlan,
+        });
         const detailedEvidence = args.includeDetailedEvidence
             ? {
                   overview: operationData(overview),
@@ -1102,6 +1086,13 @@ export const modelGatewayWorkflowPlanTool = buildTool({
             'runtime_reconcile',
         ].includes(args.objective);
         const errors = [];
+        if (selectionDecision.status === 'probe_required' && runtimeProofStepIds.length === 0) {
+            errors.push({
+                code: 'MODEL_GATEWAY_PROBE_NOT_ADMITTED',
+                message: 'Sonda não admitida. Verifique limites, custo e cooldown antes de tentar outra rota.',
+                retryable: false,
+            });
+        }
         if (switchingObjective && selectionDecision.status === 'blocked') {
             errors.push({
                 code: 'MODEL_GATEWAY_WORKFLOW_TARGET_MODEL_MISSING',
@@ -1166,7 +1157,11 @@ export const modelGatewayWorkflowPlanTool = buildTool({
                 errors,
                 nextActions:
                     errors.length > 0
-                        ? ['refresh_catalog_or_adjust_candidates', 'rerun_workflow_plan']
+                        ? [
+                              'inspect_rejected_reasons_and_probe_admission',
+                              'keep_current_or_return_to_copilot',
+                              'rerun_workflow_plan',
+                          ]
                         : selectionDecision.status === 'probe_required'
                           ? [
                                 'probe_current_top_ranked_candidate',
@@ -1372,6 +1367,7 @@ export const modelGatewayProbeExecuteTool = buildTool({
         }
         const plan = await createModelGatewayReadControlPlane().planProbes({
             modelIds: [args.modelId],
+            profileId: optionalToolString(args.profileId),
             providerId: args.providerId,
             routeProfile: optionalToolString(args.routeProfile),
             allowedProbeKinds: [args.probeKind],

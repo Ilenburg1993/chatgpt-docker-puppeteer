@@ -19,7 +19,7 @@ const SNAPSHOT_FS = createConfiguredFsIo(
     createConfiguredFsGrant({
         id: 'agent.session.state.snapshot-store',
         roots: [SNAPSHOT_DIR],
-        operations: ['delete', 'list', 'read', 'write'],
+        operations: ['delete', 'list', 'read', 'stat', 'write'],
         symlinkPolicy: 'deny',
         durability: ['file-and-directory'],
     }),
@@ -76,7 +76,7 @@ export async function saveSnapshotFileAsync(snapshot) {
             await SNAPSHOT_FS.writeFileAtomic(filepath, JSON.stringify(snapshot, null, 4), { mode: 0o600 });
             log('INFO', `[SessionSnapshot] Snapshot salvo (async): ${filepath}`);
 
-            await pruneSnapshotFilesAsync();
+            // Saving a recovery point must never delete another session's history.
 
             return filepath;
         },
@@ -171,19 +171,59 @@ export async function loadLatestSnapshotFileAsync() {
  * @returns {Promise<number>}
  */
 export async function pruneSnapshotFilesAsync(keep = MAX_SNAPSHOTS) {
-    const snapshots = await listSnapshotFilesAsync();
-    if (snapshots.length <= keep) return 0;
-
-    const toRemove = snapshots.slice(keep);
-    let removed = 0;
-    for (const snap of toRemove) {
+    if (!Number.isSafeInteger(keep) || keep < 1) return 0;
+    const cutoff = Date.now() - 30 * 86400000;
+    const names = (await SNAPSHOT_FS.listDirectoryNamesFresh(SNAPSHOT_DIR).catch(() => null))?.entries ?? [];
+    if (names.length <= keep) return 0;
+    const rows = [];
+    for (const name of names) {
+        if (!/^snap-\d+-[a-f0-9]{8}\.json$/u.test(name)) continue;
+        const id = name.slice(0, -5);
+        const path = join(SNAPSHOT_DIR, name);
         try {
-            if (snap?.filepath) {
-                const deletion = await SNAPSHOT_FS.deleteFile(snap.filepath, { ignoreMissing: true });
-                if (deletion) removed++;
-            }
+            const { stats } = await SNAPSHOT_FS.lstatPath(path);
+            if (!stats.isFile() || stats.nlink !== 1) continue;
+            const data = await loadSnapshotFileAsync(id);
+            if (!data?.sessionId || !Number.isSafeInteger(data.createdAt) || data.createdAt <= 0) continue;
+            const after = (await SNAPSHOT_FS.lstatPath(path)).stats;
+            if (
+                stats.ino !== after.ino ||
+                stats.dev !== after.dev ||
+                stats.ctimeMs !== after.ctimeMs ||
+                stats.mtimeMs !== after.mtimeMs
+            )
+                continue;
+            if (data.createdAt > Date.now()) continue;
+            rows.push({ data, path, stats, after });
         } catch (e) {
-            logSwallowed(e, 'snapshot.pruneAsync.rmFile');
+            logSwallowed(e, 'snapshot.prune.inspect');
+        }
+    }
+    rows.sort((x, y) => y.data.createdAt - x.data.createdAt);
+    /** @type {Map<string|null,number>} */
+    const latest = new Map();
+    let removed = 0;
+    for (const [index, { data, path, stats, after }] of rows.entries()) {
+        const previous = latest.get(data.sessionId);
+        if (!previous) latest.set(data.sessionId, data.createdAt);
+        if (
+            index < keep ||
+            !previous ||
+            previous <= data.createdAt ||
+            data.reason !== 'auto-shutdown' ||
+            data.dialogLoopActive ||
+            data.dialogPaused ||
+            data.pendingQuestion !== null ||
+            data.pendingQuestionMeta ||
+            data.pendingQuestionShadow
+        )
+            continue;
+        if (![stats.atimeMs, stats.mtimeMs, stats.ctimeMs, data.createdAt].every((time) => time > 0 && time < cutoff))
+            continue;
+        try {
+            if (await SNAPSHOT_FS.deleteFile(path, { ignoreMissing: true, expectedFile: after })) removed++;
+        } catch (e) {
+            logSwallowed(e, 'snapshot.prune.delete');
         }
     }
     return removed;

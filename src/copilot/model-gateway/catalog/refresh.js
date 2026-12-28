@@ -388,6 +388,7 @@ async function refreshModelGatewayCatalogUnlocked(input = {}) {
     });
     const nextSnapshot = {
         ...previous,
+        generatedAt: startedAt.toISOString(),
         source: 'catalog-refresh',
         sources: upsertMany(previous.sources, imported.sources, (item) => String(item['id'])),
         providerEvidences: combinedProviderEvidences,

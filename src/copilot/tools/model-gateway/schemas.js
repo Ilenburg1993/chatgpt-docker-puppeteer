@@ -523,7 +523,7 @@ export const MODEL_GATEWAY_PROBE_EXECUTE_INPUT_SCHEMA = Object.freeze({
         unknownCostPolicy: {
             type: 'string',
             enum: ['skip', 'allow'],
-            description: 'quality_first pode usar allow; skip permanece o default conservador.',
+            description: 'Use skip e orçamento zero. Qualidade não autoriza custo desconhecido.',
         },
         timeoutMs: { type: 'integer', minimum: 5000, maximum: 120000 },
         idempotencyKey: {

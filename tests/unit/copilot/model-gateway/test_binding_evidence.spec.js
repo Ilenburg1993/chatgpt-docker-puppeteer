@@ -324,3 +324,36 @@ it('reuses a routing snapshot only during one workflow', async () => {
     await shared.planRoute(input);
     expect(read).toHaveBeenCalledTimes(3);
 });
+
+it('projects legacy catalogs without leaking history into routing and keeps tombstones on rewrite', async () => {
+    const db = new Database(':memory:');
+    databases.push(db);
+    const store = new SqliteModelGatewayCatalogStore({ db: adaptBetterSqliteDatabase(db) });
+    const generatedAt = '2026-01-01T00:00:00.000Z';
+    const snapshot = {
+        snapshotId: 'catalog:test',
+        generatedAt,
+        source: 'fixture',
+        modelTombstones: [{ id: 'gone' }],
+        projections: [{ providerId: 'test', providerModel: 'one', routeProfile: 'default' }],
+    };
+    await store.writeSnapshot(snapshot);
+    const full = await store.readSnapshot();
+    expect(full).toMatchObject(snapshot);
+    const meta = db
+        .prepare("SELECT json_type(payload_json,'$.projections') AS models FROM copilot_model_gateway_snapshots")
+        .get();
+    expect(meta).toMatchObject({ models: null });
+    const compact = await store.readRoutingSnapshot();
+    expect(compact).toMatchObject({
+        snapshotId: snapshot.snapshotId,
+        generatedAt,
+        projections: snapshot.projections,
+        modelTombstones: [],
+        evidences: [],
+    });
+    db.prepare('UPDATE copilot_model_gateway_snapshots SET payload_json=?').run(
+        JSON.stringify({ ...full, evidences: [{ id: 'legacy-only' }] }),
+    );
+    expect(await store.readRoutingSnapshot()).toEqual(compact);
+});

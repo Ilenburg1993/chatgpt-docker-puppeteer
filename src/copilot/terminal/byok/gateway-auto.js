@@ -1,4 +1,5 @@
 // @ts-check
+import { freeSelectionOnly } from '../../model-gateway/routing/cost.js';
 /**
  * Terminal adapter for model-gateway runtime automation.
  *
@@ -312,10 +313,12 @@ export async function buildTerminalByokGatewayAutoStatus(rest, options = {}) {
     const secretRegistry = createEnvSecretRegistry(options.env);
     const healthRecords = listByokProviderModelHealth();
     const selection = auditModelGatewayPreRuntimeSelection(snapshot, {
+        freeOnly: freeSelectionOnly(options.env),
         profiles: [args.profileId],
         secretRegistry,
     });
     const postRuntimeSelection = auditModelGatewayPostRuntimeSelection(snapshot, {
+        freeOnly: freeSelectionOnly(options.env),
         profiles: [args.profileId],
         secretRegistry,
         runtimeHealthRecords: healthRecords,

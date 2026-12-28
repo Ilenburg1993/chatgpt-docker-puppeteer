@@ -1,9 +1,15 @@
 // @ts-check
+import { routeIsFree } from '../routing/cost.js';
+import {
+    accountCooldown,
+    probeTokenLimit,
+    MODEL_GATEWAY_PROBE_REQUEST_FLOOR_TOKENS as floor,
+} from '../probes/admission.js';
 /** @typedef {ReturnType<typeof import('./env-profile-store.js').readModelGatewayByokProfileSummaries>[number]} Profile */
 /** @typedef {{agentProbeStatus?:string|null,lastAgentProbeSuccessAt?:number|null,lastAgentProbeFailureAt?:number|null,lastStatus?:string|null,lastFailureAt?:number|null}} Health */
 
-/** @param {Profile[]} profiles @param {(p:Profile)=>Health|null} health @param {number} [now] */
-export function rankTerminalProfiles(profiles, health, now = Date.now()) {
+/** @param {Profile[]} profiles @param {(p:Profile)=>Health|null} health @param {number} [now] @param {(provider:string,model:string)=>Record<string,unknown>|null} [lookup] @param {Record<string,unknown>[]} [records] */
+export function rankTerminalProfiles(profiles, health, now = Date.now(), lookup = () => null, records = []) {
     return profiles
         .map((profile) => {
             const h = health(profile);
@@ -16,8 +22,14 @@ export function rankTerminalProfiles(profiles, health, now = Date.now()) {
             const proven = h?.agentProbeStatus === 'ok' && success > failure && now - success < 86400000;
             const model = profile.model?.trim();
             const configured = profile.ready === true && Boolean(model && model !== 'auto') && !profile.errors?.length;
-            const free = profile.profileFreeTier === true;
-            const automatic = configured && free && !cooling;
+            const provider = profile.preset === 'kilo-code' ? 'kilo' : profile.preset;
+            const projection = provider && model ? lookup(provider, model) : null;
+            const cost = routeIsFree(projection ?? { providerId: provider, providerModel: model });
+            const free = cost === true;
+            const limit = probeTokenLimit(profile);
+            const blocked = limit !== null && limit < floor;
+            const accountBlocked = provider && accountCooldown(records, provider, profile.name, now);
+            const automatic = configured && free && !cooling && !blocked && !accountBlocked;
             // A free pool can route around an unavailable individual model. Never trust the label without a live test.
             const pool = /(?:^|\/)free$/iu.test(model ?? '');
             const score =
@@ -29,12 +41,27 @@ export function rankTerminalProfiles(profiles, health, now = Date.now()) {
                 Number(free);
             const status = !configured
                 ? 'configuração incompleta'
-                : cooling
-                  ? 'falha recente'
-                  : proven
-                    ? 'teste recente aprovado'
-                    : 'sem teste recente';
-            return { profile, automatic, score, status, free };
+                : blocked
+                  ? 'limite ' + limit + ' < ' + floor + ' tokens'
+                  : accountBlocked
+                    ? 'autenticação recusada · confira a chave e aguarde até 15 min'
+                    : cooling
+                      ? 'falha recente'
+                      : !free
+                        ? cost === false
+                            ? 'tarifa positiva'
+                            : 'gratuidade não confirmada'
+                        : proven
+                          ? 'teste recente aprovado'
+                          : 'sem teste recente';
+            return {
+                profile,
+                automatic,
+                score,
+                status,
+                free,
+                canTest: configured && !cooling && !accountBlocked && !blocked,
+            };
         })
         .sort((a, b) => b.score - a.score || a.profile.name.localeCompare(b.profile.name));
 }
