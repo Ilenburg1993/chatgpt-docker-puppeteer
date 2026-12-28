@@ -852,6 +852,15 @@ export function setupTerminalAgentRuntimeEventListeners({ agent, rl = null, regi
             },
         });
         println(`\n${terminalThemeRow(byokError.enabled ? 'Erro BYOK' : 'Erro de sessão', detail, { role: 'error' })}`);
+        println(
+            terminalThemeRow(
+                'Recuperação',
+                byokError.enabled
+                    ? '/byok copilot para voltar · /byok connect para testar outra rota'
+                    : '/sdk doctor para diagnóstico · /byok help para alternativas',
+                { role: 'command' },
+            ),
+        );
         broadcastSse(
             'session.error',
             withAgentSseEnvelope(

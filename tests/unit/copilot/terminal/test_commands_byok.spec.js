@@ -2964,6 +2964,38 @@ function mockProjection(overrides = {}) {
     });
 }
 
+describe('ordem dos perfis BYOK', () => {
+    it('prioriza uma prova recente, respeita a pausa após falha e não inclui modelos pagos', async () => {
+        const { rankTerminalProfiles } = await import('../../../../src/copilot/model-gateway/profiles/selection.js');
+        const now = 10000000;
+        const profiles = ['cold', 'hot', 'paid', 'failed'].map((name) =>
+            byokProfileFixture({
+                name,
+                model: name === 'failed' ? 'pool/free' : 'org/m',
+                ready: true,
+                profileFreeTier: name !== 'paid',
+            }),
+        );
+        const list = rankTerminalProfiles(
+            profiles,
+            (p) =>
+                p.name === 'failed'
+                    ? { lastAgentProbeFailureAt: now - 5 }
+                    : p.name === 'hot'
+                      ? { agentProbeStatus: 'ok', lastAgentProbeSuccessAt: now - 6 }
+                      : null,
+            now,
+        );
+        expect(list.filter((row) => row.automatic).map((row) => row.profile.name)).toEqual(['hot', 'cold']);
+        expect(list.every((row) => Number.isFinite(row.score))).toBe(true);
+        expect(
+            rankTerminalProfiles(profiles, () => ({ lastAgentProbeFailureAt: now - 900001 }), now).filter(
+                (row) => row.automatic,
+            ),
+        ).toHaveLength(3);
+    });
+});
+
 function mockCtx() {
     /** @type {string[]} */
     const lines = [];
@@ -2974,6 +3006,32 @@ function mockCtx() {
 }
 
 describe('terminal /byok command', () => {
+    it('explica como testar e voltar mesmo quando a projeção está indisponível', async () => {
+        readTerminalByokProjection.mockImplementationOnce(() => {
+            throw Error('invalid profile');
+        });
+        const ctx = mockCtx();
+        await cmdByok(ctx, 'help');
+        for (const command of ['/byok copilot', '/byok find', '/byok connect', '/byok env', '/sdk doctor'])
+            expect(ctx.output()).toContain(command);
+    });
+    it('não testa perfil sem indicação gratuita automaticamente', async () => {
+        mockProjection({
+            profiles: [byokProfileFixture({ name: 'paid', ready: true, model: 'provider/m', profileFreeTier: false })],
+        });
+        const ctx = mockCtx();
+        await cmdByok(ctx, 'auto select');
+        expect(ctx.output()).toContain('Nenhum perfil gratuito elegível');
+        expect(runConfiguredByokAgentProbe).not.toHaveBeenCalled();
+    });
+    it('lista modelos com preço desconhecido sem acionar o provedor', async () => {
+        mockProjection({ profiles: [byokProfileFixture({ name: 'local', ready: true, model: 'org/llm' })] });
+        const ctx = mockCtx();
+        await cmdByok(ctx, 'list');
+        expect(ctx.output()).toContain('local · org/llm · verifique o custo');
+        expect(runConfiguredByokAgentProbe).not.toHaveBeenCalled();
+    });
+
     afterEach(() => {
         discoverConfiguredByokModelsFromEnv.mockReset();
         readConfiguredByokModelDiscoveryCacheFromEnv.mockReset();
@@ -3701,7 +3759,7 @@ describe('terminal /byok command', () => {
         expect(ctx.output()).not.toContain('secret');
     });
 
-    it('mostra perfil custom sem modelo como bloqueado para SDK 1.0', async () => {
+    it('mostra perfil custom sem modelo como bloqueado para SDK', async () => {
         mockProjection({
             profiles: [
                 byokProfileFixture({
@@ -3724,7 +3782,7 @@ describe('terminal /byok command', () => {
 
         expect(ctx.output()).toContain('local');
         expect(ctx.output()).toContain('bloqueado');
-        expect(ctx.output()).toContain('defina modelo explícito para o SDK 1.0');
+        expect(ctx.output()).toContain('defina modelo explícito para o SDK');
         expect(ctx.output()).not.toContain('disponível\n');
         expect(ctx.output()).not.toContain('secret');
     });
@@ -3765,7 +3823,7 @@ describe('terminal /byok command', () => {
         expect(ctx.output()).toContain('prontos 1/2');
         expect(ctx.output()).toContain('local');
         expect(ctx.output()).toContain('bloqueado');
-        expect(ctx.output()).toContain('defina modelo explícito para o SDK 1.0');
+        expect(ctx.output()).toContain('defina modelo explícito para o SDK');
     });
 
     it('roda probe descartável e registra chat health sem expor segredo', async () => {
@@ -6474,8 +6532,17 @@ describe('terminal /byok command', () => {
         expect(ctx.output()).toContain('SDK Copilot');
     });
 
-    it('muda modelo BYOK no processo atual', async () => {
+    it('orienta a escolha de perfil sem habilitar BYOK implicitamente no Copilot', async () => {
         mockProjection();
+        const previous = process.env['COPILOT_BYOK_ENABLED'];
+        const ctx = mockCtx();
+        await cmdByok(ctx, 'model example');
+        expect(ctx.output()).toContain('/byok connect <perfil> <modelo>');
+        expect(process.env['COPILOT_BYOK_ENABLED']).toBe(previous);
+    });
+
+    it('muda modelo BYOK no processo atual', async () => {
+        mockProjection({ summary: { enabled: true } });
         const ctx = mockCtx();
 
         await cmdByok({ println: ctx.println }, 'model anthropic/claude-sonnet-4.5');

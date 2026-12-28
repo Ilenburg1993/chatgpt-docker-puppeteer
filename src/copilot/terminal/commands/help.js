@@ -282,7 +282,7 @@ function renderFullHelp({ injectPort, println }) {
         { command: '/model', description: 'exibe modelo ativo' },
         { command: '/model list', description: 'lista modelos disponíveis via SDK' },
         { command: '/model <id>', description: 'troca modelo, como /model auto' },
-        { command: '/byok status|recommend|use|provider|model', description: 'BYOK universal via .env.local' },
+        { command: '/byok help|list|find|connect|copilot', description: 'Testar modelos e voltar ao Copilot' },
         { command: '/reasoning', description: 'exibe nível de raciocínio atual' },
         { command: '/reasoning low|medium|high|xhigh|off', description: 'altera reasoning effort' },
         { command: '/sdk quota', description: 'quota e usage RPC do SDK' },

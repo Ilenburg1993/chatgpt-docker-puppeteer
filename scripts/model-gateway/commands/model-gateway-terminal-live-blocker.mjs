@@ -50,3 +50,24 @@ export function classifyModelGatewayTerminalStartupBlocker(plain) {
 
     return null;
 }
+
+/**
+ * A /byok health entry can quote an old failure from a different provider.
+ * Keep live errors, including identical messages outside the historical fields.
+ * @param {string} plain
+ */
+export function withoutByokHealthErrors(plain) {
+    let inRecord = false;
+    let continuation = false;
+    return plain
+        .split('\n')
+        .filter((line) => {
+            if (continuation && /^ {12,}\S/u.test(line)) return false;
+            continuation = false;
+            if (/^\s*Registro\s+\S+\|\S+\|\S+/u.test(line)) inRecord = true;
+            else if (inRecord && /^\s*(?:Último erro|Erro agente)\s+/u.test(line)) continuation = true;
+            else if (!/^\s*(?:Estado|Contexto|Limite\/falha)\s+|^ {12,}\S/u.test(line)) inRecord = false;
+            return !continuation;
+        })
+        .join('\n');
+}

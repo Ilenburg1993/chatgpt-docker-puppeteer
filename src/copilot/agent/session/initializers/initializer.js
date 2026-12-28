@@ -773,9 +773,11 @@ export async function initOrResumeSession(client, sessionOptions) {
     await ensureAgentSdkToolsConfigLoaded();
 
     const state = await readAgentRuntimePersistedStateAsync();
-    const persistedGatewayRoute = readPersistedModelGatewayActiveRoute(
-        state ? Reflect.get(state, 'modelGatewayActiveRoute') : null,
-    );
+    // A one-shot terminal launch choice must not override subsequent live reattachments.
+    const launchProfile = !sessionOptions.requiredSessionId && process.env['LLM_B_BOOT_PROFILE'];
+    const persistedGatewayRoute = launchProfile
+        ? null
+        : readPersistedModelGatewayActiveRoute(state ? Reflect.get(state, 'modelGatewayActiveRoute') : null);
     const persistedResumeSessionId =
         sessionOptions.requiredSessionId ||
         _validateSessionForResume(state?.sessionId, state?.resumedAt ?? state?.startedAt);
@@ -798,7 +800,9 @@ export async function initOrResumeSession(client, sessionOptions) {
     const requestedModel =
         (typeof resolvedGatewayRoute?.['providerModel'] === 'string'
             ? resolvedGatewayRoute['providerModel']
-            : sessionOptions.model) ?? AGENT_SDK_DEFAULT_MODEL;
+            : launchProfile
+              ? process.env['COPILOT_MODEL']
+              : sessionOptions.model) ?? AGENT_SDK_DEFAULT_MODEL;
     const bootConfig = readCopilotBootConfig();
     const ingressBindingPreparation = applyModelGatewayIngressSessionBinding({
         byok: resolveConfiguredByokSessionOverrides(sessionEnv, requestedModel),
@@ -1001,6 +1005,7 @@ export async function initOrResumeSession(client, sessionOptions) {
         Reflect.set(result.session, '__copilotByokEnabled', false);
     }
 
+    if (launchProfile) delete process.env['LLM_B_BOOT_PROFILE'];
     const requestedNativeAutoModel = model === 'auto';
     const persistedConcreteModel =
         result.isResumed && !requestedNativeAutoModel && typeof state?.model === 'string' && state.model !== 'auto'
@@ -1058,7 +1063,9 @@ export async function initOrResumeSession(client, sessionOptions) {
                 systemPromptBinding: buildSystemPromptBindingSnapshot(systemPromptStatus, result.session.sessionId),
                 reasoningEffort: effectiveReasoningEffort,
                 byokSessionBinding,
-                ...(persistedResolvedGatewayRoute ? { modelGatewayActiveRoute: persistedResolvedGatewayRoute } : {}),
+                ...(launchProfile || persistedResolvedGatewayRoute
+                    ? { modelGatewayActiveRoute: persistedResolvedGatewayRoute }
+                    : {}),
                 sdkSessionBootDecision,
                 sdkSessionLocalMetadata,
                 dialogPaused: false,
@@ -1085,7 +1092,9 @@ export async function initOrResumeSession(client, sessionOptions) {
                 systemPromptBinding: buildSystemPromptBindingSnapshot(systemPromptStatus, result.session.sessionId),
                 reasoningEffort: effectiveReasoningEffort,
                 byokSessionBinding,
-                ...(persistedResolvedGatewayRoute ? { modelGatewayActiveRoute: persistedResolvedGatewayRoute } : {}),
+                ...(launchProfile || persistedResolvedGatewayRoute
+                    ? { modelGatewayActiveRoute: persistedResolvedGatewayRoute }
+                    : {}),
                 sdkSessionBootDecision,
                 sdkSessionLocalMetadata,
                 pendingQuestion: null,

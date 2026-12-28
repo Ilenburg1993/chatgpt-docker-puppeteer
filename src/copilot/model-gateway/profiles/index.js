@@ -10,3 +10,5 @@ export {
     removeModelGatewayByokProfileEnv,
     upsertModelGatewayByokProfileEnv,
 } from './env-profile-store.js';
+
+export { rankTerminalProfiles } from './selection.js';

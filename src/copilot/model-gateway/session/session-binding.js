@@ -144,6 +144,7 @@ export function resolveModelGatewaySessionBinding(env = process.env, requestedMo
         supportsReasoning: sdkReasoningEffort,
         summary: {
             ...legacy.summary,
+            profile: materialized.profile?.name ?? optionalString(active['gatewayProfile']) ?? legacy.summary.profile,
             model: adapted.model,
             capabilities: {
                 ...legacy.summary.capabilities,

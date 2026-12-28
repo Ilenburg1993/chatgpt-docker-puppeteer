@@ -2,6 +2,10 @@
 
 Data: 2026-12-27 · Ramo: `main` · `HEAD`: `281e1a6a8` · Escopo: `src/copilot` (terminal, Model Gateway e testes de script)
 
+## Seleção interativa e automática
+
+O [guia de uso do terminal](TERMINAL_LLM_B_COPILOT_BYOK_GUIA_2026-12-28.md) registra o novo fluxo. A task volta ao Copilot na abertura, sem descartar o histórico. A execução real de `/byok connect` rejeitou duas rotas e aprovou OpenRouter. A reabertura preservou a identidade da sessão. A sonda de admissão do cenário integrado também aprovou o perfil local. O bloqueio histórico descrito abaixo ocorreu antes dessa alteração e continua relevante para o seletor restrito ao catálogo.
+
 ## Atualização de 2026-12-28
 
 O diagnóstico abaixo registra a situação no commit de origem. Os itens marcados no roteiro indicam trabalho executado desde então. A reorganização de `byok.js` permanece adiada por decisão do operador.

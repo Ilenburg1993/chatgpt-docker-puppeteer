@@ -2,7 +2,10 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { classifyModelGatewayTerminalStartupBlocker } from '../../../../scripts/model-gateway/commands/model-gateway-terminal-live-blocker.mjs';
+import {
+    classifyModelGatewayTerminalStartupBlocker,
+    withoutByokHealthErrors,
+} from '../../../../scripts/model-gateway/commands/model-gateway-terminal-live-blocker.mjs';
 
 describe('LLM-B live startup blocker classifier', () => {
     it('classifies GitHub 503 token-validation outage as upstream unavailability, not bad credentials', () => {
@@ -48,4 +51,15 @@ describe('LLM-B live startup blocker classifier', () => {
             detail: 'GitHub Copilot SDK upstream was unavailable during session bootstrap; scenario prompt was not dispatched',
         });
     });
+});
+
+it('separates provider history from an identical live timeout', () => {
+    const failure = '[DialogLoopManager] sendTurn sem progresso por 120000ms';
+    const history =
+        '  Registro   kilo|kilo-code|kilo-auto/free\r\n  Estado    falhou\r\n  Último erro   ' +
+        failure +
+        '\r\n  Erro agente   402\r\n                Add credits to continue, or switch to a free model';
+    expect(withoutByokHealthErrors(history)).not.toMatch(/sendTurn|Add credits/u);
+    expect(withoutByokHealthErrors(history + '\n\n' + failure)).toContain(failure);
+    expect(withoutByokHealthErrors('  Último erro   ' + failure)).toContain(failure);
 });

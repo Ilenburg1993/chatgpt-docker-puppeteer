@@ -1039,6 +1039,7 @@ async function _tryStartDialogLoop() {
                         report.reasons,
                     ),
                 );
+            println(terminalThemeRow('Modelos', '/byok help · /byok connect · /byok copilot', { role: 'command' }));
             println('');
         },
     });

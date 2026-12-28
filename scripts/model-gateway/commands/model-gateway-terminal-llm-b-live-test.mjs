@@ -25,7 +25,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseModelGatewayAdaptiveSelectionOutcome } from '../../../src/copilot/model-gateway/control-plane/adaptive-selection-outcome.js';
 import { resolveModelGatewayAdmissionCandidateSelectionPolicy } from '../../../src/copilot/model-gateway/control-plane/runtime-admission-policy.js';
 import { modelGatewayScriptPath } from '../index.mjs';
-import { classifyModelGatewayTerminalStartupBlocker } from './model-gateway-terminal-live-blocker.mjs';
+import {
+    classifyModelGatewayTerminalStartupBlocker,
+    withoutByokHealthErrors,
+} from './model-gateway-terminal-live-blocker.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const DEFAULT_TIMEOUT_MS = 180_000;
@@ -147,6 +150,7 @@ const LIVE_BLOCKING_PROBE_KINDS = Object.freeze([
  *     sourceTaskProfile?: string;
  *     providerId?: string;
  *     providerModel?: string;
+ *     providerProfile?: string;
  *     selectorKind?: string;
  *     selectorSyntax?: string;
  *     hasRuntimeProof?: boolean;
@@ -773,7 +777,7 @@ const LIVE_SCENARIOS = Object.freeze({
             'Aguarde as duas tools model-gateway read-only concluírem e só então escreva as oito linhas DELTA-CANONICAL.',
         ],
         askToolInstruction:
-            'Por fim invoque a ferramenta real ask_user perguntando exatamente "ASK-MODEL-GATEWAY-TOOLS: responda SIM depois das tools read-only". Use a opção SIM se o schema da tool expuser choices.',
+            'Invoque a ferramenta real ask_user uma única vez neste teste. Se já recebeu SIM, vá diretamente à mensagem final. Pergunte exatamente "ASK-MODEL-GATEWAY-TOOLS: responda SIM depois das tools read-only". Use a opção SIM se o schema da tool expuser choices.',
         finalInstruction:
             'Depois que o usuário responder SIM, escreva uma última mensagem pública contendo exatamente "POST-ASK-MODEL-GATEWAY-TOOLS-FINAL: tools model-gateway read-only concluídas e usuário confirmou SIM".',
         allowedTools: [
@@ -1672,6 +1676,7 @@ function runtimeSelectorRouteDetails(/** @type {RuntimeSelectorLiveResult} */ ru
         sourceTaskProfile: optionalRuntimeSelectorString(selected.sourceTaskProfile) || null,
         providerId: optionalRuntimeSelectorString(selected.providerId) || null,
         providerModel: optionalRuntimeSelectorString(selected.providerModel) || null,
+        providerProfile: optionalRuntimeSelectorString(selected.providerProfile) || null,
         selectorKind: optionalRuntimeSelectorString(selected.selectorKind) || null,
         selectorSyntax: optionalRuntimeSelectorString(selected.selectorSyntax) || null,
         hasRuntimeProof: selected.hasRuntimeProof === true,
@@ -1717,6 +1722,7 @@ async function buildRealByokRuntime(
      *     runtimeSelectorTemporaryFailureCooldownMs?: number;
      *     runtimeSelectorTimeoutMs?: number;
      *     runtimeSelectorSelectionPolicy?: string;
+     *     allowNamedProfiles?: boolean;
      *     requireAgentAdmission?: boolean;
      * }}
      */ {
@@ -1734,6 +1740,7 @@ async function buildRealByokRuntime(
         runtimeSelectorTemporaryFailureCooldownMs = 0,
         runtimeSelectorTimeoutMs = 45_000,
         runtimeSelectorSelectionPolicy = '',
+        allowNamedProfiles = false,
         requireAgentAdmission = false,
     },
 ) {
@@ -1761,7 +1768,60 @@ async function buildRealByokRuntime(
         selectionPolicy: admissionSelectionPolicy.candidateSelectionPolicy,
     };
     const agentAdmissionRequired = routeSelectorMandatory && runtimeSelectorExecute && requireAgentAdmission;
-    let runtimeSelector = runRuntimeSelectorLiveRoute(agentAdmissionRequired ? admissionSelectorInput : selectorInput);
+    // Prefer the same operator-configured profiles as /byok connect on the default path.
+    // Explicit catalog policies remain authoritative and never widen to other routes.
+    /** @type {RuntimeSelectorRoute[]} */
+    const named = [];
+    if (agentAdmissionRequired && allowNamedProfiles) {
+        const { rankTerminalProfiles, readModelGatewayByokProfileSummaries } =
+            await import('../../../src/copilot/model-gateway/profiles/index.js');
+        const { readByokProviderModelHealth, readHydratedByokProviderHealthSnapshot } =
+            await import('../../../src/copilot/model-gateway/index.js');
+        await readHydratedByokProviderHealthSnapshot();
+        const rows = rankTerminalProfiles(readModelGatewayByokProfileSummaries(mergedEnv), (p) =>
+            readByokProviderModelHealth({ routeProfile: p.name, providerId: p.preset, providerModel: p.model }),
+        );
+        for (const { profile: p, automatic } of rows) {
+            if (requestedProfile ? p.name !== requestedProfile : !automatic) continue;
+            const model = requestedModel || p.model;
+            if (!p.preset || !model || !p.ready) continue;
+            named.push({
+                profileId: runtimeSelectorProfile,
+                status: 'selected',
+                selected: {
+                    providerId: p.preset,
+                    providerModel: model,
+                    providerProfile: p.name,
+                    selectorKind: 'configured_profile',
+                    candidateSource: 'configured_profile',
+                    ...(p.baseUrl ? { baseUrl: p.baseUrl } : {}),
+                },
+            });
+            if (named.length >= 3) break;
+        }
+    }
+    /** @returns {RuntimeSelectorLiveResult} */
+    function nextCandidate() {
+        const selectedRoute = named.shift();
+        if (selectedRoute)
+            return {
+                requested: true,
+                ok: true,
+                status: null,
+                executed: false,
+                allowProbe: true,
+                commandOk: false,
+                profileId: runtimeSelectorProfile,
+                fallbackProfiles: [],
+                summary: null,
+                selectedRoute,
+                error: null,
+            };
+        if (agentAdmissionRequired && allowNamedProfiles && requestedProfile)
+            return { ...runRuntimeSelectorLiveRoute({}), ok: false, error: 'requested_profile_unavailable' };
+        return runRuntimeSelectorLiveRoute(agentAdmissionRequired ? admissionSelectorInput : selectorInput);
+    }
+    let runtimeSelector = nextCandidate();
     let runtimeRoute = runtimeSelectorRouteDetails(runtimeSelector);
     const agentAdmissionAttempts = [];
     let agentAdmissionError = null;
@@ -1855,14 +1915,15 @@ async function buildRealByokRuntime(
                 });
             }
             await flushByokProviderHealth();
-            runtimeSelector = runRuntimeSelectorLiveRoute(admissionSelectorInput);
+            runtimeSelector = nextCandidate();
             runtimeRoute = runtimeSelectorRouteDetails(runtimeSelector);
         }
         if (!agentAdmissionAttempts.some((attempt) => attempt.ok === true)) {
             runtimeRoute = null;
         }
     }
-    const profile = routeSelectorMandatory ? '' : chooseRealByokProfile(mergedEnv, requestedProfile);
+    const selectedName = runtimeRoute?.selectorKind === 'configured_profile' ? runtimeRoute.providerProfile : null;
+    const profile = selectedName || (routeSelectorMandatory ? '' : chooseRealByokProfile(mergedEnv, requestedProfile));
     const altProfile = routeSelectorMandatory
         ? ''
         : chooseAlternateByokProfile(mergedEnv, profile, requestedAltProfile);
@@ -1876,17 +1937,23 @@ async function buildRealByokRuntime(
         env: {
             ...dotenvEnv,
             COPILOT_BYOK_ENABLED: 'true',
-            ...(routeSelectorMandatory || runtimeRoute
+            ...(selectedName
                 ? {
-                      COPILOT_BYOK_PROFILE: '',
-                      COPILOT_BYOK_PROVIDER_PRESET: runtimeRoute?.providerId ?? '',
-                      COPILOT_BYOK_MODEL: model || '',
-                      COPILOT_BYOK_BASE_URL: runtimeRoute?.baseUrl ?? '',
-                      COPILOT_BYOK_WIRE_API: runtimeRoute?.sdkWireApi ?? '',
+                      COPILOT_BYOK_PROFILE: selectedName,
+                      COPILOT_BYOK_MODEL: model,
+                      COPILOT_MODEL_GATEWAY_PROVIDER_ID: provider,
                   }
-                : profile
-                  ? { COPILOT_BYOK_PROFILE: profile }
-                  : {}),
+                : routeSelectorMandatory || runtimeRoute
+                  ? {
+                        COPILOT_BYOK_PROFILE: '',
+                        COPILOT_BYOK_PROVIDER_PRESET: runtimeRoute?.providerId ?? '',
+                        COPILOT_BYOK_MODEL: model || '',
+                        COPILOT_BYOK_BASE_URL: runtimeRoute?.baseUrl ?? '',
+                        COPILOT_BYOK_WIRE_API: runtimeRoute?.sdkWireApi ?? '',
+                    }
+                  : profile
+                    ? { COPILOT_BYOK_PROFILE: profile }
+                    : {}),
             COPILOT_BYOK_MODEL_DISCOVERY_ENABLED: mergedEnv['COPILOT_BYOK_MODEL_DISCOVERY_ENABLED'] ?? 'true',
         },
         profile,
@@ -2289,8 +2356,11 @@ function buildByokRealPreflightCommands(
     /** @type {{ lean?: boolean }} */ { lean = false } = {},
 ) {
     const commands = ['/session sdk 8', runtimeRoute ? '/byok reload --no-status' : '/byok reload'];
+    const namedRoute = runtimeRoute?.selectorKind === 'configured_profile';
     const runtimeProviderCommand = buildRuntimeSelectorProviderCommand(runtimeRoute);
-    if (runtimeProviderCommand) {
+    if (namedRoute) {
+        commands[1] = '/byok reload --no-status --keep-selection';
+    } else if (runtimeProviderCommand) {
         commands.push(runtimeProviderCommand);
     } else {
         if (profile) commands.push(`/byok use ${profile}`);
@@ -3427,7 +3497,7 @@ function diagnosticUxCycleCriteria(/** @type {SessionCycleBootResult} */ boot) {
                 /CommandDefinitions\s+\d+ CommandDefinitions expostos[\s\S]*(?:nenhum comando chamado nesta janela|chamadas? na janela)/iu.test(
                     sdkInventorySurface,
                 ) &&
-                /Comandos[\s\S]*\/session sdk controla sessões SDK[\s\S]*\/restart reinicia só a conversa[\s\S]*Próximo boot[\s\S]*\/session sdk next new[\s\S]*Filtros[\s\S]*offset=<n>/iu.test(
+                /Comandos[\s\S]*\/session sdk controla sessões SDK[\s\S]*\/conversation-restart reinicia só a conversa[\s\S]*Próximo boot[\s\S]*\/session sdk next new[\s\S]*Filtros[\s\S]*offset=<n>/iu.test(
                     sdkInventorySurface,
                 ) &&
                 (!/Tempo/iu.test(sdkInventorySurface) ||
@@ -5180,6 +5250,7 @@ function detectLiveBlocker(/** @type {string} */ plain, /** @type {LiveRuntimeSt
             outcome: adaptiveOutcome,
         };
     }
+    plain = withoutByokHealthErrors(plain);
     const startupBlocker = classifyModelGatewayTerminalStartupBlocker(plain);
     if (startupBlocker) return startupBlocker;
     const rateLimitMatch = plain.match(
@@ -7994,6 +8065,7 @@ function evaluateByokRealOutput(
     /** @type {{ key: string; value: string }[]} */ secretValues,
     /**
      * @type {Partial<Awaited<ReturnType<typeof buildRealByokRuntime>>> & {
+     *     sseEvents?: TerminalEvent[];
      *     controlOnly?: boolean;
      *     requireVisionProbe?: boolean;
      *     liveScenario?: LiveScenario;
@@ -8003,6 +8075,7 @@ function evaluateByokRealOutput(
         altProfile,
         model,
         altModel,
+        sseEvents = [],
         controlOnly = false,
         runtimeSelector,
         runtimeRoute,
@@ -8033,6 +8106,17 @@ function evaluateByokRealOutput(
             /(?:^|\n)\s*│\s+DELTA-CANONICAL-\d/u.test(plain) ||
             liveScenario.askRenderedRe.test(plain));
     const byokUsageClassified =
+        sseEvents.some((evt) => {
+            if (evt.event !== 'llm.usage') return false;
+            const usage = eventPayload(evt);
+            return (
+                usage?.['classification'] === 'byok_user_turn' &&
+                usage['initiator'] === 'user' &&
+                usage['billingSource'] === 'byok' &&
+                usage['byokProvider'] === true &&
+                (!profile || usage['byokProfile'] === profile)
+            );
+        }) ||
         /\bclasse=byok_user_message\b/u.test(plain) ||
         /"classification"\s*:\s*"byok_user_message"/u.test(plain) ||
         (/"byokProvider"\s*:\s*true/u.test(plain) && /"premiumRequest"\s*:\s*false/u.test(plain));
@@ -8101,7 +8185,9 @@ function evaluateByokRealOutput(
                 (runtimeSelector.ok === true &&
                     Boolean(runtimeRoute?.providerId) &&
                     Boolean(runtimeRoute?.providerModel) &&
-                    new RegExp(`preset:\\s+${escapeRegExp(runtimeProviderId)}`, 'u').test(plain) &&
+                    (runtimeRoute?.selectorKind === 'configured_profile'
+                        ? Boolean(profile && renderedProfileRe(profile).test(plain))
+                        : new RegExp(`preset:\\s+${escapeRegExp(runtimeProviderId)}`, 'u').test(plain)) &&
                     new RegExp(`model:\\s+${escapeRegExp(runtimeProviderModel)}`, 'u').test(plain)),
             detail: runtimeSelector?.requested
                 ? `runtime selector ${runtimeSelector.ok ? 'selected' : 'failed'} route=${runtimeRoute?.providerId ?? '-'}/${runtimeRoute?.providerModel ?? '-'} profile=${runtimeRoute?.routeProfile ?? runtimeSelector.profileId ?? '-'}`
@@ -8119,7 +8205,10 @@ function evaluateByokRealOutput(
         },
         {
             id: 'byok-real-sdk-session-cockpit',
-            pass: /Sessão SDK/.test(plain) && /\/restart reinicia só a conversa/.test(plain),
+            pass:
+                /Sessão SDK/.test(plain) &&
+                /\/restart reinicia a sessão SDK/u.test(plain) &&
+                /\/conversation-restart reinicia só a conversa/.test(plain),
             detail: 'operator can distinguish SDK session cockpit from conversation restart, hub resume and snapshots',
         },
         {
@@ -8654,6 +8743,10 @@ async function main() {
     const realByok = byokReal
         ? await buildRealByokRuntime({
               dotenvEnv,
+              allowNamedProfiles:
+                  !readArg('--byok-real-route-profile', '') &&
+                  !byokRealRuntimeSelectorSelectionPolicy &&
+                  (!byokRealModel || Boolean(byokRealProfile)),
               requestedProfile: byokRealProfile,
               requestedAltProfile: byokRealAltProfile,
               requestedModel: byokRealModel,
@@ -8678,6 +8771,11 @@ async function main() {
                   : 45_000,
               runtimeSelectorSelectionPolicy: byokRealRuntimeSelectorSelectionPolicy,
               requireAgentAdmission: !controlOnly && isModelGatewayToolScenario(liveScenario),
+          }).finally(async () => {
+              // Admission owns a client in this CLI. The interactive child starts its own SDK.
+              if (!byokRealRuntimeSelectorExecute || controlOnly || !isModelGatewayToolScenario(liveScenario)) return;
+              const { shutdownClient } = await import('../../../src/copilot/sdk/session/index.js');
+              await shutdownClient();
           })
         : null;
     const secretValues =
@@ -9615,7 +9713,12 @@ async function main() {
         ) {
             schedulePostAnswerDiagnostics(500);
         }
-        if (answerSent && !postCommandsSent && /Resposta\s+enviada para pergunta pendente/.test(plain)) {
+        if (
+            answerSent &&
+            !postCommandsSent &&
+            !postAnswerCommandTimer &&
+            /Resposta\s+enviada para pergunta pendente/.test(afterAnswerPlain)
+        ) {
             postAnswerCommandTimer = setTimeout(
                 () => {
                     schedulePostAnswerDiagnostics(0);
@@ -9810,6 +9913,7 @@ async function main() {
             ? evaluateByokRealOutput(plain, secretValues, {
                   ...(realByok ?? {}),
                   controlOnly,
+                  sseEvents: sseSummary.events,
                   requireVisionProbe: byokRealRequireVisionProbe,
                   liveScenario,
               })

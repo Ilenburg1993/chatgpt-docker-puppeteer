@@ -19,9 +19,7 @@ LLM_B_PROFILE=sdk npm run terminal:llm-b
 LLM_B_PROFILE=openrouter-free npm run terminal:llm-b
 ```
 
-`LLM_B_PROFILE` seleciona o perfil de início do terminal. Sem ele, valem as variáveis `COPILOT_BYOK_*` existentes. Use `COPILOT_MODEL` e `COPILOT_REASONING_EFFORT` para personalizar os padrões. A retomada pode preservar a rota da sessão. Confira `/status`, `/health full` e `/byok status`. Consulte `/byok profiles`, `/byok recommend 5` e `/byok probe agent` antes de escolher um provedor. Uma sonda real pode consumir cota.
-
-Na sessão ociosa, use `/byok use openrouter-free` ou `/byok use sdk`. A mudança de provedor reanexa a mesma sessão. Confira o identificador e a confirmação da rota. Uma seleção preparada sem confirmação ainda não está ativa. Não repita automaticamente uma mensagem com efeitos externos após falha. Verifique primeiro se houve execução parcial.
+A task **terminal:llm-b** do VS Code inicia com Copilot, inclusive ao retomar uma sessão BYOK. Para escolher outro provedor dentro do terminal use `/byok help`, `/byok list` e `/byok connect`. Para voltar use `/byok copilot`. O perfil no shell vale para o lançamento avulso. Consulte o [guia de seleção e recuperação](../../src/copilot/docs/TERMINAL_LLM_B_COPILOT_BYOK_GUIA_2026-12-28.md).
 
 O terminal isolado gera um segredo JWT por processo quando a variável está ausente. Para clientes que compartilham autenticação com o hub, configure o mesmo `JWT_SECRET` persistente nos processos envolvidos.
 
@@ -31,7 +29,7 @@ O terminal isolado gera um segredo JWT por processo quando a variável está aus
 - `npm run model-gateway:gate` verifica catálogo, SQLite, seleção e prontidão operacional. Se o catálogo estiver ausente, execute `npm run model-gateway:build`. Rode a auditoria com os registros estáveis. Uma gravação concorrente pode invalidar a prova de redação de dados sensíveis.
 - `npm run model-gateway:live:plan -- --no-write --fail` planeja sem inferência.
 - `npm run terminal:llm-b:live-test -- --control-only --byok-fixture --byok-probe` usa servidor local para exercitar o controle BYOK.
-- `npm run terminal:llm-b:live-test -- --live-scenario=model-gateway-tools-readonly` chama o guia e o planejador do gateway pelo Copilot. Com `--byok-real`, o cenário precisa de uma sonda de agente bem-sucedida antes de abrir a sessão. O perfil automático `repo_agent` tenta também `code` e `tool_agent` e considera falhas temporárias por 15 minutos. Ajuste com `--byok-real-route-fallback-profiles` e `--byok-real-route-temporary-failure-cooldown-ms`.
+- `npm run terminal:llm-b:live-test -- --live-scenario=model-gateway-tools-readonly` chama o guia e o planejador do gateway pelo Copilot. Com `--byok-real`, o cenário precisa de uma sonda de agente bem-sucedida antes de abrir a sessão. A seleção automática prioriza até três perfis locais com indicação de gratuidade. Se ainda houver tentativas, o catálogo `repo_agent` tenta também `code` e `tool_agent` e considera falhas temporárias por 15 minutos. Ajuste com `--byok-real-route-fallback-profiles` e `--byok-real-route-temporary-failure-cooldown-ms`.
 - `npm run terminal:llm-b:live-test` executa um turno autenticado e pode consumir cota. Confira os relatórios em `artifacts/terminal-live/`. Por padrão o teste usa um arquivo de estado separado.
 
 A prontidão de catálogo não atesta autenticação ou saldo. Um HTTP 401 pede revisão das credenciais do perfil. HTTP 402 indica restrição de pagamento ou saldo. HTTP 410 exige revisar o modelo ou o endpoint. Um timeout isolado não comprova descontinuação.

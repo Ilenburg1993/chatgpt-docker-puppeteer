@@ -8,6 +8,8 @@
  * @module copilot/terminal/commands/byok
  */
 
+import { terminalByokGuide, guideSelection, returnToCopilot } from './byok-guide.js';
+import { rankTerminalProfiles } from '../../model-gateway/profiles/index.js';
 import { getApplicationWorkspaceInfra } from '#copilot/boot/application-infra';
 import { createConfiguredFsGrant, createConfiguredFsIo } from '#copilot/infra/public/composition/filesystem/configured';
 import { join, resolve } from 'node:path';
@@ -180,6 +182,9 @@ const BYOK_LOW_REQUEST_TOKEN_LIMIT = 8_000;
 const BYOK_COMFORTABLE_REQUEST_TOKEN_LIMIT = 32_000;
 const BYOK_RECOMMEND_RESPONSE_RESERVE_TOKENS = 1_024;
 const BYOK_RUNTIME_SELECTOR_ENV_KEYS = Object.freeze([
+    'COPILOT_MODEL_GATEWAY_PROVIDER_ID',
+    'COPILOT_MODEL_GATEWAY_PROVIDER_PROFILE',
+    'COPILOT_MODEL_GATEWAY_BINDING_SOURCE',
     'COPILOT_BYOK_PROFILE',
     'COPILOT_BYOK_PROVIDER_PRESET',
     'COPILOT_BYOK_PROVIDER_TYPE',
@@ -2110,7 +2115,7 @@ function classifyByokProfileReadiness(profile) {
     if (!hasModel || errors.some((error) => /COPILOT_BYOK_MODEL|model=auto|model id/iu.test(error))) {
         return {
             label: 'bloqueado',
-            detail: 'defina modelo explícito para o SDK 1.0',
+            detail: 'defina modelo explícito para o SDK',
             role: 'error',
         };
     }
@@ -7555,6 +7560,10 @@ async function persistByokSelection(rest, projection) {
         });
         process.env['COPILOT_BYOK_ENABLED'] = 'true';
         clearRuntimeSelectors(['COPILOT_BYOK_PROFILE']);
+        if (projection.summary.profile && projection.summary.preset)
+            process.env['COPILOT_MODEL_GATEWAY_PROVIDER_ID'] =
+                projection.profiles.find((p) => p.name === projection.summary.profile)?.preset ??
+                projection.summary.preset;
         process.env['COPILOT_BYOK_MODEL'] = model;
         return `Modelo BYOK persistido: ${model}.`;
     }
@@ -7593,9 +7602,47 @@ async function persistByokSelection(rest, projection) {
 export async function cmdByok({ println, eventBus = null }, arg) {
     const raw = (arg ?? '').trim();
     const [rawSub = 'status', ...rest] = raw.split(/\s+/u);
-    const sub = rawSub.toLowerCase();
-    const projection = readTerminalByokProjection();
+    const alias = rawSub.toLowerCase();
+    if (['help', 'ajuda', '?'].includes(alias)) {
+        let example;
+        try {
+            example = rankTerminalProfiles(readTerminalByokProjection().profiles, readHealthForByokProfile).find(
+                (row) => row.automatic,
+            )?.profile.name;
+        } catch {
+            /* Help remains available even with malformed profiles. */
+        }
+        println(terminalThemeHeadline('tool', 'Copilot e BYOK'));
+        for (const line of terminalByokGuide(example)) println(line);
+        return;
+    }
+    if (alias === 'copilot' || alias === 'sdk') return cmdByok({ println, eventBus }, 'use sdk');
+    const autoSelect = alias === 'auto' && rest[0] === 'select';
+    if (autoSelect) rest.shift();
+    const sub = autoSelect ? 'connect' : alias;
+    if (
+        (sub === 'use' || sub === 'connect') &&
+        rest.length === 1 &&
+        ['sdk', 'off', 'copilot'].includes(rest[0]?.toLowerCase() ?? '')
+    ) {
+        return returnToCopilot(println, clearRuntimeSelectors);
+    }
+    let projection;
+    try {
+        projection = readTerminalByokProjection();
+    } catch {
+        println('Configuração BYOK inválida. Use /byok copilot, confira .env.local e consulte /byok help.');
+        return;
+    }
     const { envKeys, models, profiles, summary } = projection;
+    if (['list', 'find', 'connect', 'test'].includes(sub)) {
+        return guideSelection(sub, rest, rankTerminalProfiles(profiles, readHealthForByokProfile), {
+            println,
+            selectors: BYOK_RUNTIME_SELECTOR_ENV_KEYS,
+            clearRuntimeSelectors,
+            probe: async (selection) => (await runByokProbe('agent', selection, eventBus)).probe,
+        });
+    }
 
     if (sub === 'env') {
         println('');
@@ -8126,8 +8173,17 @@ export async function cmdByok({ println, eventBus = null }, arg) {
         const skipStatus = rest.some((item) =>
             /^(quiet|--quiet|no-status|--no-status|statusless|--statusless)$/iu.test(item),
         );
+        const prior = new Map(
+            ['COPILOT_BYOK_ENABLED', ...BYOK_RUNTIME_SELECTOR_ENV_KEYS].map((key) => [key, process.env[key]]),
+        );
         clearRuntimeSelectors();
         const result = loadDotenv({ path: '.env.local', override: true, quiet: true });
+        if (result.error || rest.includes('--keep-selection')) {
+            for (const [key, value] of prior) {
+                if (value === undefined) delete process.env[key];
+                else process.env[key] = value;
+            }
+        }
         if (result.error) {
             println(
                 terminalThemeRow('BYOK', `não foi possível recarregar .env.local: ${result.error.message}`, {
@@ -8489,49 +8545,6 @@ export async function cmdByok({ println, eventBus = null }, arg) {
             println('');
             return;
         }
-        if (target === 'sdk' || target === 'off' || target === 'copilot') {
-            const inventory = await listTerminalSdkSessionInventory().catch(() => null);
-            process.env['COPILOT_BYOK_ENABLED'] = 'false';
-            clearRuntimeSelectors();
-            println('');
-            println(
-                terminalThemeRow('BYOK', 'desativado no processo atual; SDK Copilot será aplicado à sessão atual', {
-                    role: 'success',
-                }),
-            );
-            if (inventory?.currentSessionId) {
-                try {
-                    const request = await requestTerminalLiveByokRouteSwitch(
-                        {
-                            providerId: 'github-copilot-sdk',
-                            providerModel: 'auto',
-                            selectorSyntax: 'auto',
-                            baseUrl: null,
-                            openAICompatibleBaseUrl: null,
-                            wireApi: null,
-                            providerProfile: null,
-                            routeProfile: null,
-                            selectedRouteKey: 'github-copilot-sdk:auto',
-                        },
-                        {
-                            source: 'terminal.byok_use_sdk',
-                            reason: 'solicitação manual /byok use sdk',
-                        },
-                    );
-                    println(terminalThemeRow('Rota viva', request.detail, { role: 'success' }));
-                } catch (error) {
-                    const message = error instanceof Error ? error.message : String(error);
-                    println(
-                        terminalThemeRow('Rota viva', `reattach falhou · ${message}; nenhuma sessão nova foi criada`, {
-                            role: 'warn',
-                        }),
-                    );
-                }
-            }
-            printByokSdkSessionBoundaryHint(println);
-            println('');
-            return;
-        }
         if (!profiles.some((profile) => profile.name === target)) {
             println(
                 terminalThemeRow('Perfil BYOK', `não encontrado: ${target} · veja /byok profiles`, { role: 'error' }),
@@ -8550,6 +8563,12 @@ export async function cmdByok({ println, eventBus = null }, arg) {
     }
 
     if (sub === 'model') {
+        if (!summary.enabled) {
+            println(
+                'Copilot ativo. Use /model <id> ou /model auto. Para outro provedor, use /byok connect <perfil> <modelo>.',
+            );
+            return;
+        }
         const model = normalizeArg(rest.join(' '));
         if (!model) {
             println(terminalThemeRow('Uso', '/byok model <model-id>', { role: 'error' }));
@@ -8558,6 +8577,9 @@ export async function cmdByok({ println, eventBus = null }, arg) {
         }
         process.env['COPILOT_BYOK_ENABLED'] = 'true';
         clearRuntimeSelectors(['COPILOT_BYOK_PROFILE']);
+        if (summary.profile && summary.preset)
+            process.env['COPILOT_MODEL_GATEWAY_PROVIDER_ID'] =
+                profiles.find((p) => p.name === summary.profile)?.preset ?? summary.preset;
         process.env['COPILOT_BYOK_MODEL'] = model;
         const nextProjection = readTerminalByokProjection();
         await renderByokModelSwitchSummary(nextProjection, println);
@@ -8610,5 +8632,7 @@ export async function cmdByok({ println, eventBus = null }, arg) {
         return;
     }
 
+    if (sub && sub !== 'status') println('Comando desconhecido. Veja /byok help.');
     await renderStatus(projection, println);
+    println('Ajuda: /byok help · testar e usar: /byok connect · voltar: /byok copilot');
 }

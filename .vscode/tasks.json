@@ -431,8 +431,9 @@
       "label": "terminal:llm-b",
       "type": "shell",
       "command": "npm --silent run terminal:llm-b",
+      "options": { "env": { "LLM_B_PROFILE": "sdk" } },
       "group": "none",
-      "detail": "Abrir terminal permanente LLM-B (REPL interativo + inject server :3009)",
+      "detail": "LLM-B com Copilot · /byok help para escolher outro modelo",
       "presentation": {
         "panel": "dedicated",
         "reveal": "always",
@@ -445,7 +446,7 @@
         "background": {
           "activeOnStart": true,
           "beginsPattern": "\\[TerminalServer\\] Iniciando terminal",
-          "endsPattern": "LLM-B pronta"
+          "endsPattern": "LLM-B (pronta|degradada|bloqueada)"
         }
       }
     }
