@@ -94,7 +94,8 @@ describe('terminal/byok/session-binding', () => {
         expect(result.headline).toBe(
             'seleção preparada cruza provedor ou perfil e requer reattach preservando a sessão atual',
         );
-        expect(result.action).toContain('reatache a sessão atual');
+        expect(result.action).toContain('/byok sync');
+        expect(result.action).toContain('/byok connect');
         expect(result.headline).not.toMatch(/\bprovider\b|\bbinding\b|provider\/perfil/u);
     });
 });

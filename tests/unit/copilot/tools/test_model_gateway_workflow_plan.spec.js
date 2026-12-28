@@ -185,7 +185,14 @@ describe('model_gateway_workflow_plan', () => {
             },
             errors: [],
         });
-        expect(parsed.data.terminalCommands).toContain('/session sdk');
+        expect(parsed.data.terminalCommands).toEqual(
+            expect.arrayContaining(['/session sdk', '/byok plan', '/byok copilot', '/byok connect [perfil] [modelo]']),
+        );
+        expect(parsed.data.recovery).toMatchObject({
+            probeFailed: 'model_gateway_workflow_plan',
+            ambiguousSwitch: 'model_gateway_operation_status',
+            neverReplayUserTurn: true,
+        });
         expect(JSON.stringify(parsed)).not.toContain('"apiKey":');
         expect(JSON.stringify(parsed)).not.toContain('"requiresNewSession":true');
     });
@@ -637,5 +644,53 @@ describe('model_gateway_workflow_plan', () => {
         });
         expect(parsed.nextActions).toContain('apply_with_confirm_true_to_arm_or_promote_route');
         expect(switchRoute).not.toHaveBeenCalled();
+    });
+});
+
+it('não trata o mesmo modelo em outro provedor ou perfil como a rota viva', async () => {
+    const { buildWorkflowSelectionDecision } =
+        await import('../../../../src/copilot/tools/model-gateway/workflow-planning.js');
+    const route = { providerId: 'kilo-code', providerProfile: 'kilo', providerModel: 'shared' };
+    const request = {
+        taskProfile: 'repo_agent',
+        selectionGoal: 'quality_first',
+        requireRuntimeProof: true,
+        maxRuntimeProofAgeHours: 24,
+        currentModel: 'shared',
+        currentProviderId: 'kilo-code',
+        currentProviderProfile: 'kilo',
+        discoveryRoute: route,
+        provedRoute: route,
+        candidates: [route],
+    };
+    expect(buildWorkflowSelectionDecision(request).status).toBe('use_current');
+    expect(buildWorkflowSelectionDecision({ ...request, currentProviderId: 'another' }).status).toBe(
+        'switch_recommended',
+    );
+    expect(buildWorkflowSelectionDecision({ ...request, currentProviderProfile: 'other' }).status).toBe(
+        'switch_recommended',
+    );
+    expect(
+        buildWorkflowSelectionDecision({ ...request, candidates: [{ ...route, providerId: 'unproved' }] }).status,
+    ).toBe('probe_required');
+});
+
+it('preserva a melhor posição para nomes repetidos e respeita o id exato e a preferência', async () => {
+    const { buildWorkflowProbeCandidateChain: chain } =
+        await import('../../../../src/copilot/tools/model-gateway/workflow-planning.js');
+    const data = {
+        candidates: ['a', 'b'].map((providerId) => ({
+            providerId,
+            providerModel: 'shared',
+            id: providerId + ':shared',
+        })),
+    };
+    const options = { candidateModelIds: ['shared'], maxCandidates: 3 };
+    expect(chain(data, options)[0]?.['providerId']).toBe('a');
+    expect(chain(data, { ...options, providerId: 'b' })[0]?.['providerId']).toBe('b');
+    expect(chain(data, { ...options, providerId: 'b', candidateModelIds: ['a:shared'] })[0]?.['providerId']).toBe('a');
+    expect(chain(data, { ...options, providerId: 'b', candidateModelIds: [] })[0]).toMatchObject({
+        providerId: 'b',
+        rank: 1,
     });
 });

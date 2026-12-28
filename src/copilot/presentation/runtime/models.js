@@ -48,12 +48,15 @@ export async function listRuntimeAvailableModelsProjection(runtimeId) {
 
 /**
  * @param {string | null | undefined} [runtimeId]
- * @returns {{ currentModel: string; stats: ReturnType<typeof readSdkModelStats> }}
+ * @returns {{ currentModel: string; currentProviderId:string|null; currentProviderProfile:string|null; stats: ReturnType<typeof readSdkModelStats> }}
  */
 export function readRuntimeModelStatsProjection(runtimeId) {
     const selection = requireAgentRuntimeSelection(runtimeId);
+    const current = readRuntimeModelSelection(selection.runtime);
     return {
-        currentModel: readRuntimeModelSelection(selection.runtime).model,
+        currentModel: current.model,
+        currentProviderId: current.providerId,
+        currentProviderProfile: current.providerProfile,
         stats: readSdkModelStats(),
     };
 }

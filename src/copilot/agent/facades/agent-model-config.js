@@ -287,13 +287,18 @@ export function readSdkModelStats() {
  * Lê modelo/raciocínio atuais de um runtime vivo sem expor propriedades diretas para `presentation/`.
  *
  * @param {import('../types.js').IAlwaysAliveAgent} runtime
- * @returns {{ model: string; reasoningEffort: 'low' | 'medium' | 'high' | 'xhigh' | undefined }}
+ * @returns {{ model: string; providerId: string|null; providerProfile: string|null; reasoningEffort: 'low' | 'medium' | 'high' | 'xhigh' | undefined }}
  */
 export function readRuntimeModelSelection(runtime) {
     const snap = readAgentRuntimeStatusSnapshot(runtime);
     const reasoning = snap['reasoningEffort'];
+    const session = runtime.getSdkHandles?.()?.session;
+    const provider = session && Reflect.get(session, '__copilotModelGatewayProviderId');
+    const profile = session && Reflect.get(session, '__copilotByokProfile');
     return {
         model: String(snap['model'] ?? 'unknown'),
+        providerId: typeof provider === 'string' ? provider : null,
+        providerProfile: typeof profile === 'string' ? profile : null,
         reasoningEffort:
             reasoning === 'low' || reasoning === 'medium' || reasoning === 'high' || reasoning === 'xhigh'
                 ? reasoning

@@ -234,15 +234,24 @@ export function buildWorkflowProbeCandidateChain(routeData, input) {
     const explicitIds = Array.isArray(input.candidateModelIds) ? input.candidateModelIds.map(String) : [];
     /** @type {Record<string, any>[]} */
     let candidates = routeCandidates;
+    const preferred = optionalWorkflowString(input.providerId);
+    if (preferred) {
+        candidates = [
+            ...routeCandidates.filter((c) => c['providerId'] === preferred),
+            ...routeCandidates.filter((c) => c['providerId'] !== preferred),
+        ];
+    }
     if (explicitIds.length > 0) {
+        // Catalog IDs are exact. A bare model name may occur in several accounts.
         const byId = new Map();
-        for (const candidate of routeCandidates) {
-            byId.set(String(candidate['id']), candidate);
-            byId.set(String(candidate['providerModel']), candidate);
+        const byModel = new Map();
+        for (const candidate of candidates) {
+            if (!byId.has(candidate['id'])) byId.set(candidate['id'], candidate);
+            if (!byModel.has(candidate['providerModel'])) byModel.set(candidate['providerModel'], candidate);
         }
         candidates = explicitIds
             .map((id, index) => {
-                const matched = byId.get(id);
+                const matched = byId.get(id) ?? byModel.get(id);
                 if (matched) return { ...matched, rank: index + 1 };
                 const providerId = optionalWorkflowString(input.providerId);
                 return providerId
@@ -271,7 +280,7 @@ export function buildWorkflowProbeCandidateChain(routeData, input) {
         const key = `${candidate['providerId']}:${candidate['providerModel']}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        unique.push(candidate);
+        unique.push({ ...candidate, rank: unique.length + 1 });
     }
     const strategyLimit = input.probeStrategy === 'minimal' ? 1 : input.probeStrategy === 'aggressive' ? 5 : 3;
     return unique.slice(0, Math.min(input.maxCandidates, strategyLimit));
@@ -285,6 +294,8 @@ export function buildWorkflowProbeCandidateChain(routeData, input) {
  *     requireRuntimeProof: boolean;
  *     maxRuntimeProofAgeHours: number;
  *     currentModel: string | null;
+ *     currentProviderId?:string|null;
+ *     currentProviderProfile?:string|null;
  *     discoveryRoute: Record<string, any> | null;
  *     provedRoute: Record<string, any> | null;
  *     candidates: Record<string, any>[];
@@ -302,7 +313,13 @@ export function buildWorkflowSelectionDecision(input) {
         discoveryModel !== null &&
         discoveryProvider === provedProvider &&
         discoveryModel === provedModel;
-    const currentMatchesProved = provedModel !== null && input.currentModel === provedModel;
+    const provedProfile = optionalWorkflowString(input.provedRoute?.['providerProfile']);
+    const currentMatchesProved =
+        provedModel !== null &&
+        input.currentModel === provedModel &&
+        provedProvider !== null &&
+        input.currentProviderId === provedProvider &&
+        (!provedProfile || input.currentProviderProfile === provedProfile);
     const betterDiscoveryNeedsProof =
         input.requireRuntimeProof && discoveryCandidate !== null && !discoveryMatchesProved;
     const status = betterDiscoveryNeedsProof
@@ -370,6 +387,7 @@ export function buildWorkflowSelectionDecision(input) {
         language: 'pt-BR',
         headline,
         current: {
+            providerId: input.currentProviderId ?? null,
             model: input.currentModel,
             alreadyBestFreshlyProved: currentMatchesProved,
         },

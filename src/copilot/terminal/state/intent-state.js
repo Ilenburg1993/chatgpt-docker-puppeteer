@@ -1,4 +1,5 @@
 // @ts-check
+import { readHeapPressure } from './heap-pressure.js';
 /**
  * Estado local de intents explícitos da LLM-B.
  *
@@ -40,15 +41,6 @@ let _terminalIntentBytes = 0;
 let _terminalIntentMemoryEvictions = 0;
 
 /**
- * @returns {number}
- */
-function readHeapPressure() {
-    const usage = process.memoryUsage();
-    if (usage.heapTotal <= 0) return 0;
-    return usage.heapUsed / usage.heapTotal;
-}
-
-/**
  * @returns {boolean}
  */
 function shouldReduceIntentMemory() {
@@ -67,8 +59,7 @@ function reduceIntentMemoryIfNeeded() {
     while (
         _terminalIntentHistory.length > 0 &&
         (_terminalIntentHistory.length > TERMINAL_INTENT_SOFT_ENTRIES ||
-            _terminalIntentBytes > TERMINAL_INTENT_SOFT_BYTES ||
-            readHeapPressure() >= TERMINAL_INTENT_HEAP_PRESSURE)
+            _terminalIntentBytes > TERMINAL_INTENT_SOFT_BYTES)
     ) {
         const removed = _terminalIntentHistory.shift();
         if (!removed) break;

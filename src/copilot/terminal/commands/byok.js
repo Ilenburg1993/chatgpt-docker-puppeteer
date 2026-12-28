@@ -1532,8 +1532,9 @@ function readHealthForByokModel(model) {
         listByokProviderModelHealth().find(
             (health) =>
                 health.providerModel === model.id &&
-                ((meta?.profile && health.routeProfile === meta.profile) ||
-                    (meta?.provider && health.providerId === meta.provider)),
+                (meta?.profile
+                    ? health.routeProfile === meta.profile
+                    : !health.routeProfile && meta?.provider && health.providerId === meta.provider),
         ) ?? null
     );
 }
@@ -1576,7 +1577,8 @@ function readHealthForByokProfile(profile) {
             Boolean(
                 profile.model &&
                 health.providerModel === profile.model &&
-                (health.routeProfile === profile.name || providerCandidates.includes(health.providerId)),
+                health.routeProfile === profile.name &&
+                providerCandidates.includes(health.providerId),
             ),
         ) ?? null
     );
@@ -1988,7 +1990,9 @@ function renderByokRecommendationActionHint(model) {
     const profile = meta?.profile ?? null;
     const profileSelector = profile ? ` profile:${profile}` : '';
     const probe = `/byok probe agent${profileSelector} model:${model.id}`;
-    const selection = profile ? `/byok use ${profile} -> /byok model ${model.id}` : `/byok model ${model.id}`;
+    const selection = profile
+        ? `/byok connect ${profile} ${model.id}`
+        : `/byok plan · /byok connect <perfil> ${model.id}`;
     return `teste ${probe} · seleção ${selection}`;
 }
 
@@ -6214,9 +6218,13 @@ async function renderByokGatewayAutoDoctor(println, rest) {
     println(
         terminalThemeWrappedRow(
             'Próximo',
-            warnings.includes('policy_disabled')
-                ? `/byok auto on profile:${status.args.profileId}`
-                : decision.nextCommands.join(' && '),
+            decision.selectedRouteKey && decision.blockers.includes('live_set_model_policy_disabled')
+                ? 'Rota disponível. Use /byok connect para seleção pontual. Automação contínua desativada para troca ao vivo. Veja /byok auto policy.'
+                : decision.ok !== true || !activeSnapshot
+                  ? 'Sem rota aprovada para a política. Confira /byok plan e /byok find ou volte com /byok copilot.'
+                  : warnings.includes('policy_disabled')
+                    ? `/byok auto on profile:${status.args.profileId}`
+                    : decision.nextCommands.join(' && '),
             { role: 'command', columns: 112 },
         ),
     );
@@ -7635,8 +7643,8 @@ export async function cmdByok({ println, eventBus = null }, arg) {
         return;
     }
     const { envKeys, models, profiles, summary } = projection;
-    if (['list', 'find', 'connect', 'test'].includes(sub)) {
-        return guideSelection(sub, rest, rankTerminalProfiles(profiles, readHealthForByokProfile), {
+    if (['list', 'plan', 'sync', 'find', 'connect', 'test'].includes(sub)) {
+        return guideSelection(sub, rest, () => rankTerminalProfiles(profiles, readHealthForByokProfile), {
             println,
             selectors: BYOK_RUNTIME_SELECTOR_ENV_KEYS,
             clearRuntimeSelectors,

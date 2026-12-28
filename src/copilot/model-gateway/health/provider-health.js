@@ -93,6 +93,10 @@ let _byokProviderHealthHydrationPromise = null;
 let _byokProviderHealthFlushScheduled = false;
 let _byokProviderHealthFlushInFlight = false;
 let _byokProviderHealthDirty = false;
+/** @type {Set<string>} */
+const pendingKeys = new Set();
+/** @type {Set<string>} */
+const deletedKeys = new Set();
 /** @type {Promise<void> | null} */
 let _byokProviderHealthFlushPromise = null;
 /** @type {string | null} */
@@ -127,6 +131,9 @@ export function createByokProviderHealthPersistenceStore(input) {
     const io = input.io;
     return Object.freeze({
         ...binding,
+        withWriteLock(/** @type {()=>Promise<void>} */ action) {
+            return io.withPathLock(binding.path, 'write', action, { riskClass: 'high', interprocess: true });
+        },
         async readText() {
             return (await io.readTextFresh(binding.path)).content;
         },
@@ -583,6 +590,54 @@ function notifyByokProviderHealthChange(reason, record, scope = null) {
     }
 }
 
+async function readHealthLedger() {
+    try {
+        const parsed = JSON.parse(await _byokProviderHealthPersistenceStore.readText());
+        if (
+            !isRecord(parsed) ||
+            ![
+                BYOK_PROVIDER_HEALTH_SCHEMA_VERSION,
+                PREVIOUS_BYOK_PROVIDER_HEALTH_SCHEMA_VERSION,
+                LEGACY_BYOK_PROVIDER_HEALTH_SCHEMA_VERSION,
+            ].includes(Number(parsed['schemaVersion'])) ||
+            !Array.isArray(parsed['records'])
+        )
+            throw new Error('invalid BYOK provider-health persistence schema');
+        return parsed['records'];
+    } catch (error) {
+        if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return [];
+        throw error;
+    }
+}
+
+/** Preserve independent chat, agent and capability observations made by overlapping terminals.
+ * @param {ByokProviderHealthRecord} disk
+ * @param {ByokProviderHealthRecord} local
+ * @returns {ByokProviderHealthRecord}
+ */
+function mergeObservations(disk, local) {
+    const latestChat = (/** @type {ByokProviderHealthRecord} */ r) =>
+        Math.max(r.lastSuccessAt ?? 0, r.lastFailureAt ?? 0);
+    const latestAgent = (/** @type {ByokProviderHealthRecord} */ r) =>
+        Math.max(r.lastAgentProbeSuccessAt ?? 0, r.lastAgentProbeFailureAt ?? 0);
+    const chat = latestChat(local) >= latestChat(disk) ? local : disk;
+    const agent = latestAgent(local) >= latestAgent(disk) ? local : disk;
+    const probes = { ...disk.probes };
+    for (const [kind, probe] of Object.entries(local.probes))
+        if ((probe.lastAt ?? 0) >= (probes[kind]?.lastAt ?? 0)) probes[kind] = probe;
+    return {
+        ...chat,
+        probes,
+        agentProbeStatus: agent.agentProbeStatus,
+        agentProbeFailureCount: agent.agentProbeFailureCount,
+        agentProbeSuccessCount: agent.agentProbeSuccessCount,
+        lastAgentProbeFailureAt: agent.lastAgentProbeFailureAt,
+        lastAgentProbeSuccessAt: agent.lastAgentProbeSuccessAt,
+        lastAgentProbeMessage: agent.lastAgentProbeMessage,
+        lastAgentProbeErrorContext: agent.lastAgentProbeErrorContext,
+    };
+}
+
 export function hydrateByokProviderHealthFromDisk() {
     if (_byokProviderHealthHydrated) return Promise.resolve();
     if (_byokProviderHealthHydrationPromise) return _byokProviderHealthHydrationPromise;
@@ -592,30 +647,13 @@ export function hydrateByokProviderHealthFromDisk() {
             return;
         }
         try {
-            const raw = await _byokProviderHealthPersistenceStore.readText();
-            const parsed = JSON.parse(raw);
-            if (
-                !isRecord(parsed) ||
-                ![
-                    BYOK_PROVIDER_HEALTH_SCHEMA_VERSION,
-                    PREVIOUS_BYOK_PROVIDER_HEALTH_SCHEMA_VERSION,
-                    LEGACY_BYOK_PROVIDER_HEALTH_SCHEMA_VERSION,
-                ].includes(/** @type {number} */ (parsed['schemaVersion']))
-            ) {
-                _byokProviderHealthLastError = 'invalid BYOK provider-health persistence schema';
-                return;
-            }
-            const records = Array.isArray(parsed['records']) ? parsed['records'] : [];
+            const records = await readHealthLedger();
             for (const item of records) {
                 const persisted = normalizeRecord(item);
                 if (!persisted) continue;
                 const live = _byokProviderHealthByKey.get(persisted.key);
-                if (
-                    !live ||
-                    byokProviderHealthRecordLastObservedAt(persisted) > byokProviderHealthRecordLastObservedAt(live)
-                ) {
-                    _byokProviderHealthByKey.set(persisted.key, persisted);
-                }
+                if (!deletedKeys.has(persisted.key))
+                    _byokProviderHealthByKey.set(persisted.key, live ? mergeObservations(persisted, live) : persisted);
             }
             pruneByokProviderHealth();
             _byokProviderHealthPersistedRecords = records.length;
@@ -651,8 +689,10 @@ export async function readHydratedByokProviderHealthSnapshot() {
     return { records: listByokProviderModelHealth(), state };
 }
 
-function scheduleByokProviderHealthFlush() {
+/** @param {string} [key] */
+function scheduleByokProviderHealthFlush(key) {
     if (!isByokProviderHealthPersistenceEnabled()) return;
+    if (key) pendingKeys.add(key);
     _byokProviderHealthDirty = true;
     if (_byokProviderHealthFlushScheduled || _byokProviderHealthFlushInFlight) return;
     _byokProviderHealthFlushScheduled = true;
@@ -670,20 +710,42 @@ export async function flushByokProviderHealth() {
     await hydrateByokProviderHealthFromDisk();
     if (_byokProviderHealthFlushInFlight) {
         await _byokProviderHealthFlushPromise;
+        if (_byokProviderHealthDirty) await flushByokProviderHealth();
         return;
     }
+    if (!_byokProviderHealthDirty && !pendingKeys.size && !deletedKeys.size) return;
     _byokProviderHealthFlushInFlight = true;
     const flushPromise = (async () => {
         try {
             _byokProviderHealthDirty = false;
-            const records = listByokProviderModelHealth();
-            const payload = {
-                schemaVersion: BYOK_PROVIDER_HEALTH_SCHEMA_VERSION,
-                updatedAt: new Date().toISOString(),
-                records,
-            };
-            await _byokProviderHealthPersistenceStore.writeText(`${JSON.stringify(payload, null, 2)}\n`);
-            _byokProviderHealthPersistedRecords = records.length;
+            await _byokProviderHealthPersistenceStore.withWriteLock(async () => {
+                const stored = await readHealthLedger();
+                const updates = new Map([...pendingKeys].map((key) => [key, _byokProviderHealthByKey.get(key)]));
+                const deletions = new Set(deletedKeys);
+                _byokProviderHealthByKey.clear();
+                for (const item of stored) {
+                    const row = normalizeRecord(item);
+                    if (row && !deletions.has(row.key)) _byokProviderHealthByKey.set(row.key, row);
+                }
+                for (const [key, entry] of updates) {
+                    if (!entry) continue;
+                    const disk = _byokProviderHealthByKey.get(key);
+                    _byokProviderHealthByKey.set(key, disk ? mergeObservations(disk, entry) : entry);
+                }
+                pruneByokProviderHealth();
+                const records = listByokProviderModelHealth();
+                const payload = {
+                    schemaVersion: BYOK_PROVIDER_HEALTH_SCHEMA_VERSION,
+                    updatedAt: new Date().toISOString(),
+                    records,
+                };
+                await _byokProviderHealthPersistenceStore.writeText(`${JSON.stringify(payload, null, 2)}\n`);
+                _byokProviderHealthPersistedRecords = records.length;
+                if (!_byokProviderHealthDirty) {
+                    pendingKeys.clear();
+                    deletedKeys.clear();
+                }
+            });
             _byokProviderHealthLastError = null;
         } catch (error) {
             _byokProviderHealthLastError = error instanceof Error ? error.message : String(error);
@@ -769,7 +831,7 @@ export function recordByokProviderModelCallFailure(input) {
         probes: previous?.probes ?? {},
     });
     pruneByokProviderHealth();
-    scheduleByokProviderHealthFlush();
+    scheduleByokProviderHealthFlush(key);
     notifyByokProviderHealthChange('call_failure', _byokProviderHealthByKey.get(key) ?? null);
 }
 
@@ -817,7 +879,7 @@ export function recordByokProviderModelCallSuccess(input) {
         probes: previous?.probes ?? {},
     });
     pruneByokProviderHealth();
-    scheduleByokProviderHealthFlush();
+    scheduleByokProviderHealthFlush(key);
     notifyByokProviderHealthChange('call_success', _byokProviderHealthByKey.get(key) ?? null);
 }
 
@@ -883,7 +945,7 @@ export function recordByokProviderModelAgentProbeFailure(input) {
         },
     });
     pruneByokProviderHealth();
-    scheduleByokProviderHealthFlush();
+    scheduleByokProviderHealthFlush(key);
     notifyByokProviderHealthChange('agent_probe_failure', _byokProviderHealthByKey.get(key) ?? null);
 }
 
@@ -943,7 +1005,7 @@ export function recordByokProviderModelAgentProbeSuccess(input) {
         },
     });
     pruneByokProviderHealth();
-    scheduleByokProviderHealthFlush();
+    scheduleByokProviderHealthFlush(key);
     notifyByokProviderHealthChange('agent_probe_success', _byokProviderHealthByKey.get(key) ?? null);
 }
 
@@ -1022,7 +1084,7 @@ export function recordByokProviderModelProbeResult(input) {
         },
     });
     pruneByokProviderHealth();
-    scheduleByokProviderHealthFlush();
+    scheduleByokProviderHealthFlush(key);
     notifyByokProviderHealthChange('probe_result', _byokProviderHealthByKey.get(key) ?? null);
 }
 
@@ -1076,12 +1138,14 @@ export function listByokProviderModelHealth() {
 export function clearByokProviderModelHealth(input = {}) {
     const identity = normalizeHealthIdentity(input);
     if (!identity.routeProfile && !identity.providerId && !identity.providerModel) {
+        for (const key of _byokProviderHealthByKey.keys()) deletedKeys.add(key);
         _byokProviderHealthByKey.clear();
     } else {
         for (const [key, record] of _byokProviderHealthByKey.entries()) {
             if (identity.routeProfile && record.routeProfile !== identity.routeProfile) continue;
             if (identity.providerId && record.providerId !== identity.providerId) continue;
             if (identity.providerModel && record.providerModel !== identity.providerModel) continue;
+            deletedKeys.add(key);
             _byokProviderHealthByKey.delete(key);
         }
     }
@@ -1128,6 +1192,8 @@ export function readByokProviderHealthState() {
  */
 export function resetByokProviderHealthForTests() {
     _byokProviderHealthByKey.clear();
+    pendingKeys.clear();
+    deletedKeys.clear();
     _byokProviderHealthChangeListeners.clear();
     _byokProviderHealthHydrated = false;
     _byokProviderHealthHydrationPromise = null;

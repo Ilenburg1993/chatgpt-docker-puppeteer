@@ -1,4 +1,5 @@
 // @ts-check
+import { readHeapPressure } from './heap-pressure.js';
 /**
  * Feed local de transcript do terminal.
  *
@@ -44,15 +45,6 @@ let _terminalTranscriptArchivedBytes = 0;
 let _terminalTranscriptMemoryEvictions = 0;
 
 /**
- * @returns {number}
- */
-function readHeapPressure() {
-    const usage = process.memoryUsage();
-    if (usage.heapTotal <= 0) return 0;
-    return usage.heapUsed / usage.heapTotal;
-}
-
-/**
  * @returns {boolean}
  */
 function shouldReduceTranscriptMemory() {
@@ -72,9 +64,7 @@ function reduceTranscriptMemoryIfNeeded() {
     const targetBytes = Math.min(TERMINAL_TRANSCRIPT_SOFT_BYTES, TERMINAL_TRANSCRIPT_CATASTROPHIC_BYTES);
     while (
         _terminalTranscriptTurns.length > 0 &&
-        (_terminalTranscriptTurns.length > targetTurns ||
-            _terminalTranscriptBytes > targetBytes ||
-            readHeapPressure() >= TERMINAL_TRANSCRIPT_HEAP_PRESSURE)
+        (_terminalTranscriptTurns.length > targetTurns || _terminalTranscriptBytes > targetBytes)
     ) {
         const removed = _terminalTranscriptTurns.shift();
         if (!removed) break;

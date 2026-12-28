@@ -3015,6 +3015,81 @@ describe('terminal /byok command', () => {
         for (const command of ['/byok copilot', '/byok find', '/byok connect', '/byok env', '/sdk doctor'])
             expect(ctx.output()).toContain(command);
     });
+    it('explica a ordem local sem sondar e separa perfis do mesmo provedor', async () => {
+        const p = {
+            ...byokProfileFixture({
+                name: 'kilo',
+                preset: 'kilo-code',
+                model: 'kilo-auto/free',
+                ready: true,
+                profileFreeTier: true,
+            }),
+            configuredModels: ['kilo-auto/free', 'kilo-auto/balanced'],
+        };
+        mockProjection({ profiles: [p] });
+        listByokProviderModelHealth.mockReturnValueOnce([
+            {
+                ...byokHealthFixture({
+                    providerId: 'kilo-code',
+                    providerModel: 'kilo-auto/free',
+                    routeProfile: 'outra',
+                }),
+                lastAgentProbeFailureAt: Date.now(),
+            },
+        ]);
+        const ctx = mockCtx();
+        await cmdByok(ctx, 'plan kilo');
+        expect(ctx.output()).toContain('tentativa 1 · kilo');
+        expect(ctx.output()).toContain('kilo-auto/balanced');
+        expect(ctx.output()).toContain('/byok connect kilo kilo-auto/free');
+        expect(runConfiguredByokAgentProbe).not.toHaveBeenCalled();
+    });
+    it('sync não adota vínculo de outra sessão', async () => {
+        mockProjection({ profiles: [] });
+        listTerminalSdkSessionInventory.mockResolvedValueOnce(
+            sessionInventoryFixture({
+                currentSessionId: 'current',
+                lastSessionId: 'current',
+                persistedSessionId: 'previous',
+                persistedByokBinding: { enabled: false },
+            }),
+        );
+        const ctx = mockCtx();
+        const before = process.env['COPILOT_BYOK_ENABLED'];
+        await cmdByok(ctx, 'sync');
+        expect(ctx.output()).toContain('Sem vínculo confirmado');
+        expect(process.env['COPILOT_BYOK_ENABLED']).toBe(before);
+    });
+    it('sync espelha o perfil vivo sem chamar provedor, mesmo após uma sessão descartável', async () => {
+        const p = byokProfileFixture({
+            name: 'kilo',
+            model: 'kilo-auto/free',
+            ready: true,
+            preset: 'kilo-code',
+            baseUrl: 'https://api.kilo.ai/api/gateway',
+            providerType: 'openai',
+        });
+        mockProjection({ profiles: [p] });
+        listTerminalSdkSessionInventory.mockResolvedValueOnce(
+            sessionInventoryFixture({
+                currentSessionId: 'current',
+                lastSessionId: 'probe',
+                persistedSessionId: 'current',
+                persistedByokBinding: {
+                    enabled: true,
+                    profile: 'kilo',
+                    model: p.model,
+                    providerType: p.providerType,
+                    baseUrl: p.baseUrl,
+                },
+            }),
+        );
+        const ctx = mockCtx();
+        await cmdByok(ctx, 'sync');
+        expect(ctx.output()).toContain('Seleção alinhada');
+        expect(process.env['COPILOT_BYOK_PROFILE']).toBe('kilo');
+        expect(runConfiguredByokAgentProbe).not.toHaveBeenCalled();
+    });
     it('não testa perfil sem indicação gratuita automaticamente', async () => {
         mockProjection({
             profiles: [byokProfileFixture({ name: 'paid', ready: true, model: 'provider/m', profileFreeTier: false })],
@@ -3681,7 +3756,7 @@ describe('terminal /byok command', () => {
         expect(ctx.output()).toContain('seleção ativa com falha recente');
         expect(ctx.output()).toMatch(/catálogo disponível não equivale a\s+execução saudável/u);
         expect(ctx.output()).toContain('/byok probe agent profile:openrouter-free model:openrouter/free');
-        expect(ctx.output()).toContain('/byok use openrouter-free -> /byok model openrouter/free');
+        expect(ctx.output()).toContain('/byok connect openrouter-free openrouter/free');
         expect(ctx.output()).not.toContain('\x1b[31m');
     });
 
@@ -7631,7 +7706,7 @@ describe('terminal /byok command', () => {
         expect(ctx.output()).toContain('groq/free-reasoning');
         expect(ctx.output()).not.toContain('openrouter');
         expect(ctx.output()).toContain('/byok probe agent profile:groq-free model:groq/free-reasoning');
-        expect(ctx.output()).toContain('/byok use groq-free -> /byok model groq/free-reasoning');
+        expect(ctx.output()).toContain('/byok connect groq-free groq/free-reasoning');
     });
 
     it('trata plano gratuito declarado no perfil como gratuito pelo perfil sem mascarar custo por modelo desconhecido', async () => {

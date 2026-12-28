@@ -175,7 +175,7 @@ export function classifyTerminalByokSdkBinding(summary, binding, currentSessionI
         preparedLabel,
         liveLabel,
         headline: 'seleção preparada cruza provedor ou perfil e requer reattach preservando a sessão atual',
-        action: 'reinicie/reatache a sessão atual para aplicar o novo vínculo; nova sessão só ocorre por solicitação explícita',
+        action: 'use /byok sync para adotar a rota viva ou /byok connect <perfil> [modelo] para aplicar outra rota. Para voltar use /byok copilot',
         sameProviderBoundary,
     };
 }

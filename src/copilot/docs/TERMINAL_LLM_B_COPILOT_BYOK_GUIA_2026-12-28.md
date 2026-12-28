@@ -14,6 +14,8 @@ Em **Terminal → Executar tarefa**, escolha **terminal:llm-b**. A task abre o C
 | --- | --- | --- |
 | Orientação | `/byok help` | Mostra exemplos com um perfil existente quando possível. |
 | Ver opções | `/byok list` | Lista perfis locais, modelos padrão, indicação de custo e resultado recente. |
+| Pré-seleção local | `/byok plan [perfil]` | Mostra a ordem das tentativas e modelos alternativos sem acessar provedores. |
+| Alinhar após troca pelo agente | `/byok sync` | Adota o vínculo confirmado da sessão atual sem uma nova troca. |
 | Encontrar uma alternativa | `/byok find` | Testa perfis sem mudar a sessão principal. |
 | Testar um perfil | `/byok test <perfil> [modelo]` | Usa um agente descartável com a configuração escolhida. |
 | Seleção automática | `/byok connect` ou `/byok auto select` | Testa e tenta conectar o primeiro aprovado. |
@@ -56,3 +58,5 @@ O Copilot respondeu no terminal e cumpriu os 105 critérios do cenário integrad
 - A verificação de uso consulta o evento `llm.usage` da mensagem inicial do operador. A continuação após uma pergunta humana tem outra classificação.
 - O diagnóstico separa erros históricos de outros perfis do turno atual. O cliente SDK usado na admissão é encerrado antes de abrir o processo interativo.
 - A disponibilidade de modelos gratuitos variou entre tentativas. Quando nenhum dos três testes passou, o Copilot permaneceu ativo. O comando `/byok status` permite confirmar a rota antes de continuar.
+
+Consulte também o [diagnóstico e roadmap de seleção pelo operador e pelas ferramentas](LLM_B_SELECAO_OPERADOR_TOOLS_ROADMAP_2026-12-28.md).

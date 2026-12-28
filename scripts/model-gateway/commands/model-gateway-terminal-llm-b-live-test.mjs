@@ -1167,7 +1167,7 @@ function readLiveScenario() {
     return scenario;
 }
 
-function buildScenarioPrompt(/** @type {LiveScenario} */ scenario = LIVE_SCENARIOS.canonical) {
+function buildScenarioPrompt(/** @type {LiveScenario} */ scenario = LIVE_SCENARIOS.canonical, byok = false) {
     const stagedAskInstructions = scenario.deferAskUntilDeltaContinuation
         ? [
               'Depois da oitava linha DELTA-CANONICAL, encerre este turno e aguarde a continuação controlada do operador.',
@@ -1177,7 +1177,9 @@ function buildScenarioPrompt(/** @type {LiveScenario} */ scenario = LIVE_SCENARI
     return [
         'Faça um teste integrado canônico do terminal.',
         'Use chamadas de ferramenta reais do SDK; texto, Markdown, JSON, pseudo-tool e exemplos de tool_calls não contam.',
-        'Primeiro invoque a ferramenta real report_intent com o intent "terminal live canonical deltas tools ask_user usage".',
+        byok
+            ? 'Use exclusivamente as ferramentas declaradas. Sem preâmbulo, invoque a ferramenta real report_intent_local com intent "terminal live canonical deltas tools ask_user usage", tool "read_file_content" e risk "low".'
+            : 'Primeiro invoque a ferramenta real report_intent com o intent "terminal live canonical deltas tools ask_user usage".',
         'Depois invoque a ferramenta real read_file_content para ler as primeiras 3 linhas de package.json.',
         ...scenario.beforeDeltaInstructions,
         'Em seguida escreva obrigatoriamente uma resposta pública antes de qualquer ask_user, com exatamente 8 linhas separadas: DELTA-CANONICAL-1, DELTA-CANONICAL-2, DELTA-CANONICAL-3, DELTA-CANONICAL-4, DELTA-CANONICAL-5, DELTA-CANONICAL-6, DELTA-CANONICAL-7 e DELTA-CANONICAL-8.',
@@ -1845,6 +1847,7 @@ async function buildRealByokRuntime(
                 break;
             }
             const routeProfile =
+                (runtimeRoute.selectorKind === 'configured_profile' ? runtimeRoute.providerProfile : null) ||
                 optionalRuntimeSelectorString(runtimeSelector?.selectedRoute?.profileId) ||
                 optionalRuntimeSelectorString(selected.routeProfile) ||
                 runtimeSelectorProfile ||
@@ -2118,20 +2121,13 @@ function healthToolStatsUseHumanNames(/** @type {unknown} */ plain) {
     return /(?:Ler arquivo|Intenção capturada)/u.test(section);
 }
 
-function byokLiveMaterializationState(
-    /** @type {string} */ plain,
-    /** @type {LiveCriterion[]} */ criteria = [],
-    /** @type {LiveScenario} */ scenario = LIVE_SCENARIOS.canonical,
-) {
+function byokLiveMaterializationState(/** @type {string} */ plain, /** @type {LiveCriterion[]} */ criteria = []) {
+    // These criteria already use the requested scenario and cover both live text and assistant.message.
     const passed = new Set(criteria.filter((criterion) => criterion?.pass === true).map((criterion) => criterion.id));
     return {
         toolProtocolOk: passed.has('tool-start-done') && renderedReadFileToolOk(plain),
         askUserOk:
-            passed.has('ask-user-visible') &&
-            passed.has('ask-user-answer') &&
-            passed.has('post-ask-final-visible') &&
-            scenario.askRenderedRe.test(plain) &&
-            scenario.postAskFinalRe.test(plain),
+            passed.has('ask-user-visible') && passed.has('ask-user-answer') && passed.has('post-ask-final-visible'),
     };
 }
 
@@ -2262,20 +2258,36 @@ async function recordByokLiveProtocolHealth(
         },
     ];
     try {
-        const { flushByokProviderHealth, recordByokProviderModelProbeResult } =
+        const { flushByokProviderHealth, recordByokProviderModelProbeResult, recordByokProviderModelCallSuccess } =
             await import('../../../src/copilot/model-gateway/index.js');
-        for (const probe of probeInputs) {
-            recordByokProviderModelProbeResult({
-                ...identity,
-                probeKind: probe.probeKind,
-                status: probe.status,
-                ok: probe.ok,
-                providerAttempted: true,
-                message: probe.message,
-                errorContext: probe.errorContext,
-                failureKind: probe.ok ? null : 'tool_protocol',
-                timestamp,
-            });
+        // The task profile and the named account are separate consumers of this exact live call.
+        const account =
+            realByok.runtimeRoute?.selectorKind === 'configured_profile' ? realByok.runtimeRoute.providerProfile : null;
+        const scopes = new Set([identity.routeProfile]);
+        if (account) scopes.add(account);
+        for (const routeProfile of scopes) {
+            if (probeInputs.every((probe) => probe.ok)) {
+                recordByokProviderModelCallSuccess({
+                    ...identity,
+                    routeProfile,
+                    timestamp,
+                    successContext: 'terminal_live_turn',
+                });
+            }
+            for (const probe of probeInputs) {
+                recordByokProviderModelProbeResult({
+                    ...identity,
+                    routeProfile,
+                    probeKind: probe.probeKind,
+                    status: probe.status,
+                    ok: probe.ok,
+                    providerAttempted: true,
+                    message: probe.message,
+                    errorContext: probe.errorContext,
+                    failureKind: probe.ok ? null : 'tool_protocol',
+                    timestamp,
+                });
+            }
         }
         await flushByokProviderHealth();
         return {
@@ -8956,13 +8968,13 @@ async function main() {
                         }),
                         ...(controlOnly
                             ? buildByokRealControlOnlyDiagnosticCommands()
-                            : [buildScenarioPrompt(liveScenario)]),
+                            : [buildScenarioPrompt(liveScenario, byokReal)]),
                     ]
                         .filter(Boolean)
                         .join('\n')
                   : controlOnly
                     ? buildControlOnlyProbeCommands().join('\n')
-                    : buildScenarioPrompt(liveScenario);
+                    : buildScenarioPrompt(liveScenario, byokReal);
         await writeFile(path.join(outDir, 'prompt.txt'), `${prompt}\n`, 'utf8');
         console.log(
             `[terminal-live] dry-run prompt written to ${path.relative(ROOT, path.join(outDir, 'prompt.txt'))}`,
@@ -9633,7 +9645,7 @@ async function main() {
                             }
                             scenarioPlainOffset = stripAnsi(raw).length;
                             scenarioSent = true;
-                            write(buildScenarioPrompt(liveScenario));
+                            write(buildScenarioPrompt(liveScenario, byokReal));
                         }
                     },
                     { promptAfterOffset: readyPromptOffset },
@@ -9645,7 +9657,7 @@ async function main() {
                 () => {
                     scenarioPlainOffset = stripAnsi(raw).length;
                     scenarioSent = true;
-                    write(buildScenarioPrompt(liveScenario));
+                    write(buildScenarioPrompt(liveScenario, byokReal));
                 },
                 { promptAfterOffset: readyPromptOffset },
             );

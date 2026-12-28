@@ -62,7 +62,7 @@ import {
 /**
  * @typedef {{
  *     readCapabilities: (runtimeId?: string | null) => Record<string, unknown>;
- *     readStats: (runtimeId?: string | null) => { currentModel: string; stats: unknown };
+ *     readStats: (runtimeId?: string | null) => { currentModel: string; currentProviderId?:string|null; currentProviderProfile?:string|null; stats: unknown };
  *     switchModel: (
  *         modelId: string,
  *         runtimeId?: string | null,
@@ -106,7 +106,7 @@ function requireRuntimeControl() {
 
 /**
  * @param {string | null | undefined} runtimeId
- * @returns {{ currentModel: string | null; available: boolean; warning: string | null }}
+ * @returns {{ currentModel: string | null; currentProviderId?: string|null; currentProviderProfile?:string|null; available: boolean; warning: string | null }}
  */
 function readOptionalRuntimeCurrentModel(runtimeId) {
     if (!runtimeControl) {
@@ -119,6 +119,8 @@ function readOptionalRuntimeCurrentModel(runtimeId) {
     const stats = runtimeControl.readStats(runtimeId ?? undefined);
     return {
         currentModel: stats.currentModel,
+        currentProviderId: stats.currentProviderId ?? null,
+        currentProviderProfile: stats.currentProviderProfile ?? null,
         available: true,
         warning: null,
     };
@@ -405,6 +407,17 @@ export const modelGatewayControlPlaneGuideTool = buildTool({
         );
         const terminalCommands = args.includeTerminalCommands
             ? [
+                  '/byok help',
+                  '/byok plan',
+                  '/byok list',
+                  '/byok find',
+                  '/byok test <perfil> [modelo]',
+                  '/byok connect [perfil] [modelo]',
+                  '/byok status',
+                  '/byok sync',
+                  '/byok copilot',
+                  '/byok auto doctor',
+                  '/byok auto policy',
                   '/byok',
                   '/byok models',
                   '/byok models route',
@@ -507,6 +520,17 @@ export const modelGatewayControlPlaneGuideTool = buildTool({
                         'model_gateway_operation_status on a later turn',
                     ],
                     terminalCommands,
+                    recovery: {
+                        noCandidate: [
+                            'model_gateway_overview',
+                            'model_gateway_catalog_search',
+                            'model_gateway_model_evaluate',
+                        ],
+                        probeFailed: 'model_gateway_workflow_plan',
+                        ambiguousSwitch: 'model_gateway_operation_status',
+                        operator: args.includeTerminalCommands ? ['/byok plan', '/byok health', '/byok copilot'] : [],
+                        neverReplayUserTurn: true,
+                    },
                     applyExamples,
                     liveValidation: {
                         runner: 'node scripts/model-gateway/run.mjs llmBLiveTest',
@@ -599,11 +623,15 @@ export const modelGatewayWorkflowPlanTool = buildTool({
             requireRuntimeProof: args.requireRuntimeProof,
             maxRuntimeProofAgeHours,
             currentModel: currentRuntime.currentModel,
+            currentProviderId: currentRuntime.currentProviderId ?? null,
+            currentProviderProfile: currentRuntime.currentProviderProfile ?? null,
             discoveryRoute: discoverySelectedRoute,
             provedRoute: provedSelectedRoute,
             candidates: probeCandidates,
         });
-        const selectedRoute = provedSelectedRoute ?? (args.requireRuntimeProof ? null : discoverySelectedRoute);
+        // A proved runner-up must not be promoted while the top candidate awaits a probe.
+        const shouldSwitch = selectionDecision.status === 'switch_recommended';
+        const selectedRoute = shouldSwitch || selectionDecision.status === 'use_current' ? provedSelectedRoute : null;
         const selectedProviderId = optionalWorkflowString(selectedRoute?.['providerId']);
         const selectedModelId = optionalWorkflowString(selectedRoute?.['providerModel']);
         const modelIds = probeCandidates.map((candidate) => String(candidate['providerModel']));
@@ -825,7 +853,19 @@ export const modelGatewayWorkflowPlanTool = buildTool({
         }
 
         const switchRequires = ['route_proved_plan'];
-        if ((args.includeRouteSwitchPlan || args.objective === 'same_session_route_switch') && selectedRoute) {
+        const requiresRouteSwitch = Boolean(
+            selectedRoute &&
+            (currentRuntime.currentProviderId !== selectedProviderId ||
+                (selectedRoute['providerProfile'] &&
+                    selectedRoute['providerProfile'] !== currentRuntime.currentProviderProfile)),
+        );
+        if (
+            shouldSwitch &&
+            (args.includeRouteSwitchPlan ||
+                args.objective === 'same_session_route_switch' ||
+                (args.objective === 'same_session_model_switch' && requiresRouteSwitch)) &&
+            selectedRoute
+        ) {
             const routeKey = workflowIdempotencyKey(
                 args.idempotencyKeyPrefix,
                 `route-switch-${selectedRoute['providerId']}-${selectedRoute['providerModel']}`,
@@ -883,7 +923,13 @@ export const modelGatewayWorkflowPlanTool = buildTool({
             postTurnStatusStep['automaticPredecessor'] = 'agent_runtime_turn_boundary_promotion';
             steps.push(postTurnStatusStep);
         }
-        if (args.objective === 'same_session_model_switch' && selectedModelId) {
+        if (
+            shouldSwitch &&
+            !requiresRouteSwitch &&
+            !args.includeRouteSwitchPlan &&
+            args.objective === 'same_session_model_switch' &&
+            selectedModelId
+        ) {
             const switchKey = workflowIdempotencyKey(args.idempotencyKeyPrefix, `model-switch-${selectedModelId}`);
             steps.push(
                 workflowStep(
@@ -920,7 +966,7 @@ export const modelGatewayWorkflowPlanTool = buildTool({
                 ),
             );
         }
-        if (args.objective === 'runtime_reconcile' && selectedModelId) {
+        if (shouldSwitch && args.objective === 'runtime_reconcile' && selectedModelId) {
             const reconcileKey = workflowIdempotencyKey(
                 args.idempotencyKeyPrefix,
                 `runtime-reconcile-${selectedModelId}`,

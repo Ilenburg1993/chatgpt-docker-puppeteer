@@ -215,13 +215,14 @@ export function createConfiguredFsIo(grant) {
      * @param {string} filePath
      * @param {ConfiguredFsOperation} operation
      * @param {() => Promise<T>} callback
-     * @param {{riskClass?:'low'|'medium'|'high'|'critical'}} [options]
+     * @param {{interprocess?:boolean;riskClass?:'low'|'medium'|'high'|'critical'}} [options]
      * @returns {Promise<T>}
      */
     async function withPathLock(filePath, operation, callback, options = {}) {
         const target = await authorizeConfiguredPath(grant, filePath, operation);
         return withConfiguredResourceLocks([target], callback, {
             operation: `configured-${operation}-composite`,
+            interprocess: options.interprocess === true,
             riskClass: options.riskClass ?? 'medium',
         });
     }

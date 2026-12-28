@@ -445,6 +445,7 @@ export class ModelGatewayEnvProfileStore {
      *     providerType: string | null;
      *     baseUrl: string | null;
      *     model: string | null;
+     *     configuredModels?: string[];
      *     ready: boolean;
      *     auth: { apiKeyConfigured: boolean; bearerTokenConfigured: boolean; headersConfigured: boolean };
      *     metadataKeys: string[];
@@ -468,6 +469,14 @@ export class ModelGatewayEnvProfileStore {
                 providerType: text(materialized.env['COPILOT_BYOK_PROVIDER_TYPE']),
                 baseUrl: text(materialized.env['COPILOT_BYOK_BASE_URL']),
                 model: text(materialized.env['COPILOT_BYOK_MODEL']),
+                configuredModels: [
+                    ...new Set(
+                        (materialized.env['COPILOT_BYOK_MODELS'] ?? '')
+                            .split(',')
+                            .map((id) => id.trim())
+                            .filter(Boolean),
+                    ),
+                ],
                 ready: errors.length === 0,
                 auth: materializedAuthSummary(materialized.env),
                 metadataKeys: [...descriptor.metadataKeys],

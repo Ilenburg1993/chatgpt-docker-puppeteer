@@ -13,11 +13,13 @@ export function terminalByokGuide(example) {
         'Copilot é o padrão. Estes comandos funcionam sem resposta do modelo.',
         '/byok copilot   Voltar ao Copilot na mesma sessão. Use /model auto ou /model <id> no Copilot.',
         '/byok list   Ver perfis, modelos, custo indicado e saúde.',
+        '/byok plan [perfil]   Inspecionar a ordem e as alternativas locais sem chamar APIs.',
         '/byok find   Testar até 3 perfis indicados como gratuitos, sem trocar.',
         '/byok connect   Testar e conectar o primeiro aprovado. Atalho equivalente: /byok auto select.',
         '/byok test ' + choice + '   Testar só este perfil, sem trocar.',
         '/byok connect ' + choice + '   Testar e usar o perfil escolhido.',
         '/byok models   Consultar modelos. Para escolher outro, use /byok connect <perfil> <modelo>.',
+        '/byok sync   Adotar a rota viva após troca pela LLM-B, sem reiniciar nem chamar o provedor.',
         '/byok status   Comparar a seleção preparada com a sessão ativa.',
         'Os testes usam a API e podem consumir cota. O rótulo gratuito não garante saldo.',
         'Sem resposta? Use /byok copilot e /sdk doctor. Sem perfis? Veja /byok env.',
@@ -39,18 +41,97 @@ export function probeAdvice(code, status) {
 /**
  * @param {string} sub
  * @param {string[]} rest
- * @param {ReturnType<typeof import('../../model-gateway/profiles/index.js').rankTerminalProfiles>} ranked
+ * @param {()=>ReturnType<typeof import('../../model-gateway/profiles/index.js').rankTerminalProfiles>} rank
  * @param {{
  * println:(line:string)=>void,selectors:readonly string[],clearRuntimeSelectors:()=>void,
  * probe:(selection:{env:Record<string,string|undefined>,profile:string,provider:string,model:string,baseUrl:string|null,wireApi:string|null,timeoutMs:number})=>Promise<{ok:boolean,model:string|null,status:string,providerFailure?:{statusCode?:number|null,operatorAction?:string|null,operatorLabel?:string|null}|null}>
  * }} context
  */
-export async function guideSelection(sub, rest, ranked, { println, selectors, clearRuntimeSelectors, probe: test }) {
-    if (rest.length > 2 || (sub === 'test' && !rest[0]) || (sub === 'list' && rest.length)) {
-        println('Uso: /byok list · /byok find · /byok test <perfil> [modelo] · /byok connect [perfil] [modelo]');
+export async function guideSelection(sub, rest, rank, { println, selectors, clearRuntimeSelectors, probe: test }) {
+    if (
+        (sub === 'plan' && rest.length > 1) ||
+        rest.length > 2 ||
+        (sub === 'test' && !rest[0]) ||
+        (sub === 'list' && rest.length)
+    ) {
+        println(
+            'Uso: /byok plan [perfil] · /byok list · /byok find · /byok test <perfil> [modelo] · /byok connect [perfil] [modelo]',
+        );
         return;
     }
 
+    const ranked = rank();
+    if (sub === 'sync') {
+        if (rest.length) return println('Uso: /byok sync');
+        const inventory = await listTerminalSdkSessionInventory().catch(() => null);
+        const live = inventory?.persistedByokBinding;
+        if (
+            !inventory?.currentSessionId ||
+            inventory.persistedSessionId !== inventory.currentSessionId ||
+            (live !== null && typeof live?.['enabled'] !== 'boolean')
+        ) {
+            return println('Sem vínculo confirmado da sessão atual. Consulte /session sdk e /byok status.');
+        }
+        if (!live || !live['enabled']) {
+            clearRuntimeSelectors();
+            process.env['COPILOT_BYOK_ENABLED'] = 'false';
+            return println('Seleção alinhada ao Copilot. A sessão foi preservada.');
+        }
+        const p = ranked.find((row) => row.profile.name === live['profile'])?.profile;
+        const model = live['model'];
+        if (
+            !p?.ready ||
+            !p.preset ||
+            !p.baseUrl ||
+            p.baseUrl !== live['baseUrl'] ||
+            p.providerType !== live['providerType'] ||
+            typeof model !== 'string' ||
+            !model.trim() ||
+            model === 'auto'
+        ) {
+            return println(
+                'Não foi possível confirmar o perfil e o endpoint. Seleção mantida. Use /byok plan ou /byok copilot.',
+            );
+        }
+        clearRuntimeSelectors();
+        process.env['COPILOT_BYOK_ENABLED'] = 'true';
+        process.env['COPILOT_BYOK_PROFILE'] = p.name;
+        process.env['COPILOT_MODEL_GATEWAY_PROVIDER_ID'] = p.preset;
+        process.env['COPILOT_BYOK_MODEL'] = model;
+        return println('Seleção alinhada à sessão atual · ' + p.name + ' · ' + model + '. Confira /byok status.');
+    }
+    if (sub === 'plan') {
+        println(
+            'Pré-seleção local sem chamadas externas. A indicação de custo vale para o perfil, não para cada alternativa.',
+        );
+        const queue = ranked.filter((row) => row.automatic).slice(0, 3);
+        const rows = ranked.filter((row) => !rest[0] || row.profile.name === rest[0]);
+        if (!rows.length) println('Nenhum perfil correspondente. Veja /byok list e /byok env.');
+        for (const row of rows) {
+            const { profile: p, status, free } = row;
+            const index = queue.indexOf(row);
+            const reason =
+                index >= 0
+                    ? 'tentativa ' + (index + 1)
+                    : row.automatic
+                      ? 'reserva'
+                      : !free
+                        ? 'fora da seleção gratuita'
+                        : 'fora da fila';
+            println([reason, p.name, p.preset ?? 'sem provedor', p.model ?? 'sem modelo', status].join(' · '));
+            const alternatives = (p.configuredModels ?? []).filter((id) => id !== p.model);
+            if (alternatives.length)
+                println('Alternativas configuradas (confira o preço): ' + alternatives.slice(0, 10).join(', '));
+            if (p.ready && p.model) println('/byok test ' + p.name + ' · /byok connect ' + p.name + ' ' + p.model);
+            else println('Confira /byok env e /byok reload --keep-selection.');
+        }
+        println(
+            queue.length
+                ? 'Teste sem trocar com /byok find. Para testar e trocar use /byok connect.'
+                : 'Sem candidato automático. Use /byok copilot ou teste um perfil explicitamente.',
+        );
+        return;
+    }
     if (sub === 'list') {
         println('Copilot (padrão) · /byok copilot');
         for (const { profile: p, status, free } of ranked)
@@ -88,7 +169,13 @@ export async function guideSelection(sub, rest, ranked, { println, selectors, cl
         println('Sem sessão ativa. Verifique /sdk doctor e reinicie a task terminal:llm-b.');
         return;
     }
-    for (const { profile: p } of candidates) {
+    const attempted = new Set();
+    for (let attempt = 0; attempt < (name ? 1 : 3); attempt++) {
+        const next =
+            attempt === 0 ? candidates[0] : rank().find((row) => row.automatic && !attempted.has(row.profile.name));
+        if (!next) break;
+        const p = next.profile;
+        attempted.add(p.name);
         const model = requestedModel || p.model;
         if (!model || model === 'auto' || !p.preset) {
             println('Faltam modelo ou provedor em ' + p.name + '. Veja /byok env.');
@@ -105,7 +192,7 @@ export async function guideSelection(sub, rest, ranked, { println, selectors, cl
             wireApi = candidate['COPILOT_BYOK_WIRE_API'] ?? null;
             println('Testando ' + p.name + ' · ' + model + ' · até 30 s · pode consumir cota');
             const probe = await test({
-                env,
+                env: candidate,
                 profile: p.name,
                 provider: p.preset,
                 model,
@@ -163,7 +250,7 @@ export async function guideSelection(sub, rest, ranked, { println, selectors, cl
         }
         return;
     }
-    println('Nenhum teste aprovado. A seleção foi mantida. Use /byok copilot ou /byok help.');
+    println('Nenhum teste aprovado. A seleção foi mantida. Veja /byok plan e /byok health ou volte com /byok copilot.');
     return;
 }
 

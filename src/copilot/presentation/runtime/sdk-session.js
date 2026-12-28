@@ -310,6 +310,7 @@ export async function setAgentSdkSessionMode(mode, runtimeId) {
  *     currentSessionId: string | null;
  *     lastSessionId: string | null;
  *     foregroundSessionId: string | null;
+ *     persistedSessionId?: string | null;
  *     persistedByokBinding: Record<string, unknown> | null;
  *     lastBootDecision: Record<string, unknown> | null;
  *     sessionFs: Awaited<ReturnType<typeof readAgentConfiguredSessionFsState>>;
@@ -374,6 +375,7 @@ export async function listAgentSdkSessionInventory(runtimeId, filter, options = 
     );
     return {
         currentSessionId,
+        persistedSessionId: typeof state?.sessionId === 'string' ? state.sessionId : null,
         lastSessionId: typeof lastSessionId === 'string' ? lastSessionId : null,
         foregroundSessionId: typeof foregroundSessionId === 'string' ? foregroundSessionId : null,
         persistedByokBinding,

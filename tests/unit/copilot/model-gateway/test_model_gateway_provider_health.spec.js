@@ -1,5 +1,7 @@
 // @ts-check
 
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -58,6 +60,46 @@ describe('BYOK provider chat health state', () => {
             if (dir) await rm(dir, { recursive: true, force: true });
         }
     });
+
+    it('preserva chat e agente em processos simultâneos com histórico inicialmente vazio', async () => {
+        const file = await useTempHealthPath();
+        const code = `
+            import * as h from './src/copilot/model-gateway/health/provider-health.js';
+            import {writeFile,access} from 'node:fs/promises';
+            import {setTimeout as pause} from 'node:timers/promises';
+            const base=process.env.TERMINAL_BYOK_PROVIDER_HEALTH_PATH;
+            const id=process.argv[1];
+            await h.hydrateByokProviderHealthFromDisk();
+            await writeFile(base+id,'ready');
+            while(!await access(base+(id==='1'?'2':'1')).then(()=>true,()=>false)) await pause(5);
+            const target={providerId:'fixture',providerModel:'shared'};
+            if(id==='1') h.recordByokProviderModelAgentProbeSuccess(target);
+            else h.recordByokProviderModelCallSuccess(target);
+            h.recordByokProviderModelCallSuccess({...target,providerModel:id});
+            await h.flushByokProviderHealth();
+            if(h.readByokProviderHealthState().error)process.exitCode=1;
+        `;
+        await Promise.all(
+            ['1', '2'].map((id) =>
+                promisify(execFile)(process.execPath, ['--input-type=module', '-e', code, id], {
+                    timeout: 10000,
+                    env: {
+                        PATH: process.env['PATH'],
+                        TERMINAL_BYOK_PROVIDER_HEALTH_PATH: file,
+                        COPILOT_IO_FILE_LOCKS_ENABLED: 'off',
+                    },
+                }),
+            ),
+        );
+        resetByokProviderHealthForTests();
+        await hydrateByokProviderHealthFromDisk();
+        expect(readByokProviderModelHealth({ providerId: 'fixture', providerModel: 'shared' })).toMatchObject({
+            lastStatus: 'ok',
+            agentProbeStatus: 'ok',
+        });
+        for (const id of ['1', '2'])
+            expect(readByokProviderModelHealth({ providerId: 'fixture', providerModel: id })?.lastStatus).toBe('ok');
+    }, 15000);
 
     it('projeta fingerprint físico pelo persistence owner sem expor nova authority de path', async () => {
         await useTempHealthPath();

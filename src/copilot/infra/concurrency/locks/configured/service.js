@@ -46,16 +46,22 @@ async function acquireLocalLock(key) {
 }
 
 /**
- * Acquire the canonical multiprocess file lock only when current process policy requires it. Both modules are dynamic
+ * Acquire the canonical multiprocess file lock only when requested by the owner or required by process policy. Both modules are dynamic
  * so a process with file locks disabled (the normal development profile today) does not load file-lock metadata,
  * heartbeat or metrics code merely by importing ConfiguredFsIo.
  *
  * @param {string[]} keys
- * @param {{ operation?: string; riskClass?: 'low'|'medium'|'high'|'critical' }} options
+ * @param {{ operation?: string; interprocess?: boolean; riskClass?: 'low'|'medium'|'high'|'critical' }} options
  */
 async function acquireConfiguredFileLocks(keys, options) {
     const fileLocks = await import('../file/index.js');
-    if (!fileLocks.shouldAcquireFileResourceLock({ riskClass: options.riskClass ?? 'medium' })) return [];
+    if (
+        !fileLocks.shouldAcquireFileResourceLock({
+            explicit: options.interprocess === true,
+            riskClass: options.riskClass ?? 'medium',
+        })
+    )
+        return [];
     const leases = [];
     try {
         for (const key of keys) {
@@ -80,7 +86,7 @@ async function acquireConfiguredFileLocks(keys, options) {
  * @template T
  * @param {readonly string[]} resourceKeys
  * @param {() => Promise<T>} operation
- * @param {{ operation?: string; riskClass?: 'low'|'medium'|'high'|'critical' }} [options]
+ * @param {{ operation?: string; interprocess?: boolean; riskClass?: 'low'|'medium'|'high'|'critical' }} [options]
  * @returns {Promise<T>}
  */
 export async function withConfiguredResourceLocks(resourceKeys, operation, options = {}) {
