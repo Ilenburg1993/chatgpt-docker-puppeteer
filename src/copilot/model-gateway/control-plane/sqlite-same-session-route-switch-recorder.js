@@ -1,5 +1,6 @@
 // @ts-check
 
+import { SESSION_BINDING_REVISION } from './binding-evidence.js';
 import { SqliteModelGatewayCatalogStore } from '../catalog/sqlite-catalog-store.js';
 
 /**
@@ -49,6 +50,7 @@ export function createSqliteSameSessionRouteSwitchRecorder(options) {
         if (state === 'verified' || state === 'rolled_back' || state === 'failed') {
             await store.writeSdkSessionConfirmationRecords([
                 {
+                    bindingRevision: SESSION_BINDING_REVISION,
                     confirmationId: `${operationId}:${state}`,
                     handoffId: operationId,
                     decisionId: operationId,

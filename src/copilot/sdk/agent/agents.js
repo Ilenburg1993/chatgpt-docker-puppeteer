@@ -22,7 +22,7 @@ import {
  */
 
 /**
- * @typedef {import('@github/copilot-sdk').CustomAgentConfig} CustomAgentConfig
+ * @typedef {import('@microsoft/copilot-sdk').CustomAgentConfig} CustomAgentConfig
  */
 
 // ─── Ferramentas somente-leitura canônicas do SDK ────────────────────────────
@@ -68,7 +68,7 @@ export const READ_ONLY_TOOLS = [
  * @param {string} [cfg.displayName] - Nome de exibição para UI
  * @param {string} [cfg.description] - Descrição do que o agente faz
  * @param {string[] | null} [cfg.tools] - Lista de nomes de ferramentas. null = todas. undefined = todas.
- * @param {Record<string, import('@github/copilot-sdk').MCPServerConfig>} [cfg.mcpServers] - MCP servers específicos
+ * @param {Record<string, import('@microsoft/copilot-sdk').MCPServerConfig>} [cfg.mcpServers] - MCP servers específicos
  *   deste agente
  * @param {boolean} [cfg.infer=true] - Se disponível para inferência de modelo. Default is `true`
  * @param {string[]} [cfg.skills] - Skills a pré-carregar no contexto do agente
@@ -89,7 +89,9 @@ export function createAgent({ name, prompt, displayName, description, tools, mcp
     if (description !== undefined) config.description = description;
     if (tools !== undefined) config.tools = tools;
     if (mcpServers !== undefined)
-        config.mcpServers = /** @type {Record<string, import('@github/copilot-sdk').MCPServerConfig>} */ (mcpServers);
+        config.mcpServers = /** @type {Record<string, import('@microsoft/copilot-sdk').MCPServerConfig>} */ (
+            mcpServers
+        );
     if (infer !== undefined) config.infer = infer;
     if (skills !== undefined) config.skills = skills;
 
@@ -199,7 +201,7 @@ export function filterInferableAgents(agents) {
 // ═══════════════════════════════════════════════════════════════════════════════
 
 /**
- * @typedef {import('@github/copilot-sdk').CopilotSession} CopilotSession
+ * @typedef {import('@microsoft/copilot-sdk').CopilotSession} CopilotSession
  */
 
 /**

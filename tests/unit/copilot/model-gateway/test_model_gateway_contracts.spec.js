@@ -8024,14 +8024,23 @@ describe('model-gateway foundation', () => {
                 'provider:model:default:displayName:one',
                 'provider:model:default:displayName:two',
             ]);
-            assert.equal(compareModelGatewayCatalogSnapshotToStructuralParityProjection(jsonAfter, storedKeys).ok, true);
+            assert.equal(
+                compareModelGatewayCatalogSnapshotToStructuralParityProjection(jsonAfter, storedKeys).ok,
+                true,
+            );
             const changed = normalizeStoredCatalogSnapshot({
                 ...jsonAfter,
                 conflicts: jsonAfter.conflicts.map((row) => ({ ...row, selectedEvidenceId: 'different' })),
             });
-            const conflictMismatch = compareModelGatewayCatalogSnapshotToStructuralParityProjection(changed, storedKeys);
+            const conflictMismatch = compareModelGatewayCatalogSnapshotToStructuralParityProjection(
+                changed,
+                storedKeys,
+            );
             assert.equal(conflictMismatch.ok, false);
-            assert.deepEqual(conflictMismatch.keyMismatches.map((item) => item.field), ['conflicts']);
+            assert.deepEqual(
+                conflictMismatch.keyMismatches.map((item) => item.field),
+                ['conflicts'],
+            );
             const sqliteSummary = summarizeModelGatewayCatalogSnapshot(mirrored.sqliteSnapshot);
 
             assert.equal(mirrored.sourceSnapshot.source, 'json-source');
@@ -15803,7 +15812,7 @@ describe('model-gateway foundation', () => {
         let unsubscribed = false;
         /** @type {{ value: Parameters<ModelGatewayProbeSessionRuntime['withSession']>[0] | null }} */
         const capturedConfig = { value: null };
-        /** @type {{ value: { payload: import('@github/copilot-sdk').MessageOptions; timeoutMs: number } | null }} */
+        /** @type {{ value: { payload: import('@microsoft/copilot-sdk').MessageOptions; timeoutMs: number } | null }} */
         const capturedPayload = { value: null };
         const sessionRuntime = createReplyProbeSessionRuntime({
             sessionId: 'tmp-chat-probe',
@@ -15857,7 +15866,7 @@ describe('model-gateway foundation', () => {
         let unsubscribed = false;
         /** @type {{ value: Parameters<ModelGatewayProbeSessionRuntime['withSession']>[0] | null }} */
         const capturedConfig = { value: null };
-        /** @type {{ value: { payload: import('@github/copilot-sdk').MessageOptions; timeoutMs: number } | null }} */
+        /** @type {{ value: { payload: import('@microsoft/copilot-sdk').MessageOptions; timeoutMs: number } | null }} */
         const capturedPayload = { value: null };
         /** @type {unknown} */
         let capturedAskAnswer = null;
@@ -16002,7 +16011,7 @@ describe('model-gateway foundation', () => {
             preset: 'openrouter',
             extraProfile: { supportsVision: true },
         });
-        /** @type {{ value: import('@github/copilot-sdk').MessageOptions | null }} */
+        /** @type {{ value: import('@microsoft/copilot-sdk').MessageOptions | null }} */
         const capturedPayload = { value: null };
         const baseDeps = {
             readConfiguredByokState: () => fixture.state,

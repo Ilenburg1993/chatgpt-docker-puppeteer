@@ -1,6 +1,6 @@
 // @ts-check
 import picomatch from 'picomatch';
-import { normalizeGlobPath } from './service.js';
+import { normalizeGlobPath } from '../index.js';
 
 /**
  * @param {string} pattern

@@ -33,7 +33,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-/** @typedef {import('@github/copilot-sdk').Tool} SdkTool */
+/** @typedef {import('@microsoft/copilot-sdk').Tool} SdkTool */
 
 // ─── helpers ───────────────────────────────────────────────────────────────
 

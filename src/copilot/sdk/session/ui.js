@@ -13,7 +13,7 @@ import { log as appLog } from '../logger.js';
 import { emitSdkOperationMetric } from '../telemetry/operation-metrics.js';
 
 /**
- * @typedef {import('@github/copilot-sdk').CopilotSession} CopilotSession
+ * @typedef {import('@microsoft/copilot-sdk').CopilotSession} CopilotSession
  *
  * @typedef {import('../types.js').SessionCapabilities} SessionCapabilities
  *

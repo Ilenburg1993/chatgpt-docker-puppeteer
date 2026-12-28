@@ -23,7 +23,7 @@ const mocks = vi.hoisted(() => ({
     },
 }));
 
-vi.mock('@github/copilot-sdk', () => ({
+vi.mock('@microsoft/copilot-sdk', () => ({
     SYSTEM_MESSAGE_SECTIONS: mocks.SYSTEM_MESSAGE_SECTIONS,
     SYSTEM_PROMPT_SECTIONS: mocks.SYSTEM_MESSAGE_SECTIONS,
 }));

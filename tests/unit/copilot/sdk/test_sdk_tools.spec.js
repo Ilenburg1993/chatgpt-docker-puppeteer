@@ -15,7 +15,7 @@ vi.mock('#copilot/observability/logger', () => ({
 }));
 
 // Mock defineTool do SDK — retorna o config recebido para inspeção
-vi.mock('@github/copilot-sdk', () => ({
+vi.mock('@microsoft/copilot-sdk', () => ({
     BuiltInTools: { Isolated: ['read_file'] },
     ToolSet: class ToolSet {},
     convertMcpCallToolResult: vi.fn((value) => ({

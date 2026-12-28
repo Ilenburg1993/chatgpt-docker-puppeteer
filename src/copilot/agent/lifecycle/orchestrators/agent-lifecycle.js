@@ -83,13 +83,16 @@ async function resolveConversationStoreLazy() {
  * @param {LifecycleHost} host
  * @returns {Promise<{ session: CopilotSession; isResumed: boolean }>}
  */
-export async function initSession(ctx, client, host) {
+export async function initSession(ctx, client, host, requiredSessionId = '') {
     await ensureAgentSdkClientStarted(client);
     const { tools } = await buildSessionTools(ctx);
     const { busHooks } = buildSessionHooks(ctx, host);
     const options = buildSessionOptions(ctx, host, { tools, busHooks });
 
-    const { session, isResumed, model, reasoningEffort } = await initOrResumeSession(client, options);
+    const { session, isResumed, model, reasoningEffort } = await initOrResumeSession(
+        client,
+        requiredSessionId ? { ...options, requiredSessionId } : options,
+    );
 
     ctx.setModel(model);
     if (reasoningEffort !== undefined) {
@@ -606,6 +609,9 @@ export async function agentTryReconnect(ctx, host, originalError, opts = {}) {
         log('INFO', '[AlwaysAlive] Reconexão ignorada: processo em shutdown.');
         return false;
     }
+    const reattach = originalError.message === 'MODEL_GATEWAY_SAME_SESSION_ROUTE_REATTACH';
+    const requiredSessionId = reattach ? ctx.getSessionSnapshot()?.sessionId : '';
+    if (reattach && !requiredSessionId) throw new Error('SAME_SESSION_ROUTE_REATTACH_SESSION_MISSING');
     ctx.setReconnectState(true);
     try {
         return await tryReconnect(
@@ -614,7 +620,7 @@ export async function agentTryReconnect(ctx, host, originalError, opts = {}) {
             ctx.getRuntimeStatus(),
             {
                 emit: (event, payload) => host.emit(event, payload),
-                initSession: (client) => initSession(ctx, client, host),
+                initSession: (client) => initSession(ctx, client, host, requiredSessionId),
                 dialogLoop: ctx.getDialogLoopManagerSnapshot(),
                 clearSessionEventUnsubs: () => {
                     const sessionEventUnsubscribers = ctx.getSessionEventUnsubscribersSnapshot();

@@ -12,7 +12,7 @@ import { modelGatewayReadTools, modelGatewayWriteTools } from '../../../../src/c
 /**
  * @param {string} name
  * @param {{ skipPermission?: boolean; parameters?: Record<string, unknown> }} [options]
- * @returns {import('@github/copilot-sdk').Tool}
+ * @returns {import('@microsoft/copilot-sdk').Tool}
  */
 function makeTool(name, options = {}) {
     return /** @type {any} */ ({

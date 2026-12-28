@@ -91,9 +91,19 @@ function buildCompactLiveReadinessResult(parsed, execution) {
     const runtimeSelector = asRecord(selection['runtimeSelectorPlan']);
     const terminalSelector = asRecord(selection['terminalLiveRuntimeSelectorPlan']);
     const sqlite = asRecord(parsed['sqlite']);
+    const schemas = asRecord(asRecord(parsed['terminal'])['schemas']);
     return {
         schema: String(parsed['schema'] ?? 'model-gateway-live-readiness'),
         ok: parsed['ok'] === true,
+        terminal: {
+            authentication: 'not-probed',
+            namespace: 'not-probed',
+            provider: 'not-probed',
+            schemas: {
+                ok: typeof schemas['ok'] === 'boolean' ? schemas['ok'] : null,
+                count: finiteNumber(schemas['count']),
+            },
+        },
         snapshotId: typeof parsed['snapshotId'] === 'string' ? parsed['snapshotId'] : null,
         generatedAt: typeof parsed['generatedAt'] === 'string' ? parsed['generatedAt'] : null,
         checks: {
@@ -175,6 +185,7 @@ function renderCompactLiveReadinessText(structured) {
         .slice(0, 6);
     return [
         `LLM-B readiness ${structured['ok'] === true ? 'READY' : 'BLOCKED'}`,
+        `scope=catalog+schemas live=not-probed`,
         `checks=${String(checks['passed'] ?? 0)}/${String(checks['total'] ?? 0)}`,
         `proof=${redaction['proofReused'] === true ? 'reused' : 'fresh'}`,
         `terminalRoutes=${String(terminal['selected'] ?? 0)}/${String((terminal['profiles'] ?? []).length || 0)}`,

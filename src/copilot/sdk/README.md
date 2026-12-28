@@ -2,7 +2,7 @@
 
 ## 🎯 Missão da camada
 
-`src/copilot/sdk` é a **fronteira canônica** entre o runtime local e o `@github/copilot-sdk`.
+`src/copilot/sdk` é a **fronteira canônica** entre o runtime local e o `@microsoft/copilot-sdk`.
 
 Aqui ficam as capacidades vanilla do SDK (session, rpc, tools, models, telemetry) com semântica
 estável, tipagem consistente e aliases explícitos.
@@ -142,8 +142,8 @@ Importações proibidas por design:
   `session.name`, permissões nativas (`setApproveAll`, `resetSessionApprovals`), `mcp.config`,
   `skills.discover/config`, `sessions.fork`, `mcp.oauth.login`, `history.truncate` e
   `usage.getMetrics`.
-- Baseline atual do repositório: `@github/copilot-sdk@1.0.34` instalado via lockfile. Novas mudanças
-  devem validar o contrato 1.0.x real antes de preservar compatibilidade histórica por inércia.
+- Baseline atual do repositório: `@microsoft/copilot-sdk@2.0.16` instalado via lockfile. Novas mudanças
+  devem validar o contrato 2.x real antes de preservar compatibilidade histórica por inércia.
 - Billing/usage corrente: o wrapper trata `assistant.usage`, tokens, `copilotUsage.totalNanoAiu` e
   os eventos `session.usage_checkpoint`/`session_limits_*` como sinais canônicos.
   `sessionLimits.maxAiCredits` é suportado por `SessionConfigBuilder.sessionLimits()` e pode ser

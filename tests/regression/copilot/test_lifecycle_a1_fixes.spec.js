@@ -15,7 +15,7 @@ const { mockLog, mockCreateSession, mockResumeSession, mockApproveAll } = vi.hoi
     mockCreateSession: vi.fn(),
     mockResumeSession: vi.fn(),
     mockApproveAll: vi.fn(
-        async () => /** @type {import('@github/copilot-sdk').PermissionRequestResult} */ ({ kind: 'approve-once' }),
+        async () => /** @type {import('@microsoft/copilot-sdk').PermissionRequestResult} */ ({ kind: 'approve-once' }),
     ),
 }));
 
@@ -33,7 +33,7 @@ vi.mock('../../../src/core/error-handlers.js', () => ({
 }));
 
 // ─── Mock: SDK ─────────────────────────────────────────────────────────────
-vi.mock('@github/copilot-sdk', () => ({
+vi.mock('@microsoft/copilot-sdk', () => ({
     CopilotClient: vi.fn(),
     approveAll: mockApproveAll,
     defineTool: vi.fn(),
@@ -53,8 +53,8 @@ vi.mock('@github/copilot-sdk', () => ({
 
 import { createSession, resumeSession } from '../../../src/copilot/sdk/session/lifecycle.js';
 
-/** @typedef {import('@github/copilot-sdk').SessionConfig} SessionConfig */
-/** @typedef {import('@github/copilot-sdk').ResumeSessionConfig} ResumeSessionConfig */
+/** @typedef {import('@microsoft/copilot-sdk').CreateSessionOptions} SessionConfig */
+/** @typedef {import('@microsoft/copilot-sdk').ResumeSessionOptions} ResumeSessionConfig */
 
 // ─── Helper: fake client ───────────────────────────────────────────────────
 
@@ -110,9 +110,9 @@ describe('Fase A1 — Regressão lifecycle.js', () => {
 
             // Propriedades diretas (não via cfg['key'])
             expect(config.model).toBe('gpt-4.1');
-            expect(config.streaming).toBe(false);
+            expect(config.events?.streaming).toBe(false);
             expect(config.workingDirectory).toBe('/tmp/test');
-            expect(config.onPermissionRequest).toBeDefined();
+            expect(config.permissions?.onRequest).toBeDefined();
         });
 
         it('resumeSession passa config sem campos de create (model, workingDirectory)', async () => {
@@ -124,8 +124,8 @@ describe('Fase A1 — Regressão lifecycle.js', () => {
             expect(mockResumeSession).toHaveBeenCalledOnce();
             const config = lastResumeConfig();
 
-            expect(config.streaming).toBe(true);
-            expect(config.onPermissionRequest).toBeDefined();
+            expect(config.events?.streaming).toBe(true);
+            expect(config.permissions?.onRequest).toBeDefined();
             // Campos de create NÃO devem estar presentes
             expect(config.model).toBeUndefined();
             expect(config.workingDirectory).toBeUndefined();
@@ -153,8 +153,8 @@ describe('Fase A1 — Regressão lifecycle.js', () => {
             });
 
             const config = lastCreateConfig();
-            expect(config.mcpServers).toEqual(mcpServers);
-            expect(config.customAgents).toEqual(customAgents);
+            expect(config.mcp?.servers).toEqual(mcpServers);
+            expect(config.agents?.definitions).toEqual(customAgents);
         });
     });
 
@@ -175,7 +175,7 @@ describe('Fase A1 — Regressão lifecycle.js', () => {
             expect(warnCalls).toHaveLength(0);
 
             const config = lastCreateConfig();
-            expect(config.reasoningEffort).toBe('high');
+            expect(config.inference?.reasoningEffort).toBe('high');
         });
 
         it('xhigh (válido no SDK) não emite WARN de reasoningEffort', async () => {
@@ -210,7 +210,7 @@ describe('Fase A1 — Regressão lifecycle.js', () => {
 
             // Valor ainda é passado (SDK pode ter razões para aceitar)
             const config = lastCreateConfig();
-            expect(config.reasoningEffort).toBe('maximum');
+            expect(config.inference?.reasoningEffort).toBe('maximum');
         });
     });
 
@@ -224,8 +224,8 @@ describe('Fase A1 — Regressão lifecycle.js', () => {
             });
 
             const config = lastCreateConfig();
-            expect(config.infiniteSessions).toBeDefined();
-            const infiniteSessions = config.infiniteSessions;
+            expect(config.state?.infiniteSessions).toBeDefined();
+            const infiniteSessions = config.state?.infiniteSessions;
             if (!infiniteSessions) throw new Error('infiniteSessions não foi propagado');
             expect(infiniteSessions.enabled).toBe(true);
             // BUG-10: era 0.75. Agora deve ser 0.8 (INFINITE_SESSION_DEFAULTS)
@@ -242,7 +242,7 @@ describe('Fase A1 — Regressão lifecycle.js', () => {
             });
 
             const config = lastCreateConfig();
-            expect(config.infiniteSessions?.backgroundCompactionThreshold).toBe(0.9);
+            expect(config.state?.infiniteSessions?.backgroundCompactionThreshold).toBe(0.9);
         });
 
         it('bufferExhaustionThreshold é incluído quando explícito', async () => {
@@ -255,7 +255,7 @@ describe('Fase A1 — Regressão lifecycle.js', () => {
             });
 
             const config = lastCreateConfig();
-            expect(config.infiniteSessions?.bufferExhaustionThreshold).toBe(0.95);
+            expect(config.state?.infiniteSessions?.bufferExhaustionThreshold).toBe(0.95);
         });
 
         it('infiniteSessions NÃO é incluído quando não fornecido', async () => {
@@ -263,7 +263,7 @@ describe('Fase A1 — Regressão lifecycle.js', () => {
             await createSession(client, { model: 'gpt-4.1' });
 
             const config = lastCreateConfig();
-            expect(config.infiniteSessions).toBeUndefined();
+            expect(config.state?.infiniteSessions).toBeUndefined();
         });
     });
 });
@@ -377,13 +377,13 @@ describe('Fase A3 — boot-wiring lifecycle + SessionConfig fields', () => {
     describe('A3: novos campos SessionConfig passados ao SDK', () => {
         /** @type {[string, string][]} */
         const newFields = [
-            ['availableTools', 'availableTools'],
-            ['excludedTools', 'excludedTools'],
+            ['availableTools', 'tools.availableTools'],
+            ['excludedTools', 'tools.excludedTools'],
             ['configDir', 'configDirectory'],
-            ['onEvent', 'onEvent'],
-            ['agent', 'agent'],
-            ['skillDirectories', 'skillDirectories'],
-            ['disabledSkills', 'disabledSkills'],
+            ['onEvent', 'events.onEvent'],
+            ['agent', 'agents.selected'],
+            ['skillDirectories', 'skills.directories'],
+            ['disabledSkills', 'skills.disabledSkills'],
         ];
 
         for (const [inputField, sdkField] of newFields) {
@@ -397,7 +397,15 @@ describe('Fase A3 — boot-wiring lifecycle + SessionConfig fields', () => {
                 });
 
                 const config = lastCreateConfig();
-                expect(/** @type {Record<string, unknown>} */ (config)[sdkField]).toBe(testValue);
+                expect(
+                    sdkField
+                        .split('.')
+                        .reduce(
+                            /** @param {unknown} value */ (value, key) =>
+                                value && typeof value === 'object' ? Reflect.get(value, key) : undefined,
+                            /** @type {unknown} */ (config),
+                        ),
+                ).toBe(testValue);
             });
 
             it(`campo SDK '${sdkField}' ausente NÃO aparece na config`, async () => {
@@ -408,7 +416,15 @@ describe('Fase A3 — boot-wiring lifecycle + SessionConfig fields', () => {
                 });
 
                 const config = lastCreateConfig();
-                expect(/** @type {Record<string, unknown>} */ (config)[sdkField]).toBeUndefined();
+                expect(
+                    sdkField
+                        .split('.')
+                        .reduce(
+                            /** @param {unknown} value */ (value, key) =>
+                                value && typeof value === 'object' ? Reflect.get(value, key) : undefined,
+                            /** @type {unknown} */ (config),
+                        ),
+                ).toBeUndefined();
             });
         }
     });

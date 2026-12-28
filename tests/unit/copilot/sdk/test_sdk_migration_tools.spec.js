@@ -2,7 +2,7 @@
  * @file Faixa 18 — Testes de migração defineTool → createTool
  *
  *   Valida que todos os consumidores de tools usam `createTool` do SDK wrapper e que nenhum importa `defineTool`
- *   diretamente de `@github/copilot-sdk`.
+ *   diretamente de `@microsoft/copilot-sdk`.
  */
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -34,14 +34,14 @@ const FACTORY_CONSUMERS = ['bridges/mcp-tool-bridge.js'];
 // 1. Verificação estática de imports (sem execução de módulo)
 // ---------------------------------------------------------------------------
 describe('F18 — Migração defineTool → createTool (estática)', () => {
-    describe('Nenhum consumidor importa defineTool de @github/copilot-sdk', () => {
+    describe('Nenhum consumidor importa defineTool de @microsoft/copilot-sdk', () => {
         for (const file of [...SDK_DIRECT_CONSUMERS, ...FACTORY_CONSUMERS]) {
-            it(`${file} NÃO importa defineTool de @github/copilot-sdk`, () => {
+            it(`${file} NÃO importa defineTool de @microsoft/copilot-sdk`, () => {
                 const src = readSource(file);
                 // Aceita menções em comentários/JSDoc; proíbe import real
                 const importLines = src
                     .split('\n')
-                    .filter((line) => /import\s.*defineTool/.test(line) && /@github\/copilot-sdk/.test(line));
+                    .filter((line) => /import\s.*defineTool/.test(line) && /@microsoft\/copilot-sdk/.test(line));
                 expect(importLines, `Import proibido encontrado em ${file}`).toHaveLength(0);
             });
         }
@@ -122,11 +122,11 @@ describe('F18 — Migração defineTool → createTool (estática)', () => {
 // 2. Verificação de que sdk/tools.js é o ponto canônico
 // ---------------------------------------------------------------------------
 describe('F18 — SDK tools/core.js permanece o wrapper canônico', () => {
-    it('sdk/tools/core.js importa defineTool de @github/copilot-sdk', () => {
+    it('sdk/tools/core.js importa defineTool de @microsoft/copilot-sdk', () => {
         const src = readSource('sdk/tools/core.js');
         const hasImport = src
             .split('\n')
-            .some((line) => /import\s.*defineTool/.test(line) && /@github\/copilot-sdk/.test(line));
+            .some((line) => /import\s.*defineTool/.test(line) && /@microsoft\/copilot-sdk/.test(line));
         expect(hasImport).toBe(true);
     });
 

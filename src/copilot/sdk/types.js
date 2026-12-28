@@ -2,11 +2,11 @@
 /**
  * src/copilot/sdk/types.js
  *
- * SSOT (Single Source of Truth) para todos os tipos do `@github/copilot-sdk` neste projeto.
+ * SSOT (Single Source of Truth) para todos os tipos do `@microsoft/copilot-sdk` neste projeto.
  *
  * **Regras:**
  *
- * - Tipos públicos exportados pela raiz do SDK são importados via `@typedef {import('@github/copilot-sdk').TypeName}`.
+ * - Tipos públicos exportados pela raiz do SDK são importados via `@typedef {import('@microsoft/copilot-sdk').TypeName}`.
  * - Tipos internos do SDK (presentes em `dist/types.d.ts`, mas não re-exportados na raiz) e tipos locais/projeto são
  *   definidos aqui e documentados como tal.
  * - Não contém runtime — apenas barrel de tipos para JSDoc.
@@ -23,7 +23,7 @@
  * `getStatus()`, `getAuthStatus()`, `listModels()`, `getLastSessionId()`, `listSessions()`, `getSessionMetadata()`,
  * `deleteSession()`, `getForegroundSessionId()`, `setForegroundSessionId()` e `onLifecycle()` (lifecycle).
  *
- * @typedef {import('@github/copilot-sdk').CopilotClient} CopilotClient
+ * @typedef {import('@microsoft/copilot-sdk').CopilotClient} CopilotClient
  */
 
 /**
@@ -31,14 +31,24 @@
  * `workingDirectory`, `baseDirectory`, `mode`, `env`, `gitHubToken`, `useLoggedInUser`, `onListModels`, `telemetry`,
  * `onGetTraceContext`, `sessionFs`, `sessionIdleTimeoutSeconds`.
  *
- * @typedef {import('@github/copilot-sdk').CopilotClientOptions} CopilotClientOptions
+ * @typedef {import('@microsoft/copilot-sdk').CopilotClientOptions} Client
+ * @typedef {Client & {
+ * connection?: Client['runtime'], baseDirectory?:string, sessionIdleTimeoutSeconds?:number,
+ * workingDirectory?:string, env?: NodeJS.ProcessEnv,
+ * logLevel?: NonNullable<Client['observability']>['logLevel'],
+ * telemetry?: NonNullable<Client['observability']>['telemetry'],
+ * onGetTraceContext?: NonNullable<Client['observability']>['onGetTraceContext'],
+ * gitHubToken?: NonNullable<Client['github']>['token'],
+ * useLoggedInUser?: NonNullable<Client['github']>['useLoggedInUser'],
+ * onListModels?: NonNullable<Client['models']>['onListModels']
+ * }} CopilotClientOptions
  */
 
 /**
  * Sessão ativa do SDK. Expõe: `sendAndWait()`, `on()`, `abort()`, `setModel()` ou `switchModel()`, `rpc`, `sessionId`,
  * `workingDirectory`.
  *
- * @typedef {import('@github/copilot-sdk').CopilotSession} CopilotSession
+ * @typedef {import('@microsoft/copilot-sdk').CopilotSession} CopilotSession
  */
 
 /**
@@ -49,7 +59,61 @@
  * `includeSubAgentStreamingEvents?`, `mcpServers?`, `customAgents?`, `defaultAgent?`, `agent?`, `skillDirectories?`,
  * `disabledSkills?`, `infiniteSessions?`, `sessionLimits?`, `gitHubToken?`, `onEvent?` e `createSessionFsProvider?`.
  *
- * @typedef {import('@github/copilot-sdk').SessionConfig} SessionConfig
+ * @typedef {import('@microsoft/copilot-sdk').CreateSessionOptions} Create
+ * @typedef {Pick<Create, 'name'|'sessionId'|'model'|'clientName'|'workingDirectory'|'enableConfigDiscovery'|'configDirectory'|'systemMessage'> & {
+ * provider?: import('./session/provider.js').ProviderConfig,
+ * reasoningEffort?: NonNullable<Create['inference']>['reasoningEffort'],
+ * reasoningSummary?: NonNullable<Create['inference']>['reasoningSummary'],
+ * contextTier?: NonNullable<Create['inference']>['contextTier'],
+ * modelCapabilities?: NonNullable<Create['inference']>['capabilities'],
+ * onPermissionRequest?: NonNullable<Create['permissions']>['onRequest'],
+ * onUserInputRequest?: NonNullable<Create['interaction']>['onUserInputRequest'],
+ * onElicitationRequest?: NonNullable<Create['interaction']>['onElicitationRequest'],
+ * commands?: NonNullable<Create['interaction']>['commands'],
+ * hooks?: NonNullable<Create['hooks']>['handlers'],
+ * customAgents?: NonNullable<Create['agents']>['definitions'],
+ * defaultAgent?: NonNullable<Create['agents']>['default'],
+ * agent?: NonNullable<Create['agents']>['selected'],
+ * onEvent?: NonNullable<Create['events']>['onEvent'],
+ * streaming?: NonNullable<Create['events']>['streaming'],
+ * includeSubAgentStreamingEvents?: NonNullable<Create['events']>['includeSubAgentStreamingEvents'],
+ * skillDirectories?: NonNullable<Create['skills']>['directories'],
+ * disabledSkills?: NonNullable<Create['skills']>['disabledSkills'],
+ * mcpServers?: NonNullable<Create['mcp']>['servers'],
+ * createSessionFsProvider?: NonNullable<Create['state']>['createSessionFsProvider'],
+ * infiniteSessions?: NonNullable<Create['state']>['infiniteSessions'],
+ * gitHubToken?: NonNullable<Create['github']>['token'],
+ * tools?: NonNullable<Create['tools']>['definitions'],
+ * availableTools?: NonNullable<Create['tools']>['availableTools'],
+ * excludedTools?: NonNullable<Create['tools']>['excludedTools'],
+ * sessionLimits?: NonNullable<Create['execution']>['limits'],
+ * canvases?: NonNullable<Create['canvases']>['definitions'],
+ * largeOutput?: NonNullable<Create['tools']>['largeOutput'],
+ * enableSessionTelemetry?: NonNullable<Create['github']>['telemetryEnabled'],
+ * requestCanvasRenderer?: NonNullable<Create['canvases']>['requestRenderer'],
+ * requestExtensions?: NonNullable<Create['extensions']>['enabled'],
+ * extensionSdkPath?: NonNullable<Create['extensions']>['sdkPath'],
+ * pluginDirectories?: NonNullable<Create['plugins']>['directories'],
+ * instructionDirectories?: NonNullable<Create['instructions']>['directories'],
+ * enableOnDemandInstructionDiscovery?: NonNullable<Create['instructions']>['onDemandDiscovery'],
+ * mcpOAuthTokenStorage?: NonNullable<Create['mcp']>['oauthTokenStorage'],
+ * skipEmbeddingRetrieval?: NonNullable<Create['state']>['skipEmbeddingRetrieval'],
+ * organizationCustomInstructions?: NonNullable<Create['instructions']>['organizationText'],
+ * enableFileHooks?: NonNullable<Create['hooks']>['enableRepositoryHooks'],
+ * enableHostGitOperations?: NonNullable<Create['git']>['enableHostGitOperations'],
+ * enableSessionStore?: NonNullable<Create['state']>['enableCrossSessionStore'],
+ * enableSkills?: NonNullable<Create['skills']>['enabled'],
+ * embeddingCacheStorage?: NonNullable<Create['state']>['embeddingCacheStorage'],
+ * extensionInfo?: NonNullable<Create['extensions']>['identity'],
+ * customAgentsLocalOnly?: NonNullable<Create['agents']>['localDiscoveryOnly'],
+ * skipCustomInstructions?: NonNullable<Create['instructions']>['skipCustomInstructions'],
+ * coauthorEnabled?: NonNullable<Create['git']>['coauthorEnabled'],
+ * manageScheduleEnabled?: NonNullable<Create['tools']>['manageScheduleEnabled'],
+ * onExitPlanModeRequest?: NonNullable<Create['interaction']>['onExitPlanModeRequest'],
+ * onAutoModeSwitchRequest?: NonNullable<Create['interaction']>['onAutoModeSwitchRequest'],
+ * enableMcpApps?: NonNullable<Create['mcp']>['enableApps'],
+ * openCanvases?: NonNullable<import('@microsoft/copilot-sdk').ResumeSessionOptions['canvases']>['open']
+ * }} SessionConfig
  */
 
 /**
@@ -60,14 +124,14 @@
  * `disabledSkills?`, `infiniteSessions?`, `gitHubToken?`, `onEvent?`, `createSessionFsProvider?`,
  * `suppressResumeEvent?` e `continuePendingWork?`.
  *
- * @typedef {import('@github/copilot-sdk').ResumeSessionConfig} ResumeSessionConfig
+ * @typedef {Omit<SessionConfig,'sessionId'> & Pick<import('@microsoft/copilot-sdk').ResumeSessionOptions,'suppressResumeEvent'|'continuePendingWork'>} ResumeSessionConfig
  */
 
 /**
  * Limites de usage por sessão. No billing usage-based atual, `maxAiCredits` define um soft cap para a janela contábil
  * vigente; o runtime pode concluir a chamada de modelo corrente antes de bloquear a próxima.
  *
- * @typedef {import('@github/copilot-sdk').SessionLimitsConfig} SessionLimitsConfig
+ * @typedef {import('@microsoft/copilot-sdk').SessionLimitsConfig} SessionLimitsConfig
  */
 
 /**
@@ -75,7 +139,7 @@
  * (file, directory, selection, blob), `mode?` ("enqueue" | "immediate") e `requestHeaders?` para headers por turno. A
  * borda runtime canônica valida esse objeto via `normalizeMessageOptions()` antes de chamar o SDK.
  *
- * @typedef {import('@github/copilot-sdk').MessageOptions} MessageOptions
+ * @typedef {import('@microsoft/copilot-sdk').MessageOptions} MessageOptions
  */
 
 /**
@@ -95,7 +159,7 @@
 /**
  * Overrides granulares das capabilities de modelo em `SessionConfig.modelCapabilities`.
  *
- * @typedef {import('@github/copilot-sdk').ModelCapabilitiesOverride} ModelCapabilitiesOverride
+ * @typedef {import('@microsoft/copilot-sdk').ModelCapabilitiesOverride} ModelCapabilitiesOverride
  */
 
 // ─── Tools ────────────────────────────────────────────────────────────────────
@@ -106,7 +170,7 @@
  * `skipPermission?` (bool — pula prompt de permissão).
  *
  * @template [TArgs=unknown] Default is `unknown`
- * @typedef {import('@github/copilot-sdk').Tool<TArgs>} Tool
+ * @typedef {import('@microsoft/copilot-sdk').Tool<TArgs>} Tool
  */
 
 /**
@@ -129,7 +193,7 @@
  * Handler de execução de tool. Recebe `(args: TArgs, invocation: ToolInvocation)`.
  *
  * @template [TArgs=unknown] Default is `unknown`
- * @typedef {import('@github/copilot-sdk').ToolHandler<TArgs>} ToolHandler
+ * @typedef {import('@microsoft/copilot-sdk').ToolHandler<TArgs>} ToolHandler
  */
 
 /**
@@ -143,14 +207,14 @@
  * Contexto de invocação de tool. Campos: `sessionId`, `toolCallId`, `toolName`, `arguments`, `traceparent?` (W3C trace
  * — do span execute_tool do CLI), `tracestate?` (W3C trace).
  *
- * @typedef {import('@github/copilot-sdk').ToolInvocation} ToolInvocation
+ * @typedef {import('@microsoft/copilot-sdk').ToolInvocation} ToolInvocation
  */
 
 /**
  * Resultado de tool como objeto estruturado. Campos: `textResultForLlm` (texto para o LLM), `binaryResultsForLlm?`
  * (array de `ToolBinaryResult`), `resultType` (`ToolResultType`), `error?`, `sessionLog?`, `toolTelemetry?`.
  *
- * @typedef {import('@github/copilot-sdk').ToolResultObject} ToolResultObject
+ * @typedef {import('@microsoft/copilot-sdk').ToolResultObject} ToolResultObject
  */
 
 /**
@@ -201,7 +265,7 @@
  * `toJSONSchema()` e propriedade `_output` para inferência.
  *
  * @template [T=unknown] Default is `unknown`
- * @typedef {import('@github/copilot-sdk').ZodSchema<T>} ZodSchema
+ * @typedef {import('@microsoft/copilot-sdk').ZodSchema<T>} ZodSchema
  */
 
 /**
@@ -259,15 +323,15 @@
  * (`"shell"` | `"write"` | `"mcp"` | `"read"` | `"url"` | `"custom-tool"` | `"memory"` | `"hook"`). Campos adicionais
  * variam por kind.
  *
- * @typedef {import('@github/copilot-sdk').PermissionRequest} PermissionRequest
+ * @typedef {import('@microsoft/copilot-sdk').PermissionRequest} PermissionRequest
  */
 
 /**
- * Resultado da decisão de permissão. No `@github/copilot-sdk@0.3.0`, essa union usa `approve-once`,
+ * Resultado da decisão de permissão. No `@microsoft/copilot-sdk@0.3.0`, essa union usa `approve-once`,
  * `approve-for-session`, `approve-for-location`, `reject`, `user-not-available` e `no-result`. Os nomes
  * `approved`/`denied-*` pertencem aos eventos `permission.completed`, não ao retorno do handler.
  *
- * @typedef {import('@github/copilot-sdk').PermissionRequestResult} PermissionRequestResult
+ * @typedef {import('@microsoft/copilot-sdk').PermissionRequestResult} PermissionRequestResult
  */
 
 /**
@@ -275,7 +339,7 @@
  * Promise<PermissionRequestResult> | PermissionRequestResult`. Disponível o helper runtime `approveAll` (em
  * `sdk/index.js`) para desenvolvimento/testes.
  *
- * @typedef {import('@github/copilot-sdk').PermissionHandler} PermissionHandler
+ * @typedef {import('@microsoft/copilot-sdk').PermissionHandler} PermissionHandler
  */
 
 /**
@@ -349,50 +413,50 @@
  * Contexto recebido por `onElicitationRequest`: `sessionId`, `message`, `requestedSchema?`, `mode?`,
  * `elicitationSource?`, `url?`.
  *
- * @typedef {import('@github/copilot-sdk').ElicitationContext} ElicitationContext
+ * @typedef {import('@microsoft/copilot-sdk').ElicitationContext} ElicitationContext
  */
 
 /**
  * Handler de elicitation: permite que o cliente atue como provider de formulários/URL estruturados para o SDK.
  *
- * @typedef {import('@github/copilot-sdk').ElicitationHandler} ElicitationHandler
+ * @typedef {import('@microsoft/copilot-sdk').ElicitationHandler} ElicitationHandler
  */
 
 /**
  * Valor primitivo aceito no conteúdo de uma resposta de elicitation.
  *
- * @typedef {import('@github/copilot-sdk').ElicitationFieldValue} ElicitationFieldValue
+ * @typedef {import('@microsoft/copilot-sdk').ElicitationFieldValue} ElicitationFieldValue
  */
 
 /**
  * Campo individual do schema JSON usado em elicitation.
  *
- * @typedef {import('@github/copilot-sdk').ElicitationSchemaField} ElicitationSchemaField
+ * @typedef {import('@microsoft/copilot-sdk').ElicitationSchemaField} ElicitationSchemaField
  */
 
 /**
  * Schema de formulário para elicitation. Formato MCP/SDK: `{ type: 'object', properties, required? }`.
  *
- * @typedef {import('@github/copilot-sdk').ElicitationSchema} ElicitationSchema
+ * @typedef {import('@microsoft/copilot-sdk').ElicitationSchema} ElicitationSchema
  */
 
 /**
  * Parâmetros da operação `session.ui.elicitation()`.
  *
- * @typedef {import('@github/copilot-sdk').ElicitationParams} ElicitationParams
+ * @typedef {import('@microsoft/copilot-sdk').ElicitationParams} ElicitationParams
  */
 
 /**
  * Resultado de `session.ui.elicitation()` ou de `onElicitationRequest`: `{ action: 'accept' | 'decline' | 'cancel',
  * content? }`.
  *
- * @typedef {import('@github/copilot-sdk').ElicitationResult} ElicitationResult
+ * @typedef {import('@microsoft/copilot-sdk').ElicitationResult} ElicitationResult
  */
 
 /**
  * Opções da conveniência `session.ui.input()`.
  *
- * @typedef {import('@github/copilot-sdk').UiInputOptions} UiInputOptions
+ * @typedef {import('@microsoft/copilot-sdk').UiInputOptions} UiInputOptions
  *
  * @typedef {UiInputOptions} InputOptions
  */
@@ -400,14 +464,14 @@
 /**
  * API de UI interativa exposta em `session.ui`: `elicitation()`, `confirm()`, `select()`, `input()`.
  *
- * @typedef {import('@github/copilot-sdk').SessionUiApi} SessionUiApi
+ * @typedef {import('@microsoft/copilot-sdk').SessionUiApi} SessionUiApi
  */
 
 /**
  * Capabilities da sessão. Atualmente cobre `ui.elicitation` e é atualizada automaticamente pelo SDK em eventos
  * `capabilities.changed`.
  *
- * @typedef {import('@github/copilot-sdk').SessionCapabilities} SessionCapabilities
+ * @typedef {import('@microsoft/copilot-sdk').SessionCapabilities} SessionCapabilities
  */
 
 // ─── Commands ────────────────────────────────────────────────────────────────
@@ -415,25 +479,25 @@
 /**
  * Contexto entregue ao handler de slash command do SDK.
  *
- * @typedef {import('@github/copilot-sdk').CommandContext} CommandContext
+ * @typedef {import('@microsoft/copilot-sdk').CommandContext} CommandContext
  */
 
 /**
  * Handler de slash command.
  *
- * @typedef {import('@github/copilot-sdk').CommandHandler} CommandHandler
+ * @typedef {import('@microsoft/copilot-sdk').CommandHandler} CommandHandler
  */
 
 /**
  * Definição de slash command registrada na sessão.
  *
- * @typedef {import('@github/copilot-sdk').CommandDefinition} CommandDefinition
+ * @typedef {import('@microsoft/copilot-sdk').CommandDefinition} CommandDefinition
  */
 
 /**
  * Configuração do default agent do SDK.
  *
- * @typedef {import('@github/copilot-sdk').DefaultAgentConfig} DefaultAgentConfig
+ * @typedef {import('@microsoft/copilot-sdk').DefaultAgentConfig} DefaultAgentConfig
  */
 
 // ─── System Message ───────────────────────────────────────────────────────────
@@ -443,28 +507,28 @@
  *
  * | `SystemMessageCustomizeConfig`).
  *
- * @typedef {import('@github/copilot-sdk').SystemMessageConfig} SystemMessageConfig
+ * @typedef {import('@microsoft/copilot-sdk').SystemMessageConfig} SystemMessageConfig
  */
 
 /**
  * System message em modo **append** (padrão). Adiciona `content?` após as seções gerenciadas pelo SDK. Campo `mode?:
  * "append"`.
  *
- * @typedef {import('@github/copilot-sdk').SystemMessageAppendConfig} SystemMessageAppendConfig
+ * @typedef {import('@microsoft/copilot-sdk').SystemMessageAppendConfig} SystemMessageAppendConfig
  */
 
 /**
  * System message em modo **replace**. Substitui todo o prompt — remove guardrails de segurança. Campos: `mode:
  * "replace"`, `content: string`.
  *
- * @typedef {import('@github/copilot-sdk').SystemMessageReplaceConfig} SystemMessageReplaceConfig
+ * @typedef {import('@microsoft/copilot-sdk').SystemMessageReplaceConfig} SystemMessageReplaceConfig
  */
 
 /**
  * System message em modo **customize**. Override por seção — mais seguro e preciso. Campos: `mode: "customize"`,
  * `sections?: Partial<Record<SystemMessageSection, SectionOverride>>`, `content?` (appended após todas as seções).
  *
- * @typedef {import('@github/copilot-sdk').SystemMessageCustomizeConfig} SystemMessageCustomizeConfig
+ * @typedef {import('@microsoft/copilot-sdk').SystemMessageCustomizeConfig} SystemMessageCustomizeConfig
  */
 
 /**
@@ -472,7 +536,7 @@
  * `"code_change_rules"` | `"guidelines"` | `"safety"` | `"tool_instructions"` | `"custom_instructions"` |
  * `"last_instructions"`.
  *
- * @typedef {import('@github/copilot-sdk').SystemMessageSection} SystemMessageSection
+ * @typedef {import('@microsoft/copilot-sdk').SystemMessageSection} SystemMessageSection
  *
  * @typedef {SystemMessageSection} SystemPromptSection
  */
@@ -480,19 +544,19 @@
 /**
  * Override de uma seção específica do system prompt. Campos: `action` (`SectionOverrideAction`), `content?` (string).
  *
- * @typedef {import('@github/copilot-sdk').SectionOverride} SectionOverride
+ * @typedef {import('@microsoft/copilot-sdk').SectionOverride} SectionOverride
  */
 
 /**
  * Ação de override de seção. Valores: `"replace"` | `"remove"` | `"append"` | `"prepend"` | `SectionTransformFn`.
  *
- * @typedef {import('@github/copilot-sdk').SectionOverrideAction} SectionOverrideAction
+ * @typedef {import('@microsoft/copilot-sdk').SectionOverrideAction} SectionOverrideAction
  */
 
 /**
  * Função de transformação de seção: `(currentContent: string) => string | Promise<string>`.
  *
- * @typedef {import('@github/copilot-sdk').SectionTransformFn} SectionTransformFn
+ * @typedef {import('@microsoft/copilot-sdk').SectionTransformFn} SectionTransformFn
  */
 
 // ─── Hooks ────────────────────────────────────────────────────────────────────
@@ -769,41 +833,41 @@
 /**
  * Evento genérico da sessão SDK (union discriminada pelo campo `type`). Inclui 70+ tipos de eventos: session.start,
  * session.end, tool.execute, model.call, compaction, etc. Gerado automaticamente em
- * `@github/copilot-sdk/dist/generated/session-events.d.ts`.
+ * `@microsoft/copilot-sdk/dist/generated/session-events.d.ts`.
  *
- * @typedef {import('@github/copilot-sdk').SessionEvent} SessionEvent
+ * @typedef {import('@microsoft/copilot-sdk').SessionEvent} SessionEvent
  */
 
 /**
  * Tipo de evento da sessão SDK (string literal union derivada de `SessionEvent["type"]`).
  *
- * @typedef {import('@github/copilot-sdk').SessionEventType} SessionEventType
+ * @typedef {import('@microsoft/copilot-sdk').SessionEventType} SessionEventType
  */
 
 /**
  * Extrai o payload tipado para um tipo de evento específico via `Extract<SessionEvent, {type: T}>`.
  *
- * @template {import('@github/copilot-sdk').SessionEventType} T
- * @typedef {import('@github/copilot-sdk').SessionEventPayload<T>} SessionEventPayload
+ * @template {import('@microsoft/copilot-sdk').SessionEventType} T
+ * @typedef {import('@microsoft/copilot-sdk').SessionEventPayload<T>} SessionEventPayload
  */
 
 /**
  * Handler tipado para um tipo de evento específico. Assinatura: `(event: SessionEventPayload<T>) => void`.
  *
- * @template {import('@github/copilot-sdk').SessionEventType} T
- * @typedef {import('@github/copilot-sdk').TypedSessionEventHandler<T>} TypedSessionEventHandler
+ * @template {import('@microsoft/copilot-sdk').SessionEventType} T
+ * @typedef {import('@microsoft/copilot-sdk').TypedSessionEventHandler<T>} TypedSessionEventHandler
  */
 
 /**
  * Handler genérico para qualquer evento de sessão. Assinatura: `(event: SessionEvent) => void`.
  *
- * @typedef {import('@github/copilot-sdk').SessionEventHandler} SessionEventHandler
+ * @typedef {import('@microsoft/copilot-sdk').SessionEventHandler} SessionEventHandler
  */
 
 /**
  * Evento de mensagem do assistente. Contém conteúdo e metadata da resposta do modelo.
  *
- * @typedef {import('@github/copilot-sdk').AssistantMessageEvent} AssistantMessageEvent
+ * @typedef {import('@microsoft/copilot-sdk').AssistantMessageEvent} AssistantMessageEvent
  */
 
 // ─── Session Lifecycle ────────────────────────────────────────────────────────
@@ -812,28 +876,28 @@
  * Tipo de evento de lifecycle de sessão emitido pelo `CopilotClient` (não pela sessão). Valores: `"session.created"` |
  * `"session.deleted"` | `"session.updated"` | `"session.foreground"` | `"session.background"`.
  *
- * @typedef {import('@github/copilot-sdk').SessionLifecycleEventType} SessionLifecycleEventType
+ * @typedef {import('@microsoft/copilot-sdk').SessionLifecycleEventType} SessionLifecycleEventType
  */
 
 /**
  * Evento de lifecycle de sessão. Campos: `type` (`SessionLifecycleEventType`), `sessionId`, `metadata?` (`{ startTime:
  * string; modifiedTime: string; summary?: string }`).
  *
- * @typedef {import('@github/copilot-sdk').SessionLifecycleEvent} SessionLifecycleEvent
+ * @typedef {import('@microsoft/copilot-sdk').SessionLifecycleEvent} SessionLifecycleEvent
  */
 
 /**
  * Handler de lifecycle de sessão. Assinatura: `(event: SessionLifecycleEvent) => void`.
  *
- * @typedef {import('@github/copilot-sdk').SessionLifecycleHandler} SessionLifecycleHandler
+ * @typedef {import('@microsoft/copilot-sdk').SessionLifecycleHandler} SessionLifecycleHandler
  */
 
 /**
  * Handler tipado de lifecycle de sessão para um tipo específico. Assinatura: `(event: SessionLifecycleEvent & {type:
  * K}) => void`.
  *
- * @template {import('@github/copilot-sdk').SessionLifecycleEventType} K
- * @typedef {import('@github/copilot-sdk').TypedSessionLifecycleHandler<K>} TypedSessionLifecycleHandler
+ * @template {import('@microsoft/copilot-sdk').SessionLifecycleEventType} K
+ * @typedef {import('@microsoft/copilot-sdk').TypedSessionLifecycleHandler<K>} TypedSessionLifecycleHandler
  */
 
 // ─── Models ───────────────────────────────────────────────────────────────────
@@ -843,7 +907,7 @@
  * (`ModelCapabilities`), `policy?` (`ModelPolicy`), `billing?` (`ModelBilling`), `supportedReasoningEfforts?`
  * (`ReasoningEffort[]`), `defaultReasoningEffort?` (`ReasoningEffort`).
  *
- * @typedef {import('@github/copilot-sdk').ModelInfo} ModelInfo
+ * @typedef {import('@microsoft/copilot-sdk').Model} ModelInfo
  */
 
 /**
@@ -851,19 +915,19 @@
  * `limits.max_prompt_tokens?`, `limits.max_context_window_tokens`, `limits.vision?` (supported_media_types,
  * max_prompt_images, max_prompt_image_size).
  *
- * @typedef {import('@github/copilot-sdk').ModelCapabilities} ModelCapabilities
+ * @typedef {import('@microsoft/copilot-sdk').ModelCapabilities} ModelCapabilities
  */
 
 /**
  * Política do modelo. Campos: `state` (`"enabled"` | `"disabled"` | `"unconfigured"`), `terms`.
  *
- * @typedef {import('@github/copilot-sdk').ModelPolicy} ModelPolicy
+ * @typedef {import('@microsoft/copilot-sdk').ModelPolicy} ModelPolicy
  */
 
 /**
  * Informações de billing do modelo. Campo: `multiplier` (number).
  *
- * @typedef {import('@github/copilot-sdk').ModelBilling} ModelBilling
+ * @typedef {import('@microsoft/copilot-sdk').ModelBilling} ModelBilling
  */
 
 // ─── MCP ──────────────────────────────────────────────────────────────────────
@@ -871,21 +935,21 @@
 /**
  * Configuração de MCP server (union: `MCPStdioServerConfig` | `MCPHTTPServerConfig`).
  *
- * @typedef {import('@github/copilot-sdk').MCPServerConfig} MCPServerConfig
+ * @typedef {import('@microsoft/copilot-sdk').MCPServerConfig} MCPServerConfig
  */
 
 /**
  * Configuração de MCP server local/stdio. Campos: `command`, `args` (string[]), `tools` (string[] — `[]` = nenhum,
  * `"*"` = todos), `type?` (`"local"` | `"stdio"`), `timeout?` (ms), `env?` (`Record<string, string>`), `cwd?`.
  *
- * @typedef {import('@github/copilot-sdk').MCPStdioServerConfig} MCPStdioServerConfig
+ * @typedef {import('@microsoft/copilot-sdk').MCPStdioServerConfig} MCPStdioServerConfig
  */
 
 /**
  * Configuração de MCP server remoto (HTTP ou SSE). Campos: `url`, `tools` (string[] | `"*"`), `type` (`"http"` |
  * `"sse"`), `timeout?` (ms), `headers?` (`Record<string, string>`).
  *
- * @typedef {import('@github/copilot-sdk').MCPHTTPServerConfig} MCPHTTPServerConfig
+ * @typedef {import('@microsoft/copilot-sdk').MCPHTTPServerConfig} MCPHTTPServerConfig
  */
 
 // ─── Custom Agents ────────────────────────────────────────────────────────────
@@ -896,7 +960,7 @@
  * MCPServerConfig>`), `infer?` (bool, default `true`) e `skills?` (`string[]` — preload explícito resolvido contra
  * `skillDirectories` da sessão).
  *
- * @typedef {import('@github/copilot-sdk').CustomAgentConfig} CustomAgentConfig
+ * @typedef {import('@microsoft/copilot-sdk').CustomAgentConfig} CustomAgentConfig
  */
 
 // ─── Infinite Sessions ────────────────────────────────────────────────────────
@@ -907,7 +971,7 @@
  * `bufferExhaustionThreshold?` (float 0..1, default 0.95 — bloqueia até compaction completar para evitar overflow de
  * contexto).
  *
- * @typedef {import('@github/copilot-sdk').InfiniteSessionConfig} InfiniteSessionConfig
+ * @typedef {import('@microsoft/copilot-sdk').InfiniteSessionConfig} InfiniteSessionConfig
  */
 
 // ─── Provider (BYOK) ─────────────────────────────────────────────────────────
@@ -933,7 +997,7 @@
  * Provider de filesystem de sessão do SDK. É usado quando `CopilotClientOptions.sessionFs` está configurado para
  * redirecionar I/O de sessão para uma implementação customizada.
  *
- * @typedef {import('@github/copilot-sdk').SessionFsProvider} SessionFsProvider
+ * @typedef {import('@microsoft/copilot-sdk').SessionFsProvider} SessionFsProvider
  */
 
 /**
@@ -950,26 +1014,26 @@
 /**
  * Contexto de workspace da sessão. Campos: `cwd`, `gitRoot?`, `repository?` (owner/repo), `branch?`.
  *
- * @typedef {import('@github/copilot-sdk').SessionContext} SessionContext
+ * @typedef {import('@microsoft/copilot-sdk').SessionContext} SessionContext
  */
 
 /**
  * Metadados de sessão. Campos: `sessionId`, `startTime` (Date), `modifiedTime` (Date), `summary?`, `isRemote` (bool),
  * `context?` (`SessionContext`).
  *
- * @typedef {import('@github/copilot-sdk').SessionMetadata} SessionMetadata
+ * @typedef {import('@microsoft/copilot-sdk').SessionMetadata} SessionMetadata
  */
 
 /**
  * Filtro para listagem de sessões. Campos opcionais: `cwd?`, `gitRoot?`, `repository?`, `branch?`.
  *
- * @typedef {import('@github/copilot-sdk').SessionListFilter} SessionListFilter
+ * @typedef {import('@microsoft/copilot-sdk').SessionListFilter} SessionListFilter
  */
 
 /**
  * Info da sessão em foreground (modo TUI+server). Campos: `sessionId?`, `workspacePath?`.
  *
- * @typedef {import('@github/copilot-sdk').ForegroundSessionInfo} ForegroundSessionInfo
+ * @typedef {import('@microsoft/copilot-sdk').ForegroundSessionInfo} ForegroundSessionInfo
  */
 
 // ─── Telemetry ────────────────────────────────────────────────────────────────
@@ -978,20 +1042,20 @@
  * Configuração de telemetria OpenTelemetry para o CLI. Campos: `otlpEndpoint?`, `filePath?`, `exporterType?`
  * (`"otlp-http"` | `"file"`), `sourceName?`, `captureContent?` (bool — captura prompts/respostas nos traces).
  *
- * @typedef {import('@github/copilot-sdk').TelemetryConfig} TelemetryConfig
+ * @typedef {import('@microsoft/copilot-sdk').TelemetryConfig} TelemetryConfig
  */
 
 /**
  * Contexto de trace W3C para propagação de traces distribuídos. Campos: `traceparent?`, `tracestate?`. Injetado em
  * `session.create`, `session.resume` e `session.send`.
  *
- * @typedef {import('@github/copilot-sdk').TraceContext} TraceContext
+ * @typedef {import('@microsoft/copilot-sdk').TraceContext} TraceContext
  */
 
 /**
  * Provider de trace context. Assinatura: `() => TraceContext | Promise<TraceContext>`.
  *
- * @typedef {import('@github/copilot-sdk').TraceContextProvider} TraceContextProvider
+ * @typedef {import('@microsoft/copilot-sdk').TraceContextProvider} TraceContextProvider
  */
 
 /**
@@ -1018,7 +1082,7 @@
  * Resposta de `client.getStatus()` — verifica versão do CLI e compatibilidade de protocolo. Campos: `version` (string,
  * ex: `"1.0.0"`), `protocolVersion` (number).
  *
- * @typedef {import('@github/copilot-sdk').GetStatusResponse} GetStatusResponse
+ * @typedef {import('@microsoft/copilot-sdk').GetStatusResponse} GetStatusResponse
  */
 
 /**
@@ -1026,23 +1090,23 @@
  * (bool), `authType?` (`"user"` | `"env"` | `"gh-cli"` | `"hmac"` | `"api-key"` | `"token"` | `"copilot-api-token"`),
  * `host?`, `login?`, `statusMessage?`.
  *
- * @typedef {import('@github/copilot-sdk').GetAuthStatusResponse} GetAuthStatusResponse
+ * @typedef {import('@microsoft/copilot-sdk').GetAuthStatusResponse} GetAuthStatusResponse
  */
 
 // ─── Extension Subpath ────────────────────────────────────────────────────────
 
 /**
- * Configuração para `joinSession()` do subpath `@github/copilot-sdk/extension`. Equivalente a
+ * Configuração para `joinSession()` do subpath `@microsoft/copilot-sdk/extension`. Equivalente a
  * `Omit<ResumeSessionConfig, "onPermissionRequest"> & { onPermissionRequest?: PermissionHandler }`. Permite adicionar
  * tools/hooks à sessão ativa em foreground sem exigir `onPermissionRequest`.
  *
- * @typedef {import('@github/copilot-sdk/extension').JoinSessionConfig} JoinSessionConfig
+ * @typedef {import('@microsoft/copilot-sdk/extension').JoinSessionOptions} JoinSessionConfig
  */
 
 // ─── RPC Result Types (projeto-local) ────────────────────────────────────────
 // Tipos de retorno das chamadas RPC do sdk/rpc-ops.js e sdk/rpc-session.js.
 // Não são exportados pelo SDK — definidos localmente com base nos contratos observados em
-// node_modules/@github/copilot-sdk/dist/generated/rpc.d.ts.
+// node_modules/@microsoft/copilot-sdk/dist/generated/rpc.d.ts.
 
 /**
  * Resultado de `shell.exec()` — contém `processId`, `stdout`, `stderr`, `exitCode`.

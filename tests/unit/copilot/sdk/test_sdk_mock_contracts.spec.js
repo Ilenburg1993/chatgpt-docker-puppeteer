@@ -1,6 +1,6 @@
 // @ts-check
 /**
- * Guardrails para mocks locais do `@github/copilot-sdk` e barrels SDK.
+ * Guardrails para mocks locais do `@microsoft/copilot-sdk` e barrels SDK.
  *
  * `SYSTEM_PROMPT_SECTIONS` segue existindo como alias compat local, mas mocks que só expõem esse nome recriam o mundo
  * SDK 0.3 e podem mascarar regressões da 1.0. Sempre que um mock exportar o alias, ele deve exportar também

@@ -35,7 +35,7 @@ async function createDefaultInspectionSession() {
         import('#copilot/sdk/telemetry'),
     ]);
     const manager = new clientModule.CopilotClientManager({ createClient: clientModule.createTerminalCopilotClient });
-    /** @type {import('@github/copilot-sdk').CopilotClient | null} */
+    /** @type {import('@microsoft/copilot-sdk').CopilotClient | null} */
     let client = null;
     return {
         async connect() {

@@ -1,6 +1,6 @@
 // @ts-check
 import { isAbsolute, relative } from 'node:path';
-import { z } from 'zod/v3';
+import { z } from 'zod';
 import { buildTool } from '../infra/tool-factory.js';
 import { validatePath, WORKSPACE_INDEXING, WORKSPACE_ROOT } from './shared.js';
 

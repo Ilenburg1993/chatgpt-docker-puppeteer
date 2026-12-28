@@ -126,7 +126,6 @@
  *         limits?: {
  *             max_prompt_tokens?: number;
  *             max_context_window_tokens?: number;
- *             [key: string]: unknown;
  *         };
  *     };
  *     byok?: {

@@ -18,13 +18,13 @@ import {
     writePersistentModelCacheAsync,
 } from './persistent-cache.js';
 /**
- * @typedef {import('@github/copilot-sdk').ModelInfo} ModelInfo
+ * @typedef {import('@microsoft/copilot-sdk').Model} ModelInfo
  *
- * @typedef {import('@github/copilot-sdk').ModelCapabilities} ModelCapabilities
+ * @typedef {import('@microsoft/copilot-sdk').ModelCapabilities} ModelCapabilities
  *
- * @typedef {import('@github/copilot-sdk').ModelPolicy} ModelPolicy
+ * @typedef {import('@microsoft/copilot-sdk').ModelPolicy} ModelPolicy
  *
- * @typedef {import('@github/copilot-sdk').ModelBilling} ModelBilling
+ * @typedef {import('@microsoft/copilot-sdk').ModelBilling} ModelBilling
  *
  * @typedef {'low' | 'medium' | 'high' | 'xhigh'} ReasoningEffort
  */
@@ -170,7 +170,7 @@ export function filterEnabledModels(models) {
  * @returns {ModelInfo[]}
  */
 export function filterReasoningModels(models) {
-    return models.filter((m) => m.capabilities.supports.reasoningEffort);
+    return models.filter((m) => m.capabilities.supports?.reasoningEffort);
 }
 
 /**
@@ -180,7 +180,7 @@ export function filterReasoningModels(models) {
  * @returns {ModelInfo[]}
  */
 export function filterVisionModels(models) {
-    return models.filter((m) => m.capabilities.supports.vision);
+    return models.filter((m) => m.capabilities.supports?.vision);
 }
 
 // ─── Seleção e roteamento ────────────────────────────────────────────────────
@@ -299,7 +299,7 @@ export async function resolveModelIdAuto(models, preferred = 'auto', fallback = 
  * @see buildReasoningConfig
  */
 export function supportsReasoning(model) {
-    return Boolean(model.capabilities.supports.reasoningEffort);
+    return Boolean(model.capabilities.supports?.reasoningEffort);
 }
 
 /**
@@ -388,7 +388,7 @@ export function indexModelsById(models) {
  * @returns {number | undefined}
  */
 export function getContextWindowSize(models, modelId) {
-    return getModelById(models, modelId)?.capabilities.limits.max_context_window_tokens;
+    return getModelById(models, modelId)?.capabilities.limits?.max_context_window_tokens;
 }
 
 // ─── Faixa 14: Capability helpers adicionais ─────────────────────────────────

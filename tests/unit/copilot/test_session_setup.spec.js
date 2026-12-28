@@ -57,7 +57,9 @@ vi.mock('#copilot/testing/hooks/session-hooks', () => ({
 }));
 vi.mock('#copilot/tools', async (importOriginal) => ({
     ...(await importOriginal()),
-    bootstrapTools: vi.fn((_registry, mcpTools) => ['tool1', 'tool2', ...mcpTools]),
+    bootstrapTools: vi.fn((_registry, mcpTools) =>
+        ['tool1', 'tool2'].map((name) => ({ name, parameters: { type: 'object', properties: {} } })).concat(mcpTools),
+    ),
     setSessionRpc: vi.fn(),
     readStore: vi.fn(async () => ({ tasks: {} })),
     isToolDisabled: vi.fn(() => false),
@@ -147,13 +149,17 @@ describe('session-setup (F63)', () => {
         });
 
         it('deve incluir MCP tools quando disponíveis', async () => {
-            vi.mocked(buildMcpTools).mockResolvedValue([/** @type {any} */ ({ name: 'mcp-tool' })]);
+            vi.mocked(buildMcpTools).mockResolvedValue([
+                /** @type {any} */ ({ name: 'mcp-tool', parameters: { type: 'object', properties: {} } }),
+            ]);
             const result = await buildSessionTools(ctx);
             expect(result.tools).toContainEqual(expect.objectContaining({ name: 'mcp-tool' }));
         });
 
         it('usa capability MCP injetada no contexto quando disponível', async () => {
-            const buildTools = vi.fn(async () => [/** @type {any} */ ({ name: 'mcp-injected' })]);
+            const buildTools = vi.fn(async () => [
+                /** @type {any} */ ({ name: 'mcp-injected', parameters: { type: 'object', properties: {} } }),
+            ]);
             const buildConfig = vi.fn(() => ({ injected: true }));
             const startAutoReconnect = vi.fn(() => () => {});
             ctx.getMcpBridgeSnapshot = vi.fn(() => ({ buildTools, buildConfig, startAutoReconnect }));

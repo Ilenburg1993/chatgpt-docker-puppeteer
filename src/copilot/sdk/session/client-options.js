@@ -1,8 +1,9 @@
+import { defined } from './defined.js';
 // @ts-check
 /**
  * src/copilot/sdk/session/client-options.js
  *
- * Builder tipado para `CopilotClientOptions` do `@github/copilot-sdk` dentro da própria wrapper layer do SDK. Consumers
+ * Builder tipado para `CopilotClientOptions` do `@microsoft/copilot-sdk` dentro da própria wrapper layer do SDK. Consumers
  * externos devem preferir `#copilot/sdk` ou `#copilot/config`, mas a implementação vive em L1 para evitar dependência
  * arquitetural `sdk → config`.
  *
@@ -10,7 +11,7 @@
  */
 
 import { COPILOT_CANONICAL_OTEL_SOURCE_NAME } from '#copilot/boot/contract';
-import { RuntimeConnection } from '@github/copilot-sdk';
+import { RuntimeConnection } from '@microsoft/copilot-sdk';
 import { log } from '../logger.js';
 import { BYOK_SECRET_ENV_KEYS, buildConfiguredByokModelListHandler } from './provider.js';
 import { buildConfiguredClientSessionFsConfig, getConfiguredSessionIdleTimeoutSeconds } from './session-fs.js';
@@ -149,65 +150,69 @@ function buildRuntimeConnectionFromCompatOptions(opts) {
             : opts.cliArgs;
     const connectionToken = opts.connectionToken;
 
-    if (opts.cliUrl) {
-        return RuntimeConnection.forUri(opts.cliUrl, connectionToken ? { connectionToken } : undefined);
-    }
-
-    if (opts.useStdio === false || opts.port !== undefined) {
-        return RuntimeConnection.forTcp({
-            ...(opts.port !== undefined ? { port: opts.port } : {}),
-            ...(connectionToken ? { connectionToken } : {}),
-            ...(cliPath ? { path: cliPath } : {}),
-            ...(cliArgs ? { args: cliArgs } : {}),
-        });
-    }
-
-    if (opts.useStdio === true || cliPath || cliArgs) {
-        return RuntimeConnection.forStdio({
-            ...(cliPath ? { path: cliPath } : {}),
-            ...(cliArgs ? { args: cliArgs } : {}),
-        });
-    }
-
-    return undefined;
+    if (opts.cliUrl) return tcpConnection(opts.cliUrl, connectionToken);
+    const spawn = defined({
+        ...(cliPath ? { path: cliPath } : {}),
+        ...(cliArgs ? { args: cliArgs } : {}),
+        ...(opts.env ? { env: normalizeCliSpawnEnv(opts.env) } : {}),
+        workingDirectory: opts.workingDirectory ?? opts.cwd,
+        baseDirectory: opts.baseDirectory,
+        sessionIdleTimeoutSeconds: opts.sessionIdleTimeoutSeconds,
+    });
+    if (opts.useStdio === false || opts.port !== undefined)
+        return RuntimeConnection.forSpawnedTcp(defined({ ...spawn, port: opts.port, connectionToken }));
+    return RuntimeConnection.forSpawnedStdio(spawn);
 }
 
-/**
- * @param {CompatClientOptions} opts
- * @returns {Partial<CopilotClientOptions>}
- */
-function normalizeClientOptionsForSdk10(opts) {
-    const {
-        cliPath: _cliPath,
-        cliArgs: _cliArgs,
-        enableRemoteSessions: _enableRemoteSessions,
-        cwd,
-        cliUrl: _cliUrl,
-        useStdio: _useStdio,
-        isChildProcess: _isChildProcess,
-        port: _port,
-        autoStart: _autoStart,
-        autoRestart: _autoRestart,
-        connectionToken: _connectionToken,
-        ...official
-    } = opts;
-    void _cliPath;
-    void _cliArgs;
-    void _enableRemoteSessions;
-    void _cliUrl;
-    void _useStdio;
-    void _isChildProcess;
-    void _port;
-    void _autoStart;
-    void _autoRestart;
-    void _connectionToken;
+/** @param {string} endpoint @param {string} [connectionToken] */
+export function tcpConnection(endpoint, connectionToken) {
+    const url = new URL(endpoint.includes('://') ? endpoint : 'tcp://' + endpoint);
+    if (
+        !['tcp:', 'http:'].includes(url.protocol) ||
+        !url.port ||
+        !Number(url.port) ||
+        url.username ||
+        url.password ||
+        url.search ||
+        url.hash ||
+        !['', '/'].includes(url.pathname)
+    )
+        throw new TypeError('COPILOT_CLI_URL deve informar host:porta TCP.');
+    return RuntimeConnection.forTcp(
+        url.hostname.replace(/^\[|\]$/gu, ''),
+        Number(url.port),
+        connectionToken ? { connectionToken } : undefined,
+    );
+}
 
-    const connection = official.connection ?? buildRuntimeConnectionFromCompatOptions(opts);
+/** @param {CompatClientOptions} opts @returns {import('@microsoft/copilot-sdk').CopilotClientOptions} */
+function projectClientOptions(opts) {
+    const {
+        mode = 'coding-agent',
+        logLevel,
+        telemetry,
+        onGetTraceContext,
+        gitHubToken: token,
+        useLoggedInUser,
+        onListModels,
+    } = opts;
     return {
-        ...official,
-        ...(connection ? { connection } : {}),
-        ...(official.workingDirectory === undefined && cwd ? { workingDirectory: cwd } : {}),
-        ...(official.env ? { env: normalizeCliSpawnEnv(official.env) } : {}),
+        mode,
+        ...defined({
+            runtime: opts.runtime ?? opts.connection ?? buildRuntimeConnectionFromCompatOptions(opts),
+            observability: defined({ logLevel, telemetry, onGetTraceContext, ...opts.observability }),
+            github: defined({ token, useLoggedInUser, ...opts.github }),
+            models: defined({ onListModels, ...opts.models }),
+            sessionFs: opts.sessionFs,
+            resolveSessionFsProvider: opts.resolveSessionFsProvider,
+            entra: opts.entra,
+            plugins: opts.plugins,
+            extensions: opts.extensions,
+            network: opts.network,
+            installations: opts.installations,
+            sessionHandoff: opts.sessionHandoff,
+            clientInfo: opts.clientInfo,
+        }),
     };
 }
 
@@ -443,7 +448,7 @@ export class ClientOptionsBuilder {
         if (autoStart !== undefined) this.#opts.autoStart = autoStart;
         if (autoRestart !== undefined) this.#opts.autoRestart = autoRestart;
         if (enableRemoteSessions !== undefined) this.#opts.enableRemoteSessions = enableRemoteSessions;
-        if (mode === 'empty' || mode === 'copilot-cli') this.#opts.mode = mode;
+        if (mode === 'empty' || mode === 'coding-agent') this.#opts.mode = mode;
         if (connectionToken) this.#opts.connectionToken = connectionToken;
         if (useLoggedInUser !== undefined) this.#opts.useLoggedInUser = useLoggedInUser;
         if (githubToken) this.#opts.gitHubToken = githubToken;
@@ -458,15 +463,15 @@ export class ClientOptionsBuilder {
         return this;
     }
 
-    /** @returns {Partial<CopilotClientOptions>} */
+    /** @returns {import('@microsoft/copilot-sdk').CopilotClientOptions} */
     build() {
-        return normalizeClientOptionsForSdk10(this.#opts);
+        return projectClientOptions(this.#opts);
     }
 }
 
 /**
  * @param {Partial<CopilotClientOptions>} [overrides]
- * @returns {Partial<CopilotClientOptions>}
+ * @returns {import('@microsoft/copilot-sdk').CopilotClientOptions}
  */
 export function buildCopilotClientOptionsFromEnv(overrides = {}) {
     const builder = new ClientOptionsBuilder();
@@ -503,7 +508,7 @@ export function buildCopilotClientOptionsFromEnv(overrides = {}) {
     if (connectionToken) builder.connectionToken(connectionToken);
 
     const clientMode = process.env['COPILOT_CLIENT_MODE'];
-    if (clientMode === 'empty' || clientMode === 'copilot-cli') builder.mode(clientMode);
+    if (clientMode === 'empty' || clientMode === 'coding-agent') builder.mode(clientMode);
 
     const enableRemoteSessions = parseBooleanEnv(process.env['COPILOT_ENABLE_REMOTE_SESSIONS']);
     if (enableRemoteSessions !== undefined) builder.enableRemoteSessions(enableRemoteSessions);
@@ -563,17 +568,17 @@ export function buildCopilotClientOptionsFromEnv(overrides = {}) {
  * Default explícito para o host terminal local: preservar a estratégia completa do Copilot CLI.
  *
  * @param {Partial<CopilotClientOptions>} [overrides]
- * @returns {Partial<CopilotClientOptions>}
+ * @returns {import('@microsoft/copilot-sdk').CopilotClientOptions}
  */
 export function buildTerminalCopilotClientOptions(overrides = {}) {
-    return buildCopilotClientOptionsFromEnv({ mode: 'copilot-cli', ...overrides });
+    return buildCopilotClientOptionsFromEnv({ mode: 'coding-agent', ...overrides });
 }
 
 /**
  * Default explícito para hosts server/multiusuário: não herdar ferramentas/configuração do ambiente CLI do operador.
  *
  * @param {Partial<CopilotClientOptions>} [overrides]
- * @returns {Partial<CopilotClientOptions>}
+ * @returns {import('@microsoft/copilot-sdk').CopilotClientOptions}
  */
 export function buildServerCopilotClientOptions(overrides = {}) {
     return buildCopilotClientOptionsFromEnv({ mode: 'empty', ...overrides });

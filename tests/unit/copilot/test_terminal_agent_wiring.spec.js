@@ -246,7 +246,9 @@ describe('terminal/wiring/terminal-agent-wiring.js — contrato', () => {
 
         expect(src).toContain('if (replyAlreadyMaterialized)');
         expect(src).toContain('scheduleMaterializedTurnEndPromptRedraw()');
-        expect(src).toContain("if (phase !== 'idle') return");
-        expect(src).toContain('scheduleTerminalPromptRedraw(rl, buildUserPrompt(), { finalizeTurn: true })');
+        expect(src).toContain("runtime.pendingQuestionKind === 'question' || runtime.status === 'processing'");
+        expect(src).toContain(
+            'scheduleTerminalPromptRedraw(rl, buildUserPrompt(), { finalizeTurn: true, force: true })',
+        );
     });
 });

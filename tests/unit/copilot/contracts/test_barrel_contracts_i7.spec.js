@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 // ─── Mocks genéricos para dependências pesadas ──────────────────────────
 
-vi.mock('@github/copilot-sdk', () => ({
+vi.mock('@microsoft/copilot-sdk', () => ({
     SYSTEM_MESSAGE_SECTIONS: Object.freeze({ identity: 'identity' }),
     SYSTEM_PROMPT_SECTIONS: Object.freeze({ identity: 'identity' }),
     CopilotClient: vi.fn(),

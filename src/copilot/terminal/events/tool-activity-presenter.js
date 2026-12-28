@@ -699,6 +699,23 @@ function inferOperation(toolName, path, explicitOperation) {
     const normalized = `${toolName} ${canonical}`.replace(/[_:-]+/g, ' ');
     const normalizedTechnicalName = `${toolName} ${canonical}`.toLowerCase();
 
+    if (normalizedTechnicalName.includes('model_gateway_control_plane_guide'))
+        return { operation: 'inspect', label: 'consultando o guia de operação' };
+    if (normalizedTechnicalName.includes('model_gateway_workflow_plan'))
+        return { operation: 'inspect', label: 'avaliando rotas e planejando verificações' };
+    if (
+        /model_gateway_(?:overview|catalog_search|route_plan|operation_status|model_evaluate|policy_propose|probe_plan)\b/u.test(
+            normalizedTechnicalName,
+        )
+    )
+        return { operation: 'inspect', label: 'consultando o Model Gateway' };
+    if (
+        /model_gateway_(?:probe_execute|model_switch|route_switch|catalog_refresh|runtime_reconcile|maintenance)\b/u.test(
+            normalizedTechnicalName,
+        )
+    )
+        return { operation: 'run', label: 'executando operação do Model Gateway' };
+
     if (normalizedTechnicalName.includes('repo_apply_file_batch_plan')) {
         return { operation: 'inspect', label: 'planejando lote de arquivos' };
     }

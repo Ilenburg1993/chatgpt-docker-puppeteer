@@ -7,3 +7,5 @@ export {
     matchesGlobPattern,
     matchesPlainPathPattern,
 } from './service.js';
+
+export { normalizeGlobPath } from './service.js';

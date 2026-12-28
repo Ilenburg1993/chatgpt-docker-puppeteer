@@ -3,10 +3,11 @@
 import { adaptBetterSqliteDatabase } from '#copilot/infra/public/testing/database/sqlite';
 
 import Database from 'better-sqlite3';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SqliteModelGatewayCatalogStore } from '../../../../src/copilot/model-gateway/catalog/sqlite-catalog-store.js';
 import {
+    createModelGatewayReadControlPlane,
     classifyModelGatewayDirectRebindEvidence,
     readModelGatewayDirectRebindEvidence,
 } from '../../../../src/copilot/model-gateway/index.js';
@@ -268,6 +269,15 @@ describe('model gateway direct rebind evidence', () => {
             now: Date.parse('2026-06-17T12:00:00.000Z'),
         });
 
+        const active = await readModelGatewayDirectRebindEvidence({
+            store,
+            providerId: 'openrouter',
+            previousProviderId: 'github-copilot-sdk',
+            wireApi: 'completions',
+            currentRuntimeOnly: true,
+            now: Date.parse('2026-06-17T12:00:00.000Z'),
+        });
+        expect(active).toMatchObject({ sampleSize: 0, directRebindReliability: 'unknown' });
         expect(rows.map((row) => row['confirmationId'])).toEqual(['direct-failure-new', 'direct-success-old']);
         expect(evidence).toMatchObject({
             directRebindReliability: 'unreliable',
@@ -296,4 +306,21 @@ describe('model gateway direct rebind evidence', () => {
             status: 'route_rollback_confirmed_same_session',
         });
     });
+});
+
+it('reuses a routing snapshot only during one workflow', async () => {
+    const db = new Database(':memory:');
+    databases.push(db);
+    const sqliteStore = new SqliteModelGatewayCatalogStore({ db: adaptBetterSqliteDatabase(db) });
+    const read = vi.spyOn(sqliteStore, 'readRoutingSnapshot');
+    const input = { taskProfile: 'repo_agent', maxCandidates: 3, evaluateEligibility: true };
+    const workflow = createModelGatewayReadControlPlane({ sqliteStore, singleWorkflow: true, env: {} });
+    await workflow.planRoute(input);
+    await workflow.planRoute({ ...input, requireRuntimeProof: true });
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledWith({ includeImportRuns: true });
+    const shared = createModelGatewayReadControlPlane({ sqliteStore, env: {} });
+    await shared.planRoute(input);
+    await shared.planRoute(input);
+    expect(read).toHaveBeenCalledTimes(3);
 });

@@ -24,7 +24,7 @@ vi.mock('../../../../src/copilot/sdk/logger.js', () => ({
 }));
 
 // Mock approveAll + SYSTEM_PROMPT_SECTIONS (necessário para barrel import)
-vi.mock('@github/copilot-sdk', () => ({
+vi.mock('@microsoft/copilot-sdk', () => ({
     approveAll: vi.fn(async () => ({ kind: 'approve-once' })),
     SYSTEM_MESSAGE_SECTIONS: {
         identity: { description: 'Identity' },

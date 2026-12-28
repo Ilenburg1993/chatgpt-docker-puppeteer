@@ -18,21 +18,21 @@ import { emitSdkOperationMetric } from '../telemetry/operation-metrics.js';
 import { normalizeMessageOptions, summarizeMessageOptions } from './message-options.js';
 import { verifyModelSwitchWithRetry } from './model-switch-verify-retry.js';
 /**
- * @typedef {import('@github/copilot-sdk').CopilotSession} CopilotSession
+ * @typedef {import('@microsoft/copilot-sdk').CopilotSession} CopilotSession
  *
- * @typedef {import('@github/copilot-sdk').SessionEvent} SessionEvent
+ * @typedef {import('@microsoft/copilot-sdk').SessionEvent} SessionEvent
  *
- * @typedef {import('@github/copilot-sdk').AssistantMessageEvent} AssistantMessageEvent
+ * @typedef {import('@microsoft/copilot-sdk').AssistantMessageEvent} AssistantMessageEvent
  *
- * @typedef {import('@github/copilot-sdk').MessageOptions} MessageOptions
+ * @typedef {import('@microsoft/copilot-sdk').MessageOptions} MessageOptions
  *
  * @typedef {'low' | 'medium' | 'high' | 'xhigh'} ReasoningEffort
  *
- * @typedef {import('@github/copilot-sdk').ModelCapabilitiesOverride} ModelCapabilitiesOverride
+ * @typedef {import('@microsoft/copilot-sdk').ModelCapabilitiesOverride} ModelCapabilitiesOverride
  *
- * @typedef {import('@github/copilot-sdk').ReasoningSummary} ReasoningSummary
+ * @typedef {import('@microsoft/copilot-sdk').ReasoningSummary} ReasoningSummary
  *
- * @typedef {import('@github/copilot-sdk').ContextTier} ContextTier
+ * @typedef {import('@microsoft/copilot-sdk').ContextTier} ContextTier
  *
  * @typedef {{
  *     reasoningEffort?: ReasoningEffort;

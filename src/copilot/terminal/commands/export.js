@@ -158,7 +158,7 @@ function escapeMarkdownHtml(value) {
 function readExportEnvelope(metadata) {
     if (!metadata) return null;
     const direct = extractEnvelopeLike(metadata);
-    if (direct) return direct;
+    if (direct && (direct.traceId || direct.turnId || direct.eventId)) return direct;
     const assistantEnvelope =
         metadata['assistantMessageEnvelope'] && typeof metadata['assistantMessageEnvelope'] === 'object'
             ? extractEnvelopeLike(/** @type {Record<string, unknown>} */ (metadata['assistantMessageEnvelope']))
@@ -178,7 +178,7 @@ function readExportEnvelope(metadata) {
         metadata['originalMetadata'] && typeof metadata['originalMetadata'] === 'object'
             ? readExportEnvelope(/** @type {Record<string, unknown>} */ (metadata['originalMetadata']))
             : null;
-    return original;
+    return original ?? direct;
 }
 
 /**

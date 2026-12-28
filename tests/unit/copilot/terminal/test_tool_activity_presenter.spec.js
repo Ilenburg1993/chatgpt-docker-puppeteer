@@ -154,6 +154,16 @@ describe('terminal/tool-activity-presenter', () => {
         expect(presentation.completeLine(false, 'n/d')).not.toContain('tool genérica');
     });
 
+    it.each([
+        ['model_gateway_control_plane_guide', 'inspect', 'consultando o guia'],
+        ['model_gateway_workflow_plan', 'inspect', 'avaliando rotas'],
+        ['model_gateway_route_switch', 'run', 'executando operação'],
+    ])('descreve %s no terminal', (toolName, operation, detail) => {
+        const presentation = buildTerminalToolActivityPresentation({ toolName, args: {} });
+        expect(presentation.operation).toBe(operation);
+        expect(presentation.detail).toContain(detail);
+    });
+
     it('usa fallback humano para ferramenta sem classificação conhecida', () => {
         const presentation = buildTerminalToolActivityPresentation({
             toolName: 'vendor_unknown_action',

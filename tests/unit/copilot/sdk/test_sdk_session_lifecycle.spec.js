@@ -26,7 +26,7 @@ vi.mock('../../../../src/copilot/sdk/logger.js', () => ({
 }));
 
 // ─── Mock: SDK (necessário pelo barrel) ────────────────────────────────────
-vi.mock('@github/copilot-sdk', () => ({
+vi.mock('@microsoft/copilot-sdk', () => ({
     CopilotClient: vi.fn(),
     approveAll: vi.fn(),
     defineTool: vi.fn(),

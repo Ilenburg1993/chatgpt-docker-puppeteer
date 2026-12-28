@@ -6,13 +6,13 @@ import { describe, it } from 'vitest';
 import { adaptBetterSqliteDatabase } from '#copilot/infra/public/testing/database/sqlite';
 import { SqliteModelGatewayCatalogStore } from '#copilot/model-gateway';
 
-/** @returns {Promise<import('better-sqlite3').default>} */
+/** @returns {Promise<import('better-sqlite3').Database>} */
 async function memoryDatabase() {
     const { default: Database } = await import('better-sqlite3');
     return new Database(':memory:');
 }
 
-/** @param {import('better-sqlite3').default} db @param {number} index @param {string} message */
+/** @param {import('better-sqlite3').Database} db @param {number} index @param {string} message */
 function insertHealthPayload(db, index, message) {
     db.prepare(
         `

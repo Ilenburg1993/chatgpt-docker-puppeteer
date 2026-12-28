@@ -100,10 +100,10 @@ export async function runDocsContractCheck() {
     });
 
     const lock = JSON.parse(await readWorkspaceText('package-lock.json'));
-    const installedSdkVersion = lock?.packages?.['node_modules/@github/copilot-sdk']?.version;
+    const installedSdkVersion = lock?.packages?.['node_modules/@microsoft/copilot-sdk']?.version;
     const sdkReadme = docs.get('src/copilot/sdk/README.md') ?? '';
     const sdkVersionDocumented =
-        typeof installedSdkVersion === 'string' && sdkReadme.includes(`@github/copilot-sdk@${installedSdkVersion}`);
+        typeof installedSdkVersion === 'string' && sdkReadme.includes(`@microsoft/copilot-sdk@${installedSdkVersion}`);
     checks.push({
         name: 'sdk-readme-matches-installed-version',
         passed: sdkVersionDocumented,

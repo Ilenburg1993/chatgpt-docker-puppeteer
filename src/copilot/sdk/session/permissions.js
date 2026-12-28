@@ -2,10 +2,10 @@
 /**
  * src/copilot/sdk/permissions.js
  *
- * Faixa 2 / F7-F9 — Wrapper centralizado para permissões do `@github/copilot-sdk`. Ponto único de acesso a `approveAll`
+ * Faixa 2 / F7-F9 — Wrapper centralizado para permissões do `@microsoft/copilot-sdk`. Ponto único de acesso a `approveAll`
  * e factories de PermissionHandler.
  *
- * Consumers **não** devem importar `approveAll` diretamente do `@github/copilot-sdk`.
+ * Consumers **não** devem importar `approveAll` diretamente do `@microsoft/copilot-sdk`.
  *
  * @module copilot/sdk/permissions
  * @see EventBus
@@ -14,7 +14,7 @@
  */
 
 import { toError } from '#copilot/infra/public/platform/error';
-import { approveAll } from '@github/copilot-sdk';
+import { approveAll } from '@microsoft/copilot-sdk';
 import { PERMISSION_REQUEST_KINDS } from '../constants.js';
 import { log } from '../logger.js';
 import { extractPermissionToolName } from './permission-runtime.js';
@@ -23,11 +23,11 @@ import { extractPermissionToolName } from './permission-runtime.js';
 export { approveAll };
 
 /**
- * @typedef {import('@github/copilot-sdk').PermissionHandler} PermissionHandler
+ * @typedef {import('@microsoft/copilot-sdk').PermissionHandler} PermissionHandler
  *
- * @typedef {import('@github/copilot-sdk').PermissionRequest} PermissionRequest
+ * @typedef {import('@microsoft/copilot-sdk').PermissionRequest} PermissionRequest
  *
- * @typedef {import('@github/copilot-sdk').PermissionRequestResult} PermissionRequestResult
+ * @typedef {import('@microsoft/copilot-sdk').PermissionRequestResult} PermissionRequestResult
  */
 
 /**

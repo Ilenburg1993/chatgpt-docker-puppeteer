@@ -1,6 +1,6 @@
 // @ts-check
 /**
- * Contrato local canônico para `MessageOptions` do @github/copilot-sdk.
+ * Contrato local canônico para `MessageOptions` do @microsoft/copilot-sdk.
  *
  * A intenção deste módulo é falhar cedo, com feedback acionável, antes de deixar o SDK receber payloads ambíguos ou
  * parcialmente inválidos.
@@ -9,7 +9,7 @@
  */
 
 /**
- * @typedef {import('@github/copilot-sdk').MessageOptions} MessageOptions
+ * @typedef {import('@microsoft/copilot-sdk').MessageOptions} MessageOptions
  *
  * @typedef {NonNullable<MessageOptions['attachments']>[number]} MessageAttachment
  */

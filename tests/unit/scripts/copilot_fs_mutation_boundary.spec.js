@@ -11,6 +11,13 @@ function operations(source, file = 'src/copilot/example.js') {
 }
 
 describe('Copilot filesystem mutation boundary guard', () => {
+    it('only recognizes known read flags from the filesystem namespace', () => {
+        const src =
+            "import {constants as c} from 'node:fs'; import {open} from 'node:fs/promises'; await open(path, c.O_RDONLY | ";
+        expect(operations(src + 'c.O_NOFOLLOW)')).toEqual([]);
+        for (const flag of ['c.O_RDWR', 'c.O_TRUNC', 'c.O_CREAT', 'unknown', 'other.O_RDONLY'])
+            expect(operations(src + flag + ')')).toEqual([{ operation: 'open:mutating', allowed: false }]);
+    });
     it('detects named and namespace node:fs mutations through aliases', () => {
         expect(
             operations(`
@@ -53,7 +60,7 @@ describe('Copilot filesystem mutation boundary guard', () => {
         expect(
             operations(
                 `import { unlink } from 'node:fs/promises'; await unlink('/tmp/a');`,
-                'src/copilot/infra/io/fs/example-primitive.js',
+                'src/copilot/infra/filesystem/example-primitive.js',
             ),
         ).toEqual([{ operation: 'unlink', allowed: true }]);
     });

@@ -9,6 +9,7 @@
  * @module copilot/agent/lifecycle/model-gateway-turn-boundary
  */
 
+import { EMITTER_DIALOG_TURN_END } from '#copilot/events';
 import {
     EMITTER_QUESTION_ANSWERED,
     EMITTER_QUESTION_PENDING,
@@ -144,14 +145,14 @@ export function wireAgentModelGatewayTurnBoundaryPromotion(ctx, host, options = 
         humanQuestionOpen = false;
         awaitingPostQuestionTurnEnd = true;
     };
-    host.on('dialog.turn_end', onDialogTurnEnd);
+    host.on(EMITTER_DIALOG_TURN_END, onDialogTurnEnd);
     host.on(EMITTER_QUESTION_PENDING, onQuestionPending);
     host.on(EMITTER_USER_INPUT_REQUESTED, onQuestionPending);
     host.on(EMITTER_QUESTION_ANSWERED, onQuestionAnswered);
     host.on(EMITTER_USER_INPUT_COMPLETED, onQuestionAnswered);
     return () => {
         disposed = true;
-        host.off('dialog.turn_end', onDialogTurnEnd);
+        host.off(EMITTER_DIALOG_TURN_END, onDialogTurnEnd);
         host.off(EMITTER_QUESTION_PENDING, onQuestionPending);
         host.off(EMITTER_USER_INPUT_REQUESTED, onQuestionPending);
         host.off(EMITTER_QUESTION_ANSWERED, onQuestionAnswered);

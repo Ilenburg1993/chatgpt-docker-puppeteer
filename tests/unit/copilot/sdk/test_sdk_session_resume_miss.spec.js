@@ -20,7 +20,7 @@ vi.mock('../../../../src/copilot/sdk/logger.js', () => ({
     setSdkLogger: vi.fn(),
 }));
 
-vi.mock('@github/copilot-sdk', () => ({
+vi.mock('@microsoft/copilot-sdk', () => ({
     CopilotClient: vi.fn(),
     approveAll: vi.fn(),
     defineTool: vi.fn(),

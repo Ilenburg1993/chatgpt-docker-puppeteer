@@ -12,7 +12,7 @@ const pkgJsonPath = path.join(root, 'package.json');
  * @param {string[]} argv
  */
 function parseArgs(argv) {
-    const args = { packageName: '@github/copilot-sdk' };
+    const args = { packageName: '@microsoft/copilot-sdk' };
     for (let i = 0; i < argv.length; i += 1) {
         const arg = argv[i] ?? '';
         if ((arg === '--package' || arg === '-p') && argv[i + 1]) {

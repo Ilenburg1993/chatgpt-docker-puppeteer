@@ -403,21 +403,27 @@ describe('SessionConfigBuilder', () => {
 // C3 — ClientOptionsBuilder
 // ═════════════════════════════════════════════════════════════════════════════
 
+/** @param {import('@microsoft/copilot-sdk').CopilotClientOptions} opts */
+function spawned(opts) {
+    const r = opts.runtime;
+    if (r?.kind !== 'spawned-stdio' && r?.kind !== 'spawned-tcp') throw Error('Expected spawned runtime');
+    return r;
+}
 describe('ClientOptionsBuilder', () => {
     it('converts the remote flag exactly once for a spawned CLI and preserves existing URI connections', () => {
         const opts = new ClientOptionsBuilder().cliArgs(['--remote']).enableRemoteSessions(true).build();
-        expect(opts.connection).toMatchObject({ kind: 'stdio', args: ['--remote'] });
+        expect(opts.runtime).toMatchObject({ kind: 'spawned-stdio', args: ['--remote'] });
         expect('enableRemoteSessions' in opts).toBe(false);
-        expect(new ClientOptionsBuilder().enableRemoteSessions(true).build().connection).toMatchObject({
-            kind: 'stdio',
+        expect(new ClientOptionsBuilder().enableRemoteSessions(true).build().runtime).toMatchObject({
+            kind: 'spawned-stdio',
             args: ['--remote'],
         });
         expect(
-            new ClientOptionsBuilder().cliUrl('localhost:8080').enableRemoteSessions(true).build().connection,
-        ).toMatchObject({ kind: 'uri', url: 'localhost:8080' });
+            new ClientOptionsBuilder().cliUrl('localhost:8080').enableRemoteSessions(true).build().runtime,
+        ).toMatchObject({ kind: 'tcp', host: 'localhost', port: 8080 });
     });
 
-    it('build() retorna objeto vazio para builder vazio', () => {
+    it('build() aceita builder vazio', () => {
         const opts = new ClientOptionsBuilder().build();
         expect(opts).toBeDefined();
         expect(typeof opts).toBe('object');
@@ -425,25 +431,25 @@ describe('ClientOptionsBuilder', () => {
 
     it('cliUrl() define URL do CLI existente', () => {
         const opts = new ClientOptionsBuilder().cliUrl('localhost:8080').build();
-        expect(opts.connection).toMatchObject({ kind: 'uri', url: 'localhost:8080' });
+        expect(opts.runtime).toMatchObject({ kind: 'tcp', host: 'localhost', port: 8080 });
         expect('cliUrl' in opts).toBe(false);
     });
 
     it('cliPath() define executável CLI', () => {
         const opts = new ClientOptionsBuilder().cliPath('/usr/bin/copilot').build();
-        expect(opts.connection).toMatchObject({ kind: 'stdio', path: '/usr/bin/copilot' });
+        expect(opts.runtime).toMatchObject({ kind: 'spawned-stdio', path: '/usr/bin/copilot' });
         expect('cliPath' in opts).toBe(false);
     });
 
     it('cwd() define diretório de trabalho do processo CLI', () => {
         const opts = new ClientOptionsBuilder().cwd('/workspace/project').build();
-        expect(opts.workingDirectory).toBe('/workspace/project');
+        expect(spawned(opts).workingDirectory).toBe('/workspace/project');
         expect('cwd' in opts).toBe(false);
     });
 
     it('logLevel() define nível de log', () => {
         const opts = new ClientOptionsBuilder().logLevel('debug').build();
-        expect(opts.logLevel).toBe('debug');
+        expect(opts.observability?.logLevel).toBe('debug');
     });
 
     it('logLevelFromEnv() mapeia LOG_LEVEL do env', () => {
@@ -451,7 +457,7 @@ describe('ClientOptionsBuilder', () => {
         try {
             process.env['LOG_LEVEL'] = 'DEBUG';
             const opts = new ClientOptionsBuilder().logLevelFromEnv().build();
-            expect(opts.logLevel).toBe('debug');
+            expect(opts.observability?.logLevel).toBe('debug');
         } finally {
             if (original !== undefined) {
                 process.env['LOG_LEVEL'] = original;
@@ -466,7 +472,7 @@ describe('ClientOptionsBuilder', () => {
         try {
             process.env['LOG_LEVEL'] = 'WARN';
             const opts = new ClientOptionsBuilder().logLevelFromEnv().build();
-            expect(opts.logLevel).toBe('warning');
+            expect(opts.observability?.logLevel).toBe('warning');
         } finally {
             if (original !== undefined) {
                 process.env['LOG_LEVEL'] = original;
@@ -478,7 +484,7 @@ describe('ClientOptionsBuilder', () => {
 
     it('githubToken() define token', () => {
         const opts = new ClientOptionsBuilder().githubToken('ghp_test123').build();
-        expect(opts.gitHubToken).toBe('ghp_test123');
+        expect(opts.github?.token).toBe('ghp_test123');
     });
 
     it('githubTokenFromEnv() lê GITHUB_TOKEN', () => {
@@ -486,7 +492,7 @@ describe('ClientOptionsBuilder', () => {
         try {
             process.env['GITHUB_TOKEN'] = 'ghp_from_env';
             const opts = new ClientOptionsBuilder().githubTokenFromEnv().build();
-            expect(opts.gitHubToken).toBe('ghp_from_env');
+            expect(opts.github?.token).toBe('ghp_from_env');
         } finally {
             if (original !== undefined) {
                 process.env['GITHUB_TOKEN'] = original;
@@ -504,12 +510,12 @@ describe('ClientOptionsBuilder', () => {
             process.env['COPILOT_BYOK_API_KEY'] = 'byok-secret';
             process.env['SECRET_KEY'] = 'should-not-pass';
             const opts = new ClientOptionsBuilder().envPassthrough().build();
-            expect(opts.env).toBeDefined();
-            expect(opts.env?.['COPILOT_CLI_URL']).toBe('test');
-            expect(opts.env?.['GITHUB_TOKEN']).toBe('ghp');
-            expect(opts.env?.['COPILOT_BYOK_API_KEY']).toBeUndefined();
-            expect(opts.env?.['SECRET_KEY']).toBeUndefined();
-            expect(opts.env?.['PATH']).toBeDefined();
+            expect(spawned(opts).env).toBeDefined();
+            expect(spawned(opts).env?.['COPILOT_CLI_URL']).toBe('test');
+            expect(spawned(opts).env?.['GITHUB_TOKEN']).toBe('ghp');
+            expect(spawned(opts).env?.['COPILOT_BYOK_API_KEY']).toBeUndefined();
+            expect(spawned(opts).env?.['SECRET_KEY']).toBeUndefined();
+            expect(spawned(opts).env?.['PATH']).toBeDefined();
         } finally {
             // Restaurar env original (apenas as chaves adicionadas)
             delete process.env['COPILOT_CLI_URL'];
@@ -528,7 +534,7 @@ describe('ClientOptionsBuilder', () => {
         try {
             process.env['MY_CUSTOM'] = 'value';
             const opts = new ClientOptionsBuilder().envPassthrough(['MY_CUSTOM']).build();
-            expect(opts.env?.['MY_CUSTOM']).toBe('value');
+            expect(spawned(opts).env?.['MY_CUSTOM']).toBe('value');
         } finally {
             if (original !== undefined) {
                 process.env['MY_CUSTOM'] = original;
@@ -547,9 +553,9 @@ describe('ClientOptionsBuilder', () => {
 
             const opts = new ClientOptionsBuilder().envPassthrough().build();
 
-            expect(opts.env?.['FORCE_COLOR']).toBe('1');
-            expect(opts.env?.['NO_COLOR']).toBeUndefined();
-            expect(opts.env?.['NODE_OPTIONS']).toContain('--disable-warning=ExperimentalWarning');
+            expect(spawned(opts).env?.['FORCE_COLOR']).toBe('1');
+            expect(spawned(opts).env?.['NO_COLOR']).toBeUndefined();
+            expect(spawned(opts).env?.['NODE_OPTIONS']).toContain('--disable-warning=ExperimentalWarning');
         } finally {
             process.env = original;
         }
@@ -558,7 +564,7 @@ describe('ClientOptionsBuilder', () => {
     it('onListModels() define handler BYOK', () => {
         const handler = vi.fn(() => []);
         const opts = new ClientOptionsBuilder().onListModels(handler).build();
-        expect(opts.onListModels).toBe(handler);
+        expect(opts.models?.onListModels).toBe(handler);
     });
 
     it('sessionFs() define config de session filesystem', () => {
@@ -573,13 +579,13 @@ describe('ClientOptionsBuilder', () => {
 
     it('sessionIdleTimeoutSeconds() define timeout de idle do server', () => {
         const opts = new ClientOptionsBuilder().sessionIdleTimeoutSeconds(600).build();
-        expect(opts.sessionIdleTimeoutSeconds).toBe(600);
+        expect(spawned(opts).sessionIdleTimeoutSeconds).toBe(600);
     });
 
     it('telemetry() define config OTel', () => {
         const config = /** @type {any} */ ({ otlpEndpoint: 'http://localhost:4317' });
         const opts = new ClientOptionsBuilder().telemetry(config).build();
-        expect(opts.telemetry).toEqual(config);
+        expect(opts.observability?.telemetry).toEqual(config);
     });
 
     it('telemetryFromEnv() lê OTEL_EXPORTER_OTLP_ENDPOINT', () => {
@@ -587,7 +593,7 @@ describe('ClientOptionsBuilder', () => {
         try {
             process.env['OTEL_EXPORTER_OTLP_ENDPOINT'] = 'http://localhost:4317';
             const opts = new ClientOptionsBuilder().telemetryFromEnv().build();
-            expect(opts.telemetry).toBeDefined();
+            expect(opts.observability?.telemetry).toBeDefined();
         } finally {
             if (original !== undefined) {
                 process.env['OTEL_EXPORTER_OTLP_ENDPOINT'] = original;
@@ -599,20 +605,20 @@ describe('ClientOptionsBuilder', () => {
 
     it('merge() aplica overrides', () => {
         const opts = new ClientOptionsBuilder().logLevel('info').merge({ logLevel: 'debug', autoStart: false }).build();
-        expect(opts.logLevel).toBe('debug');
+        expect(opts.observability?.logLevel).toBe('debug');
         expect('autoStart' in opts).toBe(false);
     });
 
     it('port() e useStdio(false) materializam conexão TCP', () => {
         const opts = new ClientOptionsBuilder().port(8080).useStdio(false).build();
-        expect(opts.connection).toMatchObject({ kind: 'tcp', port: 8080 });
+        expect(opts.runtime).toMatchObject({ kind: 'spawned-tcp', port: 8080 });
         expect('port' in opts).toBe(false);
         expect('useStdio' in opts).toBe(false);
     });
 
     it('useStdio(true) materializa conexão stdio e ignora isChildProcess legado', () => {
         const opts = new ClientOptionsBuilder().useStdio(true).isChildProcess(true).build();
-        expect(opts.connection).toMatchObject({ kind: 'stdio' });
+        expect(opts.runtime).toMatchObject({ kind: 'spawned-stdio' });
         expect('useStdio' in opts).toBe(false);
         expect('isChildProcess' in opts).toBe(false);
     });
@@ -624,8 +630,8 @@ describe('ClientOptionsBuilder', () => {
 
     it('encadeamento fluent funciona', () => {
         const opts = new ClientOptionsBuilder().cliUrl('localhost:9000').logLevel('info').autoStart(true).build();
-        expect(opts.connection).toMatchObject({ kind: 'uri', url: 'localhost:9000' });
-        expect(opts.logLevel).toBe('info');
+        expect(opts.runtime).toMatchObject({ kind: 'tcp', host: 'localhost', port: 9000 });
+        expect(opts.observability?.logLevel).toBe('info');
         expect('autoStart' in opts).toBe(false);
     });
 
@@ -638,12 +644,12 @@ describe('ClientOptionsBuilder', () => {
             process.env['COPILOT_CLI_PORT'] = '9011';
             process.env['COPILOT_LOG_LEVEL'] = 'DEBUG';
             const opts = buildCopilotClientOptionsFromEnv();
-            expect(opts.connection).toMatchObject({ kind: 'uri', url: 'http://127.0.0.1:9010' });
+            expect(opts.runtime).toMatchObject({ kind: 'tcp', host: '127.0.0.1', port: 9010 });
             expect('cliUrl' in opts).toBe(false);
             expect('cliPath' in opts).toBe(false);
             expect('useStdio' in opts).toBe(false);
             expect('port' in opts).toBe(false);
-            expect(opts.logLevel).toBe('debug');
+            expect(opts.observability?.logLevel).toBe('debug');
         } finally {
             process.env = original;
         }
@@ -666,8 +672,8 @@ describe('ClientOptionsBuilder', () => {
             process.env['FORCE_COLOR'] = '1';
             process.env['NO_COLOR'] = '1';
             const opts = buildCopilotClientOptionsFromEnv();
-            expect(opts.connection).toMatchObject({ kind: 'stdio', path: '/opt/copilot', args: ['--stdio'] });
-            expect(opts.workingDirectory).toBe('/workspace/copilot');
+            expect(opts.runtime).toMatchObject({ kind: 'spawned-stdio', path: '/opt/copilot', args: ['--stdio'] });
+            expect(spawned(opts).workingDirectory).toBe('/workspace/copilot');
             expect('cliPath' in opts).toBe(false);
             expect('cliArgs' in opts).toBe(false);
             expect('cwd' in opts).toBe(false);
@@ -675,11 +681,11 @@ describe('ClientOptionsBuilder', () => {
             expect('isChildProcess' in opts).toBe(false);
             expect('autoStart' in opts).toBe(false);
             expect('autoRestart' in opts).toBe(false);
-            expect(opts.gitHubToken).toBe('ghp_env');
-            expect(opts.useLoggedInUser).toBe(false);
-            expect(opts.env?.['NO_COLOR']).toBeUndefined();
-            expect(opts.env?.['NODE_OPTIONS']).toContain('--disable-warning=ExperimentalWarning');
-            expect(opts.telemetry).toMatchObject({
+            expect(opts.github?.token).toBe('ghp_env');
+            expect(opts.github?.useLoggedInUser).toBe(false);
+            expect(spawned(opts).env?.['NO_COLOR']).toBeUndefined();
+            expect(spawned(opts).env?.['NODE_OPTIONS']).toContain('--disable-warning=ExperimentalWarning');
+            expect(opts.observability?.telemetry).toMatchObject({
                 otlpEndpoint: 'http://localhost:4318',
                 sourceName: 'llm-b-terminal',
                 captureContent: true,
@@ -694,10 +700,10 @@ describe('ClientOptionsBuilder', () => {
         try {
             process.env['COPILOT_CLIENT_MODE'] = 'empty';
 
-            expect(buildTerminalCopilotClientOptions().mode).toBe('copilot-cli');
+            expect(buildTerminalCopilotClientOptions().mode).toBe('coding-agent');
             expect(buildServerCopilotClientOptions().mode).toBe('empty');
             expect(buildTerminalCopilotClientOptions({ mode: 'empty' }).mode).toBe('empty');
-            expect(buildServerCopilotClientOptions({ mode: 'copilot-cli' }).mode).toBe('copilot-cli');
+            expect(buildServerCopilotClientOptions({ mode: 'coding-agent' }).mode).toBe('coding-agent');
         } finally {
             process.env = original;
         }
@@ -716,9 +722,9 @@ describe('ClientOptionsBuilder', () => {
 
             const opts = buildCopilotClientOptionsFromEnv();
 
-            expect(opts.onListModels).toBeTypeOf('function');
-            await expect(opts.onListModels?.()).resolves.toHaveLength(2);
-            expect(opts.env?.['COPILOT_BYOK_API_KEY']).toBeUndefined();
+            expect(opts.models?.onListModels).toBeTypeOf('function');
+            await expect(opts.models?.onListModels?.()).resolves.toHaveLength(2);
+            expect(spawned(opts).env?.['COPILOT_BYOK_API_KEY']).toBeUndefined();
         } finally {
             process.env = original;
         }
@@ -747,8 +753,8 @@ describe('ClientOptionsBuilder', () => {
 
             const opts = buildTerminalCopilotClientOptions({ onListModels: gatewayHandler });
 
-            expect(opts.onListModels).toBe(gatewayHandler);
-            await expect(opts.onListModels?.()).resolves.toEqual([
+            expect(opts.models?.onListModels).toBe(gatewayHandler);
+            await expect(opts.models?.onListModels?.()).resolves.toEqual([
                 {
                     id: 'gateway-model',
                     name: 'Gateway Model',

@@ -12,11 +12,11 @@
 /**
  * @typedef {{
  *     sessionId: string;
- *     rpc: import('@github/copilot-sdk').CopilotSession['rpc'];
+ *     rpc: import('@microsoft/copilot-sdk').CopilotSession['rpc'];
  * }} RpcSessionPort
  *
  * @typedef {{
- *     rpc: import('@github/copilot-sdk').CopilotClient['rpc'];
+ *     rpc: import('@microsoft/copilot-sdk').CopilotClient['rpc'];
  * }} RpcClientPort
  */
 

@@ -13,6 +13,11 @@ import { parse as parseDotenv } from 'dotenv';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import http from 'node:http';
+import {
+    buildByokProbeCommands,
+    buildByokFixtureEnv,
+    startByokFixtureProviderServer,
+} from '../lib/terminal-byok-fixture.mjs';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -1318,37 +1323,6 @@ function buildControlOnlyProbeCommands() {
     ];
 }
 
-function buildByokProbeCommands({ fixtureBaseUrl = 'http://127.0.0.1:11434/v1' } = {}) {
-    return [
-        '/byok',
-        '/byok env',
-        '/byok providers',
-        '/byok health',
-        '/byok profiles',
-        '/byok models refresh',
-        '/byok models free reasoning safe 8',
-        '/byok recommend free reasoning safe 5',
-        '/byok use codex-fixture',
-        '/byok providers',
-        '/byok health',
-        '/byok models refresh',
-        '/byok models provider:openai-compatible free reasoning safe 8',
-        '/byok recommend provider:openai-compatible 5',
-        '/byok recommend free reasoning safe 5',
-        '/byok model fixture/model-b',
-        '/byok',
-        `/byok provider openai-compatible fixture/model-c ${fixtureBaseUrl}`,
-        '/byok',
-        '/byok use sdk',
-        '/byok',
-        '/usage now',
-        '/events 30',
-        '/events 30 --raw',
-        '/errors 10',
-        '/quit',
-    ];
-}
-
 function buildAutoProbeCommands({ profile = 'repo_agent' } = {}) {
     const routeProfile = profile || 'repo_agent';
     return [
@@ -1393,32 +1367,6 @@ function buildModelProbeCommands() {
         '/errors 10',
         '/quit',
     ];
-}
-
-function buildByokFixtureEnv({ baseUrl = 'http://127.0.0.1:11434/v1' } = {}) {
-    const fixtureToken = ['codex', 'fixture', 'token', 'never', 'print'].join('-');
-    return {
-        COPILOT_BYOK_ENABLED: 'false',
-        COPILOT_BYOK_MODEL_DISCOVERY_ENABLED: 'true',
-        COPILOT_BYOK_MODELS: 'fixture/model-a,fixture/model-b',
-        COPILOT_BYOK_PROFILES_JSON: JSON.stringify({
-            'codex-fixture': {
-                preset: 'openai-compatible',
-                baseUrl,
-                bearerToken: fixtureToken,
-                model: 'fixture/model-a',
-                models: 'fixture/model-a,fixture/model-b',
-                modelDiscoveryEnabled: true,
-                contextWindowTokens: 123456,
-                supportsReasoning: true,
-                supportsVision: false,
-                metadata: {
-                    owner: 'terminal-live',
-                    purpose: 'byok-control-plane-fixture',
-                },
-            },
-        }),
-    };
 }
 
 async function loadDotenvLocalEnv() {
@@ -2400,47 +2348,6 @@ function buildByokRealControlOnlyDiagnosticCommands() {
         '/events sources',
         '/errors 10',
     ];
-}
-
-function startByokFixtureProviderServer() {
-    /** @type {Promise<{ baseUrl: string; close: () => Promise<void> }>} */
-    return new Promise((resolve, reject) => {
-        const server = http.createServer((req, res) => {
-            if (req.url === '/v1/models' || req.url === '/models') {
-                res.writeHead(200, { 'content-type': 'application/json' });
-                res.end(
-                    JSON.stringify({
-                        object: 'list',
-                        data: [
-                            { id: 'fixture/model-a', object: 'model' },
-                            { id: 'fixture/model-b', object: 'model' },
-                            { id: 'fixture/model-remote-c', object: 'model' },
-                        ],
-                    }),
-                );
-                return;
-            }
-            res.writeHead(404, { 'content-type': 'application/json' });
-            res.end(JSON.stringify({ error: 'not_found' }));
-        });
-        server.once('error', reject);
-        server.listen(0, '127.0.0.1', () => {
-            const address = server.address();
-            if (!address || typeof address === 'string') {
-                server.close();
-                reject(new Error('BYOK fixture provider did not expose a TCP address'));
-                return;
-            }
-            server.unref();
-            resolve({
-                baseUrl: `http://127.0.0.1:${address.port}/v1`,
-                close: () =>
-                    new Promise((closeResolve) => {
-                        server.close(() => closeResolve());
-                    }),
-            });
-        });
-    });
 }
 
 function sendCommandSequence(
@@ -7483,7 +7390,12 @@ function evaluateOutput(
         },
         {
             id: 'no-terminal-errors',
-            pass: /nenhum erro recente/iu.test(plain) && !/\bERROR\b/.test(beforeRawWithoutExpectedScenarioMarkers),
+            pass:
+                !/registrada sem parâmetros|schema (?:de parâmetros )?inválido|LLM-B (?:bloqueada|degradada)/iu.test(
+                    plain,
+                ) &&
+                /nenhum erro recente/iu.test(plain) &&
+                !/\bERROR\b/.test(beforeRawWithoutExpectedScenarioMarkers),
             detail: 'rastreador de erros do terminal permaneceu limpo',
         },
         {
@@ -7631,7 +7543,12 @@ function evaluateControlOnlyOutput(/** @type {string} */ plain, /** @type {SseSu
         },
         {
             id: 'no-terminal-errors',
-            pass: /nenhum erro recente/iu.test(plain) && !/\bERROR\b/.test(plain),
+            pass:
+                !/registrada sem parâmetros|schema (?:de parâmetros )?inválido|LLM-B (?:bloqueada|degradada)/iu.test(
+                    plain,
+                ) &&
+                /nenhum erro recente/iu.test(plain) &&
+                !/\bERROR\b/.test(plain),
             detail: 'rastreador de erros do terminal permaneceu limpo',
         },
         {
@@ -7735,7 +7652,12 @@ function evaluateByokProbeOutput(
         },
         {
             id: 'no-terminal-errors',
-            pass: /nenhum erro recente/iu.test(plain) && !/\bERROR\b/.test(plain),
+            pass:
+                !/registrada sem parâmetros|schema (?:de parâmetros )?inválido|LLM-B (?:bloqueada|degradada)/iu.test(
+                    plain,
+                ) &&
+                /nenhum erro recente/iu.test(plain) &&
+                !/\bERROR\b/.test(plain),
             detail: 'rastreador de erros do terminal permaneceu limpo',
         },
         {
@@ -7954,7 +7876,12 @@ function evaluateAutoProbeOutput(
         },
         {
             id: 'no-terminal-errors',
-            pass: /nenhum erro recente/iu.test(plain) && !/\bERROR\b/.test(plain),
+            pass:
+                !/registrada sem parâmetros|schema (?:de parâmetros )?inválido|LLM-B (?:bloqueada|degradada)/iu.test(
+                    plain,
+                ) &&
+                /nenhum erro recente/iu.test(plain) &&
+                !/\bERROR\b/.test(plain),
             detail: 'rastreador de erros do terminal permaneceu limpo',
         },
         {
@@ -8045,7 +7972,12 @@ function evaluateModelProbeOutput(/** @type {string} */ plain, /** @type {SseSum
         },
         {
             id: 'no-terminal-errors',
-            pass: /nenhum erro recente/iu.test(plain) && !/\bERROR\b/.test(plain),
+            pass:
+                !/registrada sem parâmetros|schema (?:de parâmetros )?inválido|LLM-B (?:bloqueada|degradada)/iu.test(
+                    plain,
+                ) &&
+                /nenhum erro recente/iu.test(plain) &&
+                !/\bERROR\b/.test(plain),
             detail: 'rastreador de erros do terminal permaneceu limpo',
         },
         {
@@ -8629,6 +8561,7 @@ async function main() {
     const auditUxCycle = hasFlag('--audit-ux-cycle');
     const operatorUxCycle = hasFlag('--operator-ux-cycle');
     const reuseSdkSession = hasFlag('--reuse-sdk-session');
+    if (!reuseSdkSession) process.env['AGENT_STATE_FILE'] = path.join(outDir, 'agent-state.json');
     const byokProbe = hasFlag('--byok-probe');
     const byokFixture = hasFlag('--byok-fixture');
     const autoProbe = hasFlag('--auto-probe');
@@ -8662,9 +8595,15 @@ async function main() {
     const byokRealAltProfile = readArg('--byok-real-alt-profile', '');
     const byokRealModel = readArg('--byok-real-model', '');
     const byokRealAltModel = readArg('--byok-real-alt-model', '');
-    const byokRealRuntimeSelectorProfile = readArg('--byok-real-route-profile', '');
+    const byokRealRuntimeSelectorProfile = readArg(
+        '--byok-real-route-profile',
+        byokReal && !controlOnly && isModelGatewayToolScenario(liveScenario) ? 'repo_agent' : '',
+    );
     const byokRealRuntimeSelectorFallbackProfiles = runtimeSelectorFallbackProfiles(
-        readArg('--byok-real-route-fallback-profiles', ''),
+        readArg(
+            '--byok-real-route-fallback-profiles',
+            byokRealRuntimeSelectorProfile === 'repo_agent' ? 'code,tool_agent' : '',
+        ),
     );
     const byokRealRuntimeSelectorAutoAdmission =
         byokReal && !controlOnly && !dryRun && Boolean(optionalRuntimeSelectorString(byokRealRuntimeSelectorProfile));
@@ -8677,7 +8616,10 @@ async function main() {
         readArg('--byok-real-route-max-attempts-per-provider', '4'),
     );
     const byokRealRuntimeSelectorTemporaryFailureCooldownMs = Number(
-        readArg('--byok-real-route-temporary-failure-cooldown-ms', '0'),
+        readArg(
+            '--byok-real-route-temporary-failure-cooldown-ms',
+            byokRealRuntimeSelectorAutoAdmission ? '900000' : '0',
+        ),
     );
     const byokRealRuntimeSelectorTimeoutMs = Number(readArg('--byok-real-route-timeout-ms', '45000'));
     const byokRealRuntimeSelectorSelectionPolicy = readArg('--byok-real-route-selection-policy', '');
@@ -9033,6 +8975,9 @@ async function main() {
             ...(byokFixture ? buildByokFixtureEnv({ baseUrl: byokFixtureBaseUrl }) : {}),
             ...(modelControlProbe ? { COPILOT_BYOK_ENABLED: 'false' } : {}),
             ...(realByok?.env ?? {}),
+            LLM_B_PROFILE: byokFixture || byokReal || modelControlProbe ? '' : (process.env['LLM_B_PROFILE'] ?? 'sdk'),
+            AGENT_STATE_FILE: process.env['AGENT_STATE_FILE'] ?? '',
+
             COPILOT_LOG_LEVEL: 'INFO',
             COPILOT_MODEL: modelGatewayControlPlaneProbes
                 ? MODEL_GATEWAY_CONTROL_PLANE_COPILOT_MODEL
@@ -9663,7 +9608,11 @@ async function main() {
             postAskContinuationObserved = true;
             clearMissingRequiredAskDiagnosticTimer();
         }
-        if (postAskContinuationObserved && !postCommandsSent && TURN_SETTLED_AFTER_ASK_RE.test(afterAnswerPlain)) {
+        if (
+            postAskContinuationObserved &&
+            !postCommandsSent &&
+            (TURN_SETTLED_AFTER_ASK_RE.test(afterAnswerPlain) || REPL_PROMPT_TAIL_RE.test(afterAnswerPlain))
+        ) {
             schedulePostAnswerDiagnostics(500);
         }
         if (answerSent && !postCommandsSent && /Resposta\s+enviada para pergunta pendente/.test(plain)) {

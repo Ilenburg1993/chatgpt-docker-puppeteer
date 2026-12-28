@@ -151,10 +151,10 @@ const sessionEndInput = (overrides = {}) =>
 /** @param {string} sessionId */
 const inv = (sessionId = 'test-session') => ({ sessionId });
 
-/** @typedef {Extract<import('@github/copilot-sdk').PermissionRequest, { kind: 'shell' }>} ShellPermissionRequest */
-/** @typedef {Extract<import('@github/copilot-sdk').PermissionRequest, { kind: 'write' }>} WritePermissionRequest */
+/** @typedef {Extract<import('@microsoft/copilot-sdk').PermissionRequest, { kind: 'shell' }>} ShellPermissionRequest */
+/** @typedef {Extract<import('@microsoft/copilot-sdk').PermissionRequest, { kind: 'write' }>} WritePermissionRequest */
 
-/** @typedef {Extract<import('@github/copilot-sdk').PermissionRequest, { kind: 'custom-tool' }>} CustomToolPermissionRequest */
+/** @typedef {Extract<import('@microsoft/copilot-sdk').PermissionRequest, { kind: 'custom-tool' }>} CustomToolPermissionRequest */
 
 /**
  * @param {string} [toolName='custom-tool'] Default is `'custom-tool'`

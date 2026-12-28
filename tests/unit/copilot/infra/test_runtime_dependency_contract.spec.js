@@ -28,11 +28,11 @@ describe('copilot runtime dependency contract', () => {
         const lockPackages = asRecord(lockRecord['packages']);
         const rootLock = asRecord(lockPackages['']);
 
-        assert.equal(dependencies['minimatch'], '^10.2.6');
+        assert.equal(dependencies['minimatch'], '^11.0.27');
         assert.equal(devDependencies['minimatch'], undefined);
         assert.equal(dependencies['xxhash-wasm'], '^1.1.0');
 
-        assert.equal(asRecord(rootLock['dependencies'])['minimatch'], '^10.2.6');
+        assert.equal(asRecord(rootLock['dependencies'])['minimatch'], '^11.0.27');
         assert.equal(asRecord(rootLock['devDependencies'])['minimatch'], undefined);
         assert.equal(asRecord(rootLock['dependencies'])['xxhash-wasm'], '^1.1.0');
         assert.ok(lockPackages['node_modules/xxhash-wasm']);
@@ -43,7 +43,7 @@ describe('copilot runtime dependency contract', () => {
             assert.notEqual(asRecord(entry)['dev'], true, `${packageName} must not be dev-only`);
         }
 
-        assert.equal(dependencies['p-limit'], '^7.3.1');
-        assert.equal(dependencies['ignore'], '^7.0.6');
+        assert.equal(dependencies['p-limit'], '^7.3.3');
+        assert.equal(dependencies['ignore'], '^7.0.18');
     });
 });

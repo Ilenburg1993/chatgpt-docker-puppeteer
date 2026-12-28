@@ -28,7 +28,7 @@ const mocks = vi.hoisted(() => ({
     },
 }));
 
-vi.mock('@github/copilot-sdk', () => ({
+vi.mock('@microsoft/copilot-sdk', () => ({
     SYSTEM_MESSAGE_SECTIONS: mocks.SYSTEM_MESSAGE_SECTIONS,
     SYSTEM_PROMPT_SECTIONS: mocks.SYSTEM_MESSAGE_SECTIONS,
     defineTool: vi.fn(),
@@ -229,9 +229,9 @@ describe('SESSION_EVENTS', () => {
         expect(new Set(values).size).toBe(values.length);
     });
 
-    it('cobre todos os event types gerados pelo @github/copilot-sdk 1.0', () => {
+    it('cobre todos os event types gerados pelo @microsoft/copilot-sdk 2.0', () => {
         const sessionEventsDts = readFileSync(
-            resolve(process.cwd(), 'node_modules/@github/copilot-sdk/dist/generated/session-events.d.ts'),
+            resolve(process.cwd(), 'node_modules/@microsoft/copilot-sdk/dist/generated/session-events.d.ts'),
             'utf8',
         );
         const generated = [
@@ -245,7 +245,7 @@ describe('SESSION_EVENTS', () => {
         const localSet = new Set(/** @type {string[]} */ (local));
         const missing = generated.filter((eventType) => !localSet.has(eventType));
 
-        expect(generated).toHaveLength(113);
+        expect(generated).toHaveLength(168);
         expect(missing).toEqual([]);
         expect(local).toContain('custom');
     });
@@ -280,7 +280,7 @@ describe('INFINITE_SESSION_DEFAULTS', () => {
 describe('SDK 1.0 type contracts', () => {
     it('ToolBinaryResult.type permanece restrito a image/resource no SDK vendor', () => {
         const typesDts = readFileSync(
-            resolve(process.cwd(), 'node_modules/@github/copilot-sdk/dist/types.d.ts'),
+            resolve(process.cwd(), 'node_modules/@microsoft/copilot-sdk/dist/types.d.ts'),
             'utf8',
         );
 

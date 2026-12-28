@@ -118,9 +118,9 @@ export async function modelGetCurrent(session) {
  * @param {string} modelId
  * @param {{
  *     reasoningEffort?: string;
- *     reasoningSummary?: import('@github/copilot-sdk').ReasoningSummary;
- *     contextTier?: import('@github/copilot-sdk').ContextTier;
- *     modelCapabilities?: import('@github/copilot-sdk').ModelCapabilitiesOverride;
+ *     reasoningSummary?: import('@microsoft/copilot-sdk').ReasoningSummary;
+ *     contextTier?: import('@microsoft/copilot-sdk').ContextTier;
+ *     modelCapabilities?: import('@microsoft/copilot-sdk').ModelCapabilitiesOverride;
  * }} [options]
  * @returns {Promise<ModelSwitchResult>}
  */
@@ -135,9 +135,9 @@ export async function modelSwitchTo(session, modelId, options) {
          * @type {{
          *     modelId: string;
          *     reasoningEffort?: string;
-         *     reasoningSummary?: import('@github/copilot-sdk').ReasoningSummary;
-         *     contextTier?: import('@github/copilot-sdk').ContextTier;
-         *     modelCapabilities?: import('@github/copilot-sdk').ModelCapabilitiesOverride;
+         *     reasoningSummary?: import('@microsoft/copilot-sdk').ReasoningSummary;
+         *     contextTier?: import('@microsoft/copilot-sdk').ContextTier;
+         *     modelCapabilities?: import('@microsoft/copilot-sdk').ModelCapabilitiesOverride;
          * }}
          */ ({
             modelId,

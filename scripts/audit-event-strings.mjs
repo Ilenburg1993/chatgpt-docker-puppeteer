@@ -125,7 +125,7 @@ const NODE_PROCESS_EVENTS = new Set([
  *
  * @readonly
  */
-const UI_LOCAL_EVENTS = new Set(['activity:changed', 'phase:changed']);
+const UI_LOCAL_EVENTS = new Set(['activity:observed', 'activity:changed', 'phase:changed']);
 
 /**
  * Eventos de infra, stream ou APIs Node/EventEmitter locais.
@@ -133,6 +133,18 @@ const UI_LOCAL_EVENTS = new Set(['activity:changed', 'phase:changed']);
  * @readonly
  */
 const INFRA_LOCAL_EVENTS = new Set([
+    'clientError',
+    'dropRequest',
+    'connect',
+    'session',
+    'stream',
+    'sessionError',
+    'tlsClientError',
+    'unknownProtocol',
+    'spawn',
+    'socket',
+    'lookup',
+    'secureConnect',
     'close',
     'connection',
     'data',

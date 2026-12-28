@@ -69,7 +69,7 @@ const SdkCustomAgentConfigSchema = z.object({
  *     displayName?: string;
  *     description?: string | undefined;
  *     prompt?: string;
- *     mcpServers?: Record<string, import('@github/copilot-sdk').MCPServerConfig>;
+ *     mcpServers?: Record<string, import('@microsoft/copilot-sdk').MCPServerConfig>;
  *     infer?: boolean;
  *     skills?: string[];
  *     priority?: 'maestro';

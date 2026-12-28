@@ -6,11 +6,11 @@ import { normalizeMessageOptions } from '#copilot/sdk';
 import { sendSession, sendSessionAndWait } from '#copilot/sdk/session-runtime';
 
 /**
- * @param {Partial<import('@github/copilot-sdk').CopilotSession>} [overrides]
- * @returns {import('@github/copilot-sdk').CopilotSession}
+ * @param {Partial<import('@microsoft/copilot-sdk').CopilotSession>} [overrides]
+ * @returns {import('@microsoft/copilot-sdk').CopilotSession}
  */
 function fakeSession(overrides = {}) {
-    return /** @type {import('@github/copilot-sdk').CopilotSession} */ (
+    return /** @type {import('@microsoft/copilot-sdk').CopilotSession} */ (
         /** @type {unknown} */ ({
             sessionId: 'sess-message-options',
             send: vi.fn(async () => 'msg-1'),

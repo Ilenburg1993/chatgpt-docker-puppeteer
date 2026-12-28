@@ -6,7 +6,7 @@
  */
 
 /**
- * @typedef {NonNullable<import('@github/copilot-sdk').MessageOptions['attachments']>[number]} MessageAttachment
+ * @typedef {NonNullable<import('@microsoft/copilot-sdk').MessageOptions['attachments']>[number]} MessageAttachment
  *
  * @typedef {Extract<MessageAttachment, { type: 'file' }>} FileAttachment
  *

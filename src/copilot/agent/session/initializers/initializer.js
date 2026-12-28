@@ -751,6 +751,7 @@ function buildSdkSessionLocalMetadataMap(state, sessionId, input) {
  *
  * @param {CopilotClient} client - Instância do CopilotClient
  * @param {object} sessionOptions - Opções para createSession/resumeSession
+ * @param {string} [sessionOptions.requiredSessionId] - Identidade obrigatória durante troca de rota
  * @param {string} [sessionOptions.model] - Modelo a usar (padrão: 'auto')
  * @param {'low' | 'medium' | 'high' | 'xhigh'} [sessionOptions.reasoningEffort] - Esforço de raciocínio para o3/o4-mini
  * @param {import('#copilot/sdk/types').PermissionHandler} [sessionOptions.onPermissionRequest]
@@ -775,7 +776,9 @@ export async function initOrResumeSession(client, sessionOptions) {
     const persistedGatewayRoute = readPersistedModelGatewayActiveRoute(
         state ? Reflect.get(state, 'modelGatewayActiveRoute') : null,
     );
-    const persistedResumeSessionId = _validateSessionForResume(state?.sessionId, state?.resumedAt ?? state?.startedAt);
+    const persistedResumeSessionId =
+        sessionOptions.requiredSessionId ||
+        _validateSessionForResume(state?.sessionId, state?.resumedAt ?? state?.startedAt);
     const resolvedGatewayRoute = persistedGatewayRoute
         ? applyModelGatewayBindingStrategy(persistedGatewayRoute, {
               currentRoute: persistedGatewayRoute,
@@ -852,6 +855,8 @@ export async function initOrResumeSession(client, sessionOptions) {
     /** @type {Record<string, unknown>} */
     const opts = {
         model,
+        // O runtime v2 persiste sessões nomeadas antes do primeiro turno.
+        name: 'LLM-B',
         streaming: bootSessionDefaults.streaming,
         // Limiar dinâmico lido da variável de módulo (configurável via setBackgroundCompactionThreshold).
         infiniteSessions: { enabled: true, backgroundCompactionThreshold: _backgroundCompactionThreshold },
@@ -891,7 +896,7 @@ export async function initOrResumeSession(client, sessionOptions) {
     let sdkSessionBootReason = savedSessionId
         ? 'auto-resume-persisted-session'
         : 'auto-create-without-resume-candidate';
-    const nextSdkSessionBoot = readNextSdkSessionBootSelection(state);
+    const nextSdkSessionBoot = sessionOptions.requiredSessionId ? null : readNextSdkSessionBootSelection(state);
     if (nextSdkSessionBoot?.mode === 'new') {
         log('INFO', '[PersistentSession] Diretiva do operador: criar nova sessão SDK neste boot.');
         requestedSdkSessionBootMode = 'new';
@@ -913,7 +918,7 @@ export async function initOrResumeSession(client, sessionOptions) {
         }
     }
     const providerResumeDecision = validatePersistedSessionForProviderResume(state, byok, model);
-    let sameSessionReattachRequired = false;
+    let sameSessionReattachRequired = Boolean(sessionOptions.requiredSessionId);
     if (savedSessionId && !providerResumeDecision.ok && !nextSdkSessionBoot) {
         log(
             'INFO',
@@ -923,7 +928,7 @@ export async function initOrResumeSession(client, sessionOptions) {
         sameSessionReattachRequired = true;
     }
     const allowSessionRotation = Reflect.get(sessionOptions, 'allowSessionRotation') === true;
-    if (savedSessionId && allowSessionRotation) {
+    if (!sameSessionReattachRequired && savedSessionId && allowSessionRotation) {
         const { shouldRotateSession } = await import('../lifecycle/rotation.js');
         /** @type {import('../lifecycle/rotation.js').RotationContext} */
         const rotationCtx = {};

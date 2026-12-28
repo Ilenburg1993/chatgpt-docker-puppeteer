@@ -1,3 +1,4 @@
+import { projectSession } from './project-session.js';
 // @ts-check
 /**
  * src/copilot/lib/session.js
@@ -18,20 +19,21 @@
 
 import { sleep } from '#copilot/infra/public/concurrency/resilience';
 import { toError } from '#copilot/infra/public/platform/error';
-import { CopilotClient, RuntimeConnection } from '@github/copilot-sdk';
+import { tcpConnection } from './client-options.js';
+import { CopilotClient } from '@microsoft/copilot-sdk';
 import { DEFAULT_MODEL, INFINITE_SESSION_DEFAULTS, REASONING_EFFORTS } from '../constants.js';
 import { getSdkErrorFingerprint, getSdkRecoveryPolicy, toSdkOperationError } from '../errors.js';
 import { log } from '../logger.js';
 import { emitSdkOperationMetric } from '../telemetry/operation-metrics.js';
 import { createConfiguredPermissionHandler } from './permission-controller.js';
 /**
- * @typedef {import('@github/copilot-sdk').CopilotSession} CopilotSession
+ * @typedef {import('@microsoft/copilot-sdk').CopilotSession} CopilotSession
  *
- * @typedef {import('@github/copilot-sdk').SessionConfig} SessionConfig
+ * @typedef {import('../types.js').SessionConfig} SessionConfig
  *
- * @typedef {import('@github/copilot-sdk').PermissionHandler} PermissionHandler
+ * @typedef {import('@microsoft/copilot-sdk').PermissionHandler} PermissionHandler
  *
- * @typedef {import('@github/copilot-sdk').Tool[]} ToolList
+ * @typedef {import('@microsoft/copilot-sdk').Tool[]} ToolList
  *
  * @typedef {'low' | 'medium' | 'high' | 'xhigh'} ReasoningEffortLevel
  */
@@ -42,14 +44,14 @@ import { createConfiguredPermissionHandler } from './permission-controller.js';
  * @template {SessionIdentityPort} TSession
  * @typedef {{
  *     start?: (() => Promise<void>) | undefined;
- *     createSession: (config: SessionConfig) => Promise<TSession>;
+ *     createSession: (config: import('@microsoft/copilot-sdk').CreateSessionOptions) => Promise<TSession>;
  *     resumeSession: (
  *         sessionId: string,
- *         config: import('@github/copilot-sdk').ResumeSessionConfig,
+ *         config: import('@microsoft/copilot-sdk').ResumeSessionOptions,
  *     ) => Promise<TSession>;
  *     listSessions: (
- *         filter?: import('@github/copilot-sdk').SessionListFilter,
- *     ) => Promise<import('@github/copilot-sdk').SessionMetadata[]>;
+ *         filter?: import('@microsoft/copilot-sdk').SessionListFilter,
+ *     ) => Promise<import('@microsoft/copilot-sdk').SessionMetadata[]>;
  *     deleteSession: (sessionId: string) => Promise<void>;
  * }} SessionLifecycleClientPort
  */
@@ -87,6 +89,7 @@ export async function resolveSessionCreateModel(model, fallback = DEFAULT_MODEL)
 
 /**
  * @typedef {Object} SessionCreateOptions
+ * @property {string} [name]
  * @property {string} [sessionId] - ID customizado da sessão
  * @property {string} [model] - Modelo LLM (ex: 'gpt-4.1', 'claude-sonnet-4-5')
  * @property {string} [clientName] - Identificador do client no User-Agent do SDK
@@ -105,8 +108,8 @@ export async function resolveSessionCreateModel(model, fallback = DEFAULT_MODEL)
  * @property {SessionConfig['modelCapabilities']} [modelCapabilities] - Overrides granulares de capabilities do modelo
  * @property {boolean} [enableConfigDiscovery] - Descobrir MCP/skills/configs a partir do workingDirectory
  * @property {boolean} [includeSubAgentStreamingEvents] - Incluir deltas de streaming de subagentes
- * @property {Record<string, import('@github/copilot-sdk').MCPServerConfig>} [mcpServers] - MCP servers para a sessao
- * @property {import('@github/copilot-sdk').CustomAgentConfig[]} [customAgents] - Agentes customizados
+ * @property {Record<string, import('@microsoft/copilot-sdk').MCPServerConfig>} [mcpServers] - MCP servers para a sessao
+ * @property {import('@microsoft/copilot-sdk').CustomAgentConfig[]} [customAgents] - Agentes customizados
  * @property {SessionConfig['defaultAgent']} [defaultAgent] - Configuração do agente default da sessão
  * @property {boolean} [streaming] - Habilitar streaming (default: true)
  * @property {string[]} [availableTools] - Lista de tools permitidas (overrides excludedTools)
@@ -128,8 +131,8 @@ export async function resolveSessionCreateModel(model, fallback = DEFAULT_MODEL)
  * @property {string} [clientName] - Identificador do client no User-Agent do SDK
  * @property {string} [model] - Modelo alvo da sessão retomada, quando suportado
  * @property {ReasoningEffortLevel} [reasoningEffort] - Esforço de reasoning para a sessão retomada
- * @property {import('@github/copilot-sdk').ReasoningSummary} [reasoningSummary] - Nível de sumarização do reasoning
- * @property {import('@github/copilot-sdk').ContextTier} [contextTier] - Tier de contexto solicitado ao SDK
+ * @property {import('@microsoft/copilot-sdk').ReasoningSummary} [reasoningSummary] - Nível de sumarização do reasoning
+ * @property {import('@microsoft/copilot-sdk').ContextTier} [contextTier] - Tier de contexto solicitado ao SDK
  * @property {PermissionHandler} [onPermissionRequest]
  * @property {SessionConfig['onUserInputRequest']} [onUserInputRequest]
  * @property {SessionConfig['onElicitationRequest']} [onElicitationRequest]
@@ -143,8 +146,8 @@ export async function resolveSessionCreateModel(model, fallback = DEFAULT_MODEL)
  * @property {SessionConfig['modelCapabilities']} [modelCapabilities] - Overrides granulares de capabilities do modelo
  * @property {boolean} [enableConfigDiscovery] - Descobrir MCP/skills/configs a partir do workingDirectory
  * @property {boolean} [includeSubAgentStreamingEvents] - Incluir deltas de streaming de subagentes
- * @property {Record<string, import('@github/copilot-sdk').MCPServerConfig>} [mcpServers] - MCP servers da sessão
- * @property {import('@github/copilot-sdk').CustomAgentConfig[]} [customAgents] - Agentes customizados
+ * @property {Record<string, import('@microsoft/copilot-sdk').MCPServerConfig>} [mcpServers] - MCP servers da sessão
+ * @property {import('@microsoft/copilot-sdk').CustomAgentConfig[]} [customAgents] - Agentes customizados
  * @property {SessionConfig['defaultAgent']} [defaultAgent] - Configuração do agente default da sessão
  * @property {boolean} [streaming]
  * @property {string[]} [availableTools] - Lista de tools permitidas
@@ -248,7 +251,9 @@ const EXPECTED_RESUME_MISS_PATTERNS = [
     'session is not active',
 ];
 
-const SDK10_SESSION_BASE_PASSTHROUGH_KEYS = Object.freeze([
+const SESSION_BASE_PASSTHROUGH_KEYS = Object.freeze([
+    'openCanvases',
+    'sessionLimits',
     'reasoningSummary',
     'contextTier',
     'largeOutput',
@@ -299,13 +304,13 @@ function isExpectedResumeMiss(operation, error) {
 }
 
 /**
- * Copia campos oficiais do SDK 1.0 ainda não modelados na API fluent local.
+ * Copia campos oficiais do domínio ainda não modelados na API fluent local.
  *
  * @param {Record<string, unknown>} source
  * @param {Record<string, unknown>} target
  */
-function copySdk10SessionBasePassthroughOptions(source, target) {
-    for (const key of SDK10_SESSION_BASE_PASSTHROUGH_KEYS) {
+function copySessionBasePassthroughOptions(source, target) {
+    for (const key of SESSION_BASE_PASSTHROUGH_KEYS) {
         if (Object.prototype.hasOwnProperty.call(source, key) && source[key] !== undefined) {
             target[key] = source[key];
         }
@@ -458,7 +463,7 @@ function getDefaultGpt5MiniReasoningEffort() {
  *
  * @param {SessionCreateOptions | SessionResumeOptions} opts
  * @param {'create' | 'resume'} mode
- * @returns {import('@github/copilot-sdk').SessionConfig | import('@github/copilot-sdk').ResumeSessionConfig}
+ * @returns {import('../types.js').SessionConfig | import('../types.js').ResumeSessionConfig}
  */
 function buildSessionConfig(opts, mode) {
     if (!opts.onPermissionRequest) {
@@ -470,20 +475,21 @@ function buildSessionConfig(opts, mode) {
     }
 
     /**
-     * @type {Partial<import('@github/copilot-sdk').SessionConfig> &
-     *     Partial<import('@github/copilot-sdk').ResumeSessionConfig> & { disableResume?: boolean }}
+     * @type {Partial<import('../types.js').SessionConfig> &
+     *     Partial<import('../types.js').ResumeSessionConfig> & { disableResume?: boolean }}
      */
     const cfg = {
         streaming: opts.streaming ?? true,
         onPermissionRequest: opts.onPermissionRequest ?? createConfiguredPermissionHandler(),
     };
-    copySdk10SessionBasePassthroughOptions(
+    copySessionBasePassthroughOptions(
         /** @type {Record<string, unknown>} */ (opts),
         /** @type {Record<string, unknown>} */ (cfg),
     );
 
     if (mode === 'create') {
         const co = /** @type {SessionCreateOptions} */ (opts);
+        if (co.name !== undefined) cfg.name = co.name;
         if (co.sessionId !== undefined) cfg.sessionId = co.sessionId;
         if (co.model !== undefined) cfg.model = co.model;
         if (co.clientName !== undefined) cfg.clientName = co.clientName;
@@ -583,11 +589,9 @@ function buildSessionConfig(opts, mode) {
 
     const systemMsg = buildSystemMessageConfig(opts.systemMessage, opts.systemMessageContent);
     if (systemMsg !== undefined)
-        cfg.systemMessage = /** @type {import('@github/copilot-sdk').SystemMessageConfig} */ (systemMsg);
+        cfg.systemMessage = /** @type {import('@microsoft/copilot-sdk').SystemMessageConfig} */ (systemMsg);
 
-    return /** @type {import('@github/copilot-sdk').SessionConfig | import('@github/copilot-sdk').ResumeSessionConfig} */ (
-        cfg
-    );
+    return /** @type {import('../types.js').SessionConfig | import('../types.js').ResumeSessionConfig} */ (cfg);
 }
 
 /**
@@ -601,8 +605,8 @@ function buildSessionConfig(opts, mode) {
  * @returns {{
  *     model?: string | undefined;
  *     reasoningEffort?: ReasoningEffortLevel | undefined;
- *     reasoningSummary?: import('@github/copilot-sdk').ReasoningSummary | undefined;
- *     contextTier?: import('@github/copilot-sdk').ContextTier | undefined;
+ *     reasoningSummary?: import('@microsoft/copilot-sdk').ReasoningSummary | undefined;
+ *     contextTier?: import('@microsoft/copilot-sdk').ContextTier | undefined;
  * }}
  */
 function normalizeResumeModelSelection(options) {
@@ -685,7 +689,7 @@ export async function createSession(client, opts) {
             model,
             reasoningEffort: reasoningEffort ?? null,
         },
-        run: async () => client.createSession(config),
+        run: async () => client.createSession(projectSession(config)),
     });
     log('INFO', `[lib/session] Sessao criada: ${session.sessionId}`);
     return {
@@ -755,7 +759,7 @@ export async function resumeSession(client, sessionId, opts) {
             contextTier: normalizedSelection.contextTier ?? null,
             suppressResumeEvent: Boolean(/** @type {{ suppressResumeEvent?: boolean }} */ (config).suppressResumeEvent),
         },
-        run: async () => client.resumeSession(sessionId, config),
+        run: async () => client.resumeSession(sessionId, projectSession(config)),
     });
     log('INFO', `[lib/session] Sessao retomada: ${session.sessionId}`);
     return {
@@ -800,8 +804,8 @@ export async function resumeOrCreate(client, existingSessionId, opts) {
  *
  * @param {SessionLifecycleClientPort<SessionIdentityPort>} client - Cliente com as capacidades de lifecycle consumidas
  *   aqui
- * @param {import('@github/copilot-sdk').SessionListFilter} [filter] - Filtro opcional
- * @returns {Promise<import('@github/copilot-sdk').SessionMetadata[]>}
+ * @param {import('@microsoft/copilot-sdk').SessionListFilter} [filter] - Filtro opcional
+ * @returns {Promise<import('@microsoft/copilot-sdk').SessionMetadata[]>}
  * @throws {Error} Se a comunicação com o SDK falhar
  */
 export async function listSessions(client, filter) {
@@ -869,7 +873,7 @@ export function createClientFromCliUrl(cliUrl) {
         throw new TypeError('[lib/session/createClientFromCliUrl] cliUrl deve ser string não-vazia.');
     }
     log('INFO', `[lib/session] Conectando ao CLI externo: ${cliUrl}`);
-    return new CopilotClient({ connection: RuntimeConnection.forUri(cliUrl) });
+    return new CopilotClient({ mode: 'coding-agent', runtime: tcpConnection(cliUrl) });
 }
 
 /** @internal Expõe funções internas para testes unitários. */

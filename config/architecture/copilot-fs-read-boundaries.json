@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "policy": "copilot-direct-fs-read-debt-exact-counts",
-  "generatedAt": "2026-08-21T03:02:20.745Z",
+  "generatedAt": "2026-12-27T22:24:00.000Z",
   "lowLevelRoot": "src/copilot/infra/filesystem/",
   "entries": [
     {
@@ -12,22 +12,11 @@
       }
     },
     {
-      "file": "src/copilot/infra/cache/memory/l1-verifier.js",
+      "file": "src/copilot/infra/cache/memory/runtime/verifier.js",
       "classification": "low-level-exception",
       "operations": {
         "readFile": 1,
         "stat": 1
-      }
-    },
-    {
-      "file": "src/copilot/infra/concurrency/locks/file/legacy.js",
-      "classification": "low-level-exception",
-      "operations": {
-        "existsSync": 1,
-        "lstat": 1,
-        "lstatSync": 1,
-        "readFile": 1,
-        "readFileSync": 1
       }
     },
     {
@@ -47,10 +36,28 @@
       }
     },
     {
-      "file": "src/copilot/infra/indexing/context/prefetch/read-through.js",
-      "classification": "low-level-exception",
+      "file": "src/copilot/infra/governance/mutable-state.js",
+      "classification": "adapter-boundary",
       "operations": {
-        "stat": 1
+        "readdirSync": 1,
+        "readFileSync": 1
+      }
+    },
+    {
+      "file": "src/copilot/infra/governance/public-api-authority.js",
+      "classification": "adapter-boundary",
+      "operations": {
+        "existsSync": 1,
+        "readFileSync": 1
+      }
+    },
+    {
+      "file": "src/copilot/infra/governance/public-api-cost-engine.js",
+      "classification": "adapter-boundary",
+      "operations": {
+        "existsSync": 1,
+        "readFileSync": 2,
+        "statSync": 1
       }
     },
     {
@@ -76,17 +83,17 @@
       }
     },
     {
+      "file": "src/copilot/infra/persistence/jsonl/size-tracker/service.js",
+      "classification": "low-level-exception",
+      "operations": {
+        "stat": 1
+      }
+    },
+    {
       "file": "src/copilot/infra/persistence/jsonl/tail.js",
       "classification": "low-level-exception",
       "operations": {
         "open:read": 1
-      }
-    },
-    {
-      "file": "src/copilot/infra/persistence/jsonl/writer/size-tracker.js",
-      "classification": "low-level-exception",
-      "operations": {
-        "stat": 1
       }
     },
     {
@@ -97,33 +104,18 @@
       }
     },
     {
-      "file": "src/copilot/mcp/openai/secure-tunnel-readiness.js",
+      "file": "src/copilot/infra/platform/process/executable/service.js",
       "classification": "system-probe",
       "operations": {
-        "accessSync": 1
+        "accessSync": 1,
+        "statSync": 1
       }
     },
     {
-      "file": "src/copilot/mcp/scripts/stateful-env.js",
-      "classification": "bootstrap-boundary",
+      "file": "src/copilot/model-gateway/readiness/live-readiness.js",
+      "classification": "system-probe",
       "operations": {
-        "existsSync": 1,
-        "readFileSync": 2,
-        "statSync": 2
-      }
-    },
-    {
-      "file": "src/copilot/terminal/capabilities/external-tools.js",
-      "classification": "bootstrap-boundary",
-      "operations": {
-        "accessSync": 1
-      }
-    },
-    {
-      "file": "src/copilot/tools/code/code-tools.js",
-      "classification": "bootstrap-boundary",
-      "operations": {
-        "existsSync": 1
+        "access": 1
       }
     }
   ],

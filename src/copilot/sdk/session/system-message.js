@@ -2,10 +2,10 @@
 /**
  * src/copilot/sdk/system-message.js
  *
- * Faixa 3 / F11-F15 — Builder centralizado de SystemMessageConfig do `@github/copilot-sdk`. Ponto único para criação de
+ * Faixa 3 / F11-F15 — Builder centralizado de SystemMessageConfig do `@microsoft/copilot-sdk`. Ponto único para criação de
  * configurações de system prompt.
  *
- * Consumers **não** devem importar `SYSTEM_MESSAGE_SECTIONS` diretamente do `@github/copilot-sdk`.
+ * Consumers **não** devem importar `SYSTEM_MESSAGE_SECTIONS` diretamente do `@microsoft/copilot-sdk`.
  *
  * Tres modos suportados pelo SDK:
  *
@@ -18,11 +18,11 @@
  * @see module:copilot/config/system-prompt
  */
 
-import * as CopilotSdk from '@github/copilot-sdk';
+import * as CopilotSdk from '@microsoft/copilot-sdk';
 
 /**
- * @typedef {typeof import('@github/copilot-sdk') & {
- *     SYSTEM_PROMPT_SECTIONS?: typeof import('@github/copilot-sdk').SYSTEM_MESSAGE_SECTIONS;
+ * @typedef {typeof import('@microsoft/copilot-sdk') & {
+ *     SYSTEM_PROMPT_SECTIONS?: typeof import('@microsoft/copilot-sdk').SYSTEM_MESSAGE_SECTIONS;
  * }} CopilotSdkNamespace
  */
 
@@ -37,21 +37,21 @@ export const SYSTEM_MESSAGE_SECTIONS =
 export const SYSTEM_PROMPT_SECTIONS = SYSTEM_MESSAGE_SECTIONS;
 
 /**
- * @typedef {import('@github/copilot-sdk').SystemMessageConfig} SystemMessageConfig
+ * @typedef {import('@microsoft/copilot-sdk').SystemMessageConfig} SystemMessageConfig
  *
- * @typedef {import('@github/copilot-sdk').SystemMessageAppendConfig} SystemMessageAppendConfig
+ * @typedef {import('@microsoft/copilot-sdk').SystemMessageAppendConfig} SystemMessageAppendConfig
  *
- * @typedef {import('@github/copilot-sdk').SystemMessageReplaceConfig} SystemMessageReplaceConfig
+ * @typedef {import('@microsoft/copilot-sdk').SystemMessageReplaceConfig} SystemMessageReplaceConfig
  *
- * @typedef {import('@github/copilot-sdk').SystemMessageCustomizeConfig} SystemMessageCustomizeConfig
+ * @typedef {import('@microsoft/copilot-sdk').SystemMessageCustomizeConfig} SystemMessageCustomizeConfig
  *
- * @typedef {import('@github/copilot-sdk').SystemMessageSection} SystemMessageSection
+ * @typedef {import('@microsoft/copilot-sdk').SystemMessageSection} SystemMessageSection
  *
- * @typedef {import('@github/copilot-sdk').SectionOverride} SectionOverride
+ * @typedef {import('@microsoft/copilot-sdk').SectionOverride} SectionOverride
  *
- * @typedef {import('@github/copilot-sdk').SectionOverrideAction} SectionOverrideAction
+ * @typedef {import('@microsoft/copilot-sdk').SectionOverrideAction} SectionOverrideAction
  *
- * @typedef {import('@github/copilot-sdk').SectionTransformFn} SectionTransformFn
+ * @typedef {import('@microsoft/copilot-sdk').SectionTransformFn} SectionTransformFn
  */
 
 // ─── Detecção de suporte customize ────────────────────────────────────────────

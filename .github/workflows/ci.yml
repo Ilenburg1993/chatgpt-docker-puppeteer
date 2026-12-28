@@ -46,7 +46,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v6
         with:
-          node-version: "24"
+          node-version: "24.22.3"
           cache: "npm"
 
       - name: Prepare npm environment
@@ -83,6 +83,7 @@ jobs:
         run: |
           npm run copilot:docs:check
           npm run copilot:architecture:check
+          npm run test:copilot:scripts
           node scripts/ci/validate-workflows.mjs
 
       - name: Build step summary
@@ -187,7 +188,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v6
         with:
-          node-version: "24"
+          node-version: "24.22.3"
           cache: "npm"
 
       - name: Install dependencies
@@ -214,7 +215,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v6
         with:
-          node-version: "24"
+          node-version: "24.22.3"
           cache: "npm"
 
       - name: Prepare npm environment

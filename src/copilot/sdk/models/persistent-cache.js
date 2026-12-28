@@ -18,7 +18,7 @@ import { log } from '../logger.js';
 import { resolvePersistentConfigFile } from '../persistent-paths.js';
 
 /**
- * @typedef {import('@github/copilot-sdk').ModelInfo} ModelInfo
+ * @typedef {import('@microsoft/copilot-sdk').Model} ModelInfo
  *
  * @typedef {object} PersistentModelListCache
  * @property {string} schema - "ModelInfo[]" (for validation)

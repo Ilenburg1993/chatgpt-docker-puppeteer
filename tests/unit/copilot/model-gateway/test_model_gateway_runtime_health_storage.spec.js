@@ -18,17 +18,18 @@ import {
 } from '#copilot/model-gateway';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-/** @returns {Promise<import('better-sqlite3').default>} */
+/** @returns {Promise<import('better-sqlite3').Database>} */
 async function memoryDatabase() {
     const { default: Database } = await import('better-sqlite3');
     return new Database(':memory:');
 }
 
-/** @param {import('better-sqlite3').default} db @param {string} table */
+/** @param {import('better-sqlite3').Database} db @param {string} table */
 function rowCount(db, table) {
     return /** @type {{ count: number }} */ (db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get()).count;
 }
 
+/** @param {string} providerModel @param {number} timestamp */
 function runtimeRecord(providerModel, timestamp, status = 'ok') {
     return {
         key: `default|openrouter|${providerModel}`,
@@ -163,11 +164,7 @@ describe('Model Gateway runtime-health SQLite storage', () => {
     });
 
     it('re-arms a delta that arrives while the previous SQLite batch is in flight', async () => {
-        /** @type {((value?: unknown) => void) | null} */
-        let releaseFirstWrite = null;
-        const firstWriteGate = new Promise((resolve) => {
-            releaseFirstWrite = resolve;
-        });
+        const { promise: firstWriteGate, resolve: releaseFirstWrite } = Promise.withResolvers();
         /** @type {string[][]} */
         const writes = [];
         let writeCount = 0;
@@ -210,7 +207,7 @@ describe('Model Gateway runtime-health SQLite storage', () => {
             providerModel: 'model-b',
             timestamp: 2_000,
         });
-        releaseFirstWrite?.();
+        releaseFirstWrite(undefined);
         await firstFlush;
         await controller.flush();
         controller.dispose();
@@ -369,10 +366,10 @@ describe('Model Gateway runtime-health SQLite storage', () => {
         });
 
         clearByokProviderModelHealth();
-        for (const [providerModel, timestamp] of [
+        for (const [providerModel, timestamp] of /** @type {const} */ ([
             ['model-a', 1_000],
             ['model-b', 2_000],
-        ]) {
+        ])) {
             recordByokProviderModelCallSuccess({
                 routeProfile: 'default',
                 providerId: 'openrouter',
@@ -393,11 +390,7 @@ describe('Model Gateway runtime-health SQLite storage', () => {
     });
 
     it('waits for durable provider-health hydration before exposing an authoritative snapshot', async () => {
-        /** @type {((value?: unknown) => void) | null} */
-        let releaseRead = null;
-        const readGate = new Promise((resolve) => {
-            releaseRead = resolve;
-        });
+        const { promise: readGate, resolve: releaseRead } = Promise.withResolvers();
         configureByokProviderHealthPersistenceStoreForTests(
             /** @type {any} */ ({
                 enabled: true,
@@ -417,7 +410,7 @@ describe('Model Gateway runtime-health SQLite storage', () => {
         await Promise.resolve();
         expect(readByokProviderHealthState().loaded).toBe(false);
 
-        releaseRead?.();
+        releaseRead(undefined);
         const snapshot = await pending;
 
         expect(snapshot.state.loaded).toBe(true);
@@ -557,7 +550,7 @@ describe('Model Gateway runtime-health SQLite storage', () => {
             expect(retained.maintenance.checkpoint.final.status).toBe('completed');
             expect(retained.maintenance.checkpoint.final.workerDurationMs).toBe(0.25);
             expect(checkpointCalls).toBe(3);
-            expect(Number(db.prepare('PRAGMA wal_autocheckpoint').get()?.wal_autocheckpoint ?? -1)).toBe(
+            expect(Number(db.pragma('wal_autocheckpoint', { simple: true }))).toBe(
                 retained.maintenance.autoCheckpoint.pagesBefore,
             );
             expect(retained.maintenance.freelistPagesAfter).toBeGreaterThanOrEqual(
@@ -584,9 +577,7 @@ describe('Model Gateway runtime-health SQLite storage', () => {
                     observedAt: run * 1_000,
                 });
             }
-            const autoCheckpointBefore = Number(
-                db.prepare('PRAGMA wal_autocheckpoint').get()?.wal_autocheckpoint ?? -1,
-            );
+            const autoCheckpointBefore = Number(db.pragma('wal_autocheckpoint', { simple: true }));
 
             const retained = await store.applyOperationalRetention({
                 runtimeProbeRunMaxRows: 100,
@@ -604,9 +595,7 @@ describe('Model Gateway runtime-health SQLite storage', () => {
             expect(retained.maintenance.checkpoint.failureCount).toBe(1);
             expect(retained.maintenance.checkpoint.final.status).toBe('failed');
             expect(retained.maintenance.checkpoint.final.error).toContain('simulated checkpoint I/O failure');
-            expect(Number(db.prepare('PRAGMA wal_autocheckpoint').get()?.wal_autocheckpoint ?? -1)).toBe(
-                autoCheckpointBefore,
-            );
+            expect(Number(db.pragma('wal_autocheckpoint', { simple: true }))).toBe(autoCheckpointBefore);
         } finally {
             db.close();
         }
@@ -685,7 +674,7 @@ describe('Model Gateway runtime-health SQLite storage', () => {
                      LIMIT 1000`,
                 )
                 .all()
-                .map((row) => String(row.detail ?? ''));
+                .map((row) => String(row && typeof row === 'object' ? Reflect.get(row, 'detail') : ''));
             const healthPlan = db
                 .prepare(
                     `EXPLAIN QUERY PLAN
@@ -698,7 +687,7 @@ describe('Model Gateway runtime-health SQLite storage', () => {
                      LIMIT 1000`,
                 )
                 .all()
-                .map((row) => String(row.detail ?? ''));
+                .map((row) => String(row && typeof row === 'object' ? Reflect.get(row, 'detail') : ''));
 
             expect(probePlan.some((detail) => detail.includes('idx_mg_runtime_probe_results_retention'))).toBe(true);
             expect(healthPlan.some((detail) => detail.includes('idx_mg_health_observations_retention'))).toBe(true);
@@ -750,7 +739,7 @@ describe('Model Gateway runtime-health SQLite storage', () => {
             expect(rowCount(db, 'copilot_model_gateway_runtime_probe_latest')).toBe(1);
             expect(latest).toHaveLength(1);
             expect(latest[0]?.['runtimeHealthStatus']).toBe('ok');
-            expect(latest[0]?.['probes']?.['chat']?.['ok']).toBe(true);
+            expect(latest[0]).toMatchObject({ probes: { chat: { ok: true } } });
         } finally {
             db.close();
         }

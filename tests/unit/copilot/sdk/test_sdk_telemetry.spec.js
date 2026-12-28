@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 // ─── SDK mock ──────────────────────────────────────────────────────────────
 
-vi.mock('@github/copilot-sdk', () => {
+vi.mock('@microsoft/copilot-sdk', () => {
     const SYSTEM_PROMPT_SECTIONS = Object.freeze({
         identity: 'identity',
         tone: 'tone',

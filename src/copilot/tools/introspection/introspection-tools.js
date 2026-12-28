@@ -694,7 +694,7 @@ const getAgentInfoTool = buildTool({
         const sdkVersion = (() => {
             try {
                 const _req = createRequire(import.meta.url);
-                const pkg = _req('@github/copilot-sdk/package.json');
+                const pkg = _req('@microsoft/copilot-sdk/package.json');
                 return /** @type {string} */ (pkg.version) ?? 'unknown';
             } catch {
                 return 'unknown';

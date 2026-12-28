@@ -28,7 +28,7 @@ vi.mock('#copilot/observability/logger', () => ({
     getRecentLogs: vi.fn(() => []),
 }));
 
-vi.mock('@github/copilot-sdk', () => {
+vi.mock('@microsoft/copilot-sdk', () => {
     const SYSTEM_PROMPT_SECTIONS = Object.freeze({
         identity: 'identity',
         tone: 'tone',

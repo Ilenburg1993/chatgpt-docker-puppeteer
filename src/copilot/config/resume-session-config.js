@@ -2,7 +2,7 @@
 /**
  * src/copilot/config/resume-session-config.js
  *
- * Builder dedicado para `ResumeSessionConfig` do `@github/copilot-sdk`.
+ * Builder dedicado para `ResumeSessionConfig` do `@microsoft/copilot-sdk`.
  *
  * Evita vazamento de campos exclusivos de criação (`sessionId`) para fluxos de retomada e mantém uma superfície
  * explícita, alinhada ao contrato oficial do SDK.

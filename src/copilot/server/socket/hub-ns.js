@@ -1,3 +1,4 @@
+import { recordTerminalReadiness } from '#copilot/boot';
 // @ts-check
 /**
  * @module copilot/server/socket/hub-ns
@@ -66,6 +67,7 @@ export function mountCopilotNamespace(io, orchestrator, store) {
     const ns = io.of('/copilot');
     const checkSocketInjectRate = _createInjectRateLimiter();
 
+    recordTerminalReadiness({ namespace: true });
     if (_parseAuthRequired()) {
         _setupAuthMiddleware(ns);
     }
@@ -119,6 +121,7 @@ function _setupAuthMiddleware(ns) {
     try {
         getJwtSecret();
     } catch (secretErr) {
+        recordTerminalReadiness({ namespace: false });
         log(
             'ERROR',
             `[hub-ns/copilot] JWT_SECRET inválido: ${toError(secretErr).message}. Namespace bloqueado (fail-closed).`,
@@ -448,6 +451,7 @@ export function unmountCopilotNamespace() {
     }
     copilotNamespace = null;
     setCopilotNamespace(null);
+    recordTerminalReadiness({ namespace: null });
 }
 
 /**

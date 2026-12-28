@@ -59,7 +59,7 @@ function mockClient() {
 }
 
 // Mock CopilotClient constructor — must be class for `new` to work
-vi.mock('@github/copilot-sdk', () => {
+vi.mock('@microsoft/copilot-sdk', async (importOriginal) => {
     class MockCopilotClient {
         constructor() {
             this.listModels = vi.fn().mockResolvedValue([{ id: 'gpt-4.1' }]);
@@ -111,6 +111,7 @@ vi.mock('@github/copilot-sdk', () => {
         }
     }
     return {
+        ...(await importOriginal()),
         CopilotClient: MockCopilotClient,
         approveAll: vi.fn().mockResolvedValue({ kind: 'approve-once' }),
     };
@@ -163,12 +164,12 @@ describe('sdk/client › buildClientOptions', () => {
     it('retorna objeto de opções vazio por padrão', () => {
         const opts = buildClientOptions();
         expect(opts).toBeDefined();
-        expect(typeof opts).toBe('object');
+        expect(opts).toMatchObject({ mode: 'coding-agent', runtime: { kind: 'spawned-stdio' } });
     });
 
     it('aceita overrides', () => {
         const opts = buildClientOptions({ logLevel: 'debug' });
-        expect(/** @type {any} */ (opts).logLevel).toBe('debug');
+        expect(opts.observability?.logLevel).toBe('debug');
     });
 });
 
@@ -199,7 +200,7 @@ describe('sdk/client › getClient', () => {
     });
 
     it('não abre o circuit breaker para falha auth', async () => {
-        const { CopilotClient: MockCopilotClient } = await import('@github/copilot-sdk');
+        const { CopilotClient: MockCopilotClient } = await import('@microsoft/copilot-sdk');
         vi.spyOn(MockCopilotClient.prototype, 'start').mockRejectedValueOnce(
             Object.assign(new Error('unauthorized'), { status: 401 }),
         );
@@ -209,7 +210,7 @@ describe('sdk/client › getClient', () => {
     });
 
     it('usa retry curto em falha transitória e emite métricas de client.connect', async () => {
-        const { CopilotClient: MockCopilotClient } = await import('@github/copilot-sdk');
+        const { CopilotClient: MockCopilotClient } = await import('@microsoft/copilot-sdk');
         const startSpy = vi
             .spyOn(MockCopilotClient.prototype, 'start')
             .mockRejectedValueOnce(Object.assign(new Error('conn refused'), { code: 'ECONNREFUSED' }))

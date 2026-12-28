@@ -9,7 +9,7 @@ const { mockClientOn } = vi.hoisted(() => ({
 
 // ─── SDK mock (padrão obrigatório) ─────────────────────────────────────────
 
-vi.mock('@github/copilot-sdk', () => {
+vi.mock('@microsoft/copilot-sdk', () => {
     const SYSTEM_MESSAGE_SECTIONS = Object.freeze({
         identity: 'identity',
         tone: 'tone',

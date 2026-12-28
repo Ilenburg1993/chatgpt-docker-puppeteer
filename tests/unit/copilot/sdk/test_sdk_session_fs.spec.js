@@ -1,6 +1,6 @@
 // @ts-check
 
-import { createSessionFsAdapter } from '@github/copilot-sdk';
+import { createSessionFsAdapter } from '@microsoft/copilot-sdk';
 import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

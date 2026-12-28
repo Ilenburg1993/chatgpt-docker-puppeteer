@@ -18,7 +18,7 @@ vi.mock('#copilot/observability/logger', () => ({
     getRecentLogs: vi.fn(() => []),
 }));
 
-vi.mock('@github/copilot-sdk', () => ({
+vi.mock('@microsoft/copilot-sdk', () => ({
     CopilotClient: vi.fn(),
     approveAll: vi.fn(),
     defineTool: vi.fn(),

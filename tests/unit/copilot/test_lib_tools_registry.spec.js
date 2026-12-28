@@ -31,7 +31,7 @@ import {
  * Cria um mock de Tool do SDK.
  *
  * @param {string} name
- * @returns {import('@github/copilot-sdk').Tool}
+ * @returns {import('@microsoft/copilot-sdk').Tool}
  */
 function mkTool(name) {
     return /** @type {any} */ ({

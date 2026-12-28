@@ -93,6 +93,7 @@ const AGENT_PR_CONSUMED_EVENT = 'pr.consumed';
 const AGENT_PR_FALLBACK_MODEL_EVENT = 'pr.fallback_model';
 
 const INTERNAL_BACKGROUND_DESCRIPTION_PATTERNS = [
+    /^Promote an authorized same-session route switch after dialog\.turn_end$/u,
     /^persist\b/i,
     /^read persisted state\b/i,
     /^sync resumed session history\b/i,

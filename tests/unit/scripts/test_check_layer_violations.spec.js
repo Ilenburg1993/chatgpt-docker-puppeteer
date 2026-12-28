@@ -38,7 +38,7 @@ describe('check-layer-violations — resolveTarget', () => {
 
     it('retorna null para imports de packages externos', () => {
         assert.equal(resolveTarget('node:fs', 'core'), null);
-        assert.equal(resolveTarget('@github/copilot-sdk', 'sdk'), null);
+        assert.equal(resolveTarget('@microsoft/copilot-sdk', 'sdk'), null);
     });
 
     it('resolve relative imports que cruzam módulos', () => {

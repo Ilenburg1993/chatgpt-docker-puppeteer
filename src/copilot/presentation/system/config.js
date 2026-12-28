@@ -8,7 +8,7 @@
  *   terminal para health/config.
  */
 
-import { readCopilotBootConfig } from '#copilot/boot';
+import { terminalReadiness, readCopilotBootConfig } from '#copilot/boot';
 import { getMcpStatus } from '#copilot/bridges';
 import {
     readDeclarativeCustomToolsConfig,
@@ -132,6 +132,7 @@ export function handleHealth(params = {}) {
             quotaMonitorRunning: quotaChecks?.['running'] ?? false,
             cacheStats: { fileContext: readRuntimeFileCacheStats() },
             hub: hubInfo,
+            terminalReadiness: terminalReadiness(),
             metrics: {
                 tokens: {
                     input: metricsSummary.tokens.inputTokens,

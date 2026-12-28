@@ -22,7 +22,7 @@ import { getClientSnapshot } from './client.js';
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 /**
- * @typedef {import('@github/copilot-sdk').CopilotClient} CopilotClient
+ * @typedef {import('@microsoft/copilot-sdk').CopilotClient} CopilotClient
  */
 
 /**

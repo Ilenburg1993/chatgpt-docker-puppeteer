@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 // ─── SDK mock ──────────────────────────────────────────────────────────────
 
-vi.mock('@github/copilot-sdk', () => {
+vi.mock('@microsoft/copilot-sdk', () => {
     const SYSTEM_PROMPT_SECTIONS = Object.freeze({
         identity: 'identity',
         tone: 'tone',
@@ -371,7 +371,7 @@ describe('F72 — BYOK env configuration', () => {
         });
 
         expect(models[0]?.id).toBe('deepseek/deepseek-v4-flash:free');
-        expect(models[0]?.capabilities.supports.reasoningEffort).toBe(false);
+        expect(models[0]?.capabilities?.supports?.reasoningEffort).toBe(false);
         expect(/** @type {{ byok?: { supportsReasoning?: boolean } }} */ (models[0]).byok?.supportsReasoning).toBe(
             true,
         );
@@ -570,12 +570,12 @@ describe('F72 — BYOK env configuration', () => {
         });
 
         expect(staticModels[0]?.id).toBe('meta/model:free');
-        expect(staticModels[0]?.capabilities.supports.vision).toBe(true);
-        expect(staticModels[0]?.capabilities.supports.reasoningEffort).toBe(false);
+        expect(staticModels[0]?.capabilities?.supports?.vision).toBe(true);
+        expect(staticModels[0]?.capabilities?.supports?.reasoningEffort).toBe(false);
         expect(
             /** @type {{ byok?: { supportsReasoning?: boolean } }} */ (staticModels[0]).byok?.supportsReasoning,
         ).toBe(true);
-        expect(staticModels[0]?.capabilities.limits.max_context_window_tokens).toBe(65536);
+        expect(staticModels[0]?.capabilities?.limits?.max_context_window_tokens).toBe(65536);
         expect(staticModels[0]?.policy?.terms).toContain('byok:free');
 
         vi.stubGlobal(
@@ -609,11 +609,11 @@ describe('F72 — BYOK env configuration', () => {
             expect(remote.source).toBe('remote');
             expect(remote.models[0]?.id).toBe('remote/reasoner:free');
             expect(remote.models[0]?.policy?.terms).toContain('byok:free');
-            expect(remote.models[0]?.capabilities.supports.reasoningEffort).toBe(false);
+            expect(remote.models[0]?.capabilities?.supports?.reasoningEffort).toBe(false);
             expect(
                 /** @type {{ byok?: { supportsReasoning?: boolean } }} */ (remote.models[0]).byok?.supportsReasoning,
             ).toBe(true);
-            expect(remote.models[0]?.capabilities.limits.max_context_window_tokens).toBe(131072);
+            expect(remote.models[0]?.capabilities?.limits?.max_context_window_tokens).toBe(131072);
             expect(JSON.stringify(remote)).not.toContain('secret');
         } finally {
             vi.unstubAllGlobals();
@@ -643,8 +643,8 @@ describe('F72 — BYOK env configuration', () => {
                 { forceRefresh: true },
             );
 
-            expect(remote.models[0]?.capabilities.supports.reasoningEffort).toBe(false);
-            expect(remote.models[0]?.capabilities.supports.vision).toBe(false);
+            expect(remote.models[0]?.capabilities?.supports?.reasoningEffort).toBe(false);
+            expect(remote.models[0]?.capabilities?.supports?.vision).toBe(false);
             expect(remote.models[0]?.byok?.provider).toBe('provider-x');
         } finally {
             vi.unstubAllGlobals();

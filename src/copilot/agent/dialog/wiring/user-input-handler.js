@@ -10,6 +10,7 @@
  * @see EventBus
  */
 
+import { EMITTER_QUESTION_ANSWER_REJECTED } from '#copilot/events';
 import { DialogProtocol } from '#copilot/dialog';
 import { EMITTER_QUESTION_PENDING } from '#copilot/events';
 import { toError } from '#copilot/infra/public/platform/error';
@@ -224,7 +225,7 @@ function handleInteractiveQuestion({ question, choices, allowFreeform, kind = 'q
             resolve: (/** @type {string} */ answer) => {
                 const normalized = normalizeUserInputAnswer(answer, choices, effectiveAllowFreeform);
                 if (!normalized.ok) {
-                    ctx.emit('question.answer_rejected', {
+                    ctx.emit(EMITTER_QUESTION_ANSWER_REJECTED, {
                         question,
                         answer: normalized.answer,
                         choices: choices ?? [],

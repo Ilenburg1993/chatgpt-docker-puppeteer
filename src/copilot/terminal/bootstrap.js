@@ -15,6 +15,19 @@ import {
 } from '#copilot/infra/public/platform/node';
 
 await import('./bootstrap-dotenv.js');
+// Isolated terminal runs need an unpredictable socket secret. Never override operator credentials.
+if (process.env['JWT_SECRET'] === undefined) {
+    const { randomBytes } = await import('node:crypto');
+    process.env['JWT_SECRET'] = randomBytes(48).toString('base64url');
+}
+const profile = process.env['LLM_B_PROFILE']?.trim();
+if (profile) {
+    process.env['COPILOT_BYOK_ENABLED'] = String(profile !== 'sdk');
+    process.env['COPILOT_BYOK_PROFILE'] = profile === 'sdk' ? '' : profile;
+}
+process.env['COPILOT_MODEL'] ??= 'auto';
+process.env['COPILOT_REASONING_EFFORT'] ??= 'high';
+
 enableCopilotNodeCompileCache(readCopilotNodeCompileCacheConfig(process.env));
 await import('./bootstrap-runtime.js');
 flushCopilotNodeCompileCache();

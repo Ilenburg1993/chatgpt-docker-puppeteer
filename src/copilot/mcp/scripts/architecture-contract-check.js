@@ -1771,8 +1771,8 @@ export async function runArchitectureContractCheck() {
 
     const packageJson = JSON.parse(await readWorkspaceText('package.json'));
     const packageLock = JSON.parse(await readWorkspaceText('package-lock.json'));
-    const declaredSdkVersion = packageJson?.dependencies?.['@github/copilot-sdk'];
-    const installedSdkVersion = packageLock?.packages?.['node_modules/@github/copilot-sdk']?.version;
+    const declaredSdkVersion = packageJson?.dependencies?.['@microsoft/copilot-sdk'];
+    const installedSdkVersion = packageLock?.packages?.['node_modules/@microsoft/copilot-sdk']?.version;
     const sdkVersionAligned =
         typeof declaredSdkVersion === 'string' &&
         typeof installedSdkVersion === 'string' &&

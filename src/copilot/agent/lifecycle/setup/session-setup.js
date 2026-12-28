@@ -1,3 +1,4 @@
+import { inspectSchemas, recordTerminalReadiness } from '#copilot/boot';
 // @ts-check
 /**
  * src/copilot/agent/lifecycle/setup/session-setup.js
@@ -19,6 +20,7 @@
  * @see EventBus
  */
 
+import { EMITTER_PR_FALLBACK_MODEL } from '#copilot/events';
 import { readCopilotBootConfig } from '#copilot/boot';
 import {
     buildCustomAgentsConfig,
@@ -231,6 +233,9 @@ export async function buildSessionTools(ctx) {
     const toolsRegistry = resetToolsRegistry(ctx);
     const tools = bootstrapAgentTools(toolsRegistry, mcpTools);
     log('INFO', `[AlwaysAlive] ${tools.length} tools registradas (registry + introspection).`);
+    const schemas = inspectSchemas(tools);
+    recordTerminalReadiness({ schemas });
+    if (!schemas.ok) throw new Error('Registro de ferramentas inválido: ' + schemas.invalid.join(', '));
     return { tools };
 }
 
@@ -257,7 +262,7 @@ export function buildSessionHooks(ctx, host) {
                 return false;
             }
             hostWithModel.setModel(model);
-            host.emit('pr.fallback_model', {
+            host.emit(EMITTER_PR_FALLBACK_MODEL, {
                 from: previousModel,
                 to: model,
                 reason: event.reason,

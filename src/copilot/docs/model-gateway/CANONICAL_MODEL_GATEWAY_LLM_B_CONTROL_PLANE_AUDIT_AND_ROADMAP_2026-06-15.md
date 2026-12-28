@@ -4,6 +4,10 @@ Data canônica: 2026-06-15
 
 Status: ativo, normativo e continuamente atualizado
 
+## Revisão operacional de 2026-12-28
+
+O terminal usa o SDK Microsoft 2.0.16 com stdio explícito, sessão persistente nomeada e projeção de provedores na fronteira do SDK. A troca Copilot → OpenRouter → Copilot foi exercitada sem mudar de sessão. A revisão do vínculo distingue evidências geradas antes e depois da migração. A prontidão do catálogo e o teste autenticado são verificações separadas. Consulte o [roteiro de migração](../TERMINAL_LLM_B_MODEL_GATEWAY_SCRIPTS_DIAGNOSTICO_ESTADO_ALVO_ROADMAP_2026-12-27.md) e o [guia de operação](../../../../scripts/model-gateway/README.md).
+
 > **Reconciliação 2026-08-14:** o `HEAD` atual foi novamente comparado com os itens abertos abaixo.
 > A promoção de `deferred_until_turn_boundary` agora possui executor automático integrado a
 > `assistant.turn_end` em `terminal/events/sdk-session-events.js`, antes do drain da mailbox, usando

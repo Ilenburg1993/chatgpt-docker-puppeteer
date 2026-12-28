@@ -420,3 +420,8 @@ export const HIGH_FREQUENCY_EVENTS = /** @type {ReadonlySet<AgentEventName>} */ 
         'assistant.streaming_delta',
     ])
 );
+
+// Local EventEmitter names differ from the public EventBus topics.
+export const EMITTER_QUESTION_ANSWER_REJECTED = 'question.answer_rejected';
+export const EMITTER_DIALOG_TURN_END = 'dialog.turn_end';
+export const EMITTER_PR_FALLBACK_MODEL = 'pr.fallback_model';

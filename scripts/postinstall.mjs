@@ -4,7 +4,7 @@
  * Aplica patches pós-instalação para compatibilidade de pacotes de terceiros.
  *
  * Patch 1: vscode-jsonrpc — adiciona exports map para ESM (subpath /node, /browser). O pacote vscode-jsonrpc@8.2.x não
- * inclui "exports" field, mas o @github/copilot-sdk importa 'vscode-jsonrpc/node' que requer exports map quando o
+ * inclui "exports" field, mas o @microsoft/copilot-sdk importa 'vscode-jsonrpc/node' que requer exports map quando o
  * projeto usa "type": "module".
  */
 

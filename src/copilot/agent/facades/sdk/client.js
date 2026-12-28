@@ -39,7 +39,7 @@ const startedAgentSdkClients = new WeakSet();
  */
 
 /**
- * @param {import('#copilot/sdk/types').CopilotClientOptions} [options]
+ * @param {Partial<import('#copilot/sdk/types').CopilotClientOptions>} [options]
  * @returns {import('#copilot/sdk/types').CopilotClient}
  */
 export function createAgentSdkClient(options) {

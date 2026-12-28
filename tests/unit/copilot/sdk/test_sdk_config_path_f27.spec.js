@@ -4,7 +4,7 @@
  *
  * Faixa 27 — Config Path Unification
  *
- * F128: audit de caminhos de config — sdk/ não bypassa @github/copilot-sdk F129: DEFAULT_EXCLUDED_TOOLS acessível via
+ * F128: audit de caminhos de config — sdk/ não bypassa @microsoft/copilot-sdk F129: DEFAULT_EXCLUDED_TOOLS acessível via
  * #copilot/sdk barrel F130: initializer.js usa #copilot/sdk (não #copilot/config/session-config) para
  * DEFAULT_EXCLUDED_TOOLS F131: sdk/config.js exporta constantes centrais de config F132: verificar que zero-bypass se
  * mantém após unificação
@@ -22,33 +22,42 @@ const DEFAULTS_SOURCE = readFileSync(join(SRC, 'config/defaults.js'), 'utf8');
 
 // ─── F132: zero-bypass intacto após mudanças ───────────────────────────────────
 
-describe("F132 — zero-bypass: nenhum arquivo fora de sdk/ importa '@github/copilot-sdk'", () => {
-    it('agent/ não importa @github/copilot-sdk diretamente', async () => {
+describe("F132 — zero-bypass: nenhum arquivo fora de sdk/ importa '@microsoft/copilot-sdk'", () => {
+    it('agent/ não importa @microsoft/copilot-sdk diretamente', async () => {
         const { globSync } = await import('glob');
         const files = globSync(`${SRC}/agent/**/*.js`);
         const violations = files.filter((f) => {
             const content = readFileSync(f, 'utf8');
-            return content.includes("from '@github/copilot-sdk'") || content.includes('require("@github/copilot-sdk")');
+            return (
+                content.includes("from '@microsoft/copilot-sdk'") ||
+                content.includes('require("@microsoft/copilot-sdk")')
+            );
         });
         expect(violations).toHaveLength(0);
     });
 
-    it('api/ não importa @github/copilot-sdk diretamente', async () => {
+    it('api/ não importa @microsoft/copilot-sdk diretamente', async () => {
         const { globSync } = await import('glob');
         const files = globSync(`${SRC}/api/**/*.js`);
         const violations = files.filter((f) => {
             const content = readFileSync(f, 'utf8');
-            return content.includes("from '@github/copilot-sdk'") || content.includes('require("@github/copilot-sdk")');
+            return (
+                content.includes("from '@microsoft/copilot-sdk'") ||
+                content.includes('require("@microsoft/copilot-sdk")')
+            );
         });
         expect(violations).toHaveLength(0);
     });
 
-    it('observability/ não importa @github/copilot-sdk diretamente', async () => {
+    it('observability/ não importa @microsoft/copilot-sdk diretamente', async () => {
         const { globSync } = await import('glob');
         const files = globSync(`${SRC}/observability/**/*.js`);
         const violations = files.filter((f) => {
             const content = readFileSync(f, 'utf8');
-            return content.includes("from '@github/copilot-sdk'") || content.includes('require("@github/copilot-sdk")');
+            return (
+                content.includes("from '@microsoft/copilot-sdk'") ||
+                content.includes('require("@microsoft/copilot-sdk")')
+            );
         });
         expect(violations).toHaveLength(0);
     });
@@ -116,8 +125,8 @@ describe('F131 — config/index.js exporta DEFAULT_EXCLUDED_TOOLS', () => {
 
 // ─── F128: audit de zero-bypass completo ──────────────────────────────────────
 
-describe('F128 — audit: nenhum arquivo do projeto importa @github/copilot-sdk diretamente fora de sdk/', () => {
-    it('apenas sdk/ importa @github/copilot-sdk', async () => {
+describe('F128 — audit: nenhum arquivo do projeto importa @microsoft/copilot-sdk diretamente fora de sdk/', () => {
+    it('apenas sdk/ importa @microsoft/copilot-sdk', async () => {
         const { globSync } = await import('glob');
         const allFiles = globSync(`${SRC}/**/*.js`);
         const sdkFiles = allFiles.filter((f) => f.includes('/sdk/'));
@@ -126,7 +135,10 @@ describe('F128 — audit: nenhum arquivo do projeto importa @github/copilot-sdk 
 
         const violations = nonSdkFiles.filter((f) => {
             const content = readFileSync(f, 'utf8');
-            return content.includes("from '@github/copilot-sdk'") || content.includes("require('@github/copilot-sdk')");
+            return (
+                content.includes("from '@microsoft/copilot-sdk'") ||
+                content.includes("require('@microsoft/copilot-sdk')")
+            );
         });
 
         // Se há violações, reportar quais arquivos para facilitar debugging

@@ -46,7 +46,7 @@ function findTool(/** @type {any[]} */ tools, /** @type {string} */ name) {
 /**
  * Chama o handler de uma tool com os parâmetros dados.
  *
- * @param {import('@github/copilot-sdk').Tool<any>} tool
+ * @param {import('@microsoft/copilot-sdk').Tool<any>} tool
  * @param {Record<string, any>} params
  */
 async function callTool(tool, params) {

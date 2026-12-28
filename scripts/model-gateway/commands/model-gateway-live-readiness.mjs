@@ -109,7 +109,7 @@ async function main() {
     }
     const buildStartedAt = performance.now();
     const preBuildSetupMs = Number((buildStartedAt - mainStartedAt - bootstrapMs - moduleImportsMs).toFixed(3));
-    const summary = await buildModelGatewayLiveReadiness({
+    const gateway = await buildModelGatewayLiveReadiness({
         workspaceRoot: REPO_ROOT,
         liveRunnerPath: COPILOT_TERMINAL_LLM_B_LIVE_TEST_PATH,
         redactionWorkerPath: pathModule.join(
@@ -124,6 +124,17 @@ async function main() {
         redactionProofContextId,
         diagnostics: diagnosticsRequested,
     });
+    const [{ inspectSchemas }, { getAllStaticTools }] = await Promise.all([
+        import('#copilot/boot'),
+        import('#copilot/tools'),
+    ]);
+    const schemas = inspectSchemas(getAllStaticTools());
+    const summary = {
+        ...gateway,
+        ok: gateway.ok && schemas.ok,
+        checks: [...gateway.checks, { id: 'tool_schemas', ok: schemas.ok, detail: JSON.stringify(schemas) }],
+        terminal: { authentication: 'not-probed', namespace: 'not-probed', provider: 'not-probed', schemas },
+    };
     const domainBuildWallMs = Number((performance.now() - buildStartedAt).toFixed(3));
     const memoryAfterBuild = diagnosticsRequested ? memorySnapshot() : null;
     const resourceUsageAfterBuild = diagnosticsRequested ? process.resourceUsage() : null;
@@ -168,4 +179,23 @@ async function main() {
     if (fail && !summary['ok']) process.exitCode = 1;
 }
 
-if (isDirectCliInvocation()) await main();
+if (isDirectCliInvocation()) {
+    try {
+        await main();
+    } catch (error) {
+        if (!(
+            error instanceof Error &&
+            'code' in error &&
+            error.code === 'ENOENT' &&
+            error.message.includes('catalog.json')
+        ))
+            throw error;
+        const report = {
+            ok: false,
+            code: 'MODEL_GATEWAY_CATALOG_MISSING',
+            action: 'Execute npm run model-gateway:build e repita a verificação.',
+        };
+        console.error(JSON.stringify(report));
+        process.exitCode = 1;
+    }
+}

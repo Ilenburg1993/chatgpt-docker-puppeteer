@@ -19,7 +19,7 @@ import { log as appLog } from '../logger.js';
 import { assertRpcSession } from './guards.js';
 
 /**
- * @typedef {import('@github/copilot-sdk').CopilotSession} CopilotSession
+ * @typedef {import('@microsoft/copilot-sdk').CopilotSession} CopilotSession
  */
 
 /**

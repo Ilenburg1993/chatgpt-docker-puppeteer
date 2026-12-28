@@ -15,4 +15,4 @@ export {
     normalizeBatchSize,
     scanDirectory,
 } from '../../../../indexing/scanner/index.js';
-export {simpleGlobToRegExp} from '../../../../indexing/scanner/glob-match/diagnostic.js';
+export {simpleGlobToRegExp} from '../../../../indexing/scanner/glob-match/diagnostic/index.js';

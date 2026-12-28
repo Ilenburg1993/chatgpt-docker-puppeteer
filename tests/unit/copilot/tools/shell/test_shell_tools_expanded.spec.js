@@ -29,7 +29,7 @@ import {
 const WORKSPACE_ROOT = path.resolve(new URL('../../../../../', import.meta.url).pathname);
 const TMP_DIR = path.join(WORKSPACE_ROOT, 'tests', 'tmp', 'shell-expanded-test');
 
-/** @param {import('@github/copilot-sdk').Tool<any>} tool @param {Record<string, any>} params */
+/** @param {import('@microsoft/copilot-sdk').Tool<any>} tool @param {Record<string, any>} params */
 async function callTool(tool, params) {
     return /** @type {any} */ (tool).handler(params);
 }

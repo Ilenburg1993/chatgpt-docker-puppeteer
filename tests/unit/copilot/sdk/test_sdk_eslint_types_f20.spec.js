@@ -3,9 +3,9 @@
  *
  *   Verifica:
  *
- *   - ESLint rule `no-restricted-imports` bloqueia `@github/copilot-sdk` fora de `sdk/`
- *   - `hooks/types.js` importa de `sdk/types.js` (não de `@github/copilot-sdk`)
- *   - `core/sdk-types.js` importa de `sdk/types.js` (deprecated, não de `@github/copilot-sdk`)
+ *   - ESLint rule `no-restricted-imports` bloqueia `@microsoft/copilot-sdk` fora de `sdk/`
+ *   - `hooks/types.js` importa de `sdk/types.js` (não de `@microsoft/copilot-sdk`)
+ *   - `core/sdk-types.js` importa de `sdk/types.js` (deprecated, não de `@microsoft/copilot-sdk`)
  *   - `config/index.js` marca re-exports de sdk/ como deprecated
  *   - Zero imports diretos residuais em toda a codebase copilot
  */
@@ -32,10 +32,10 @@ function readSource(relPath) {
 // 1. ESLint config tem no-restricted-imports
 // ---------------------------------------------------------------------------
 describe('F20 — ESLint no-restricted-imports', () => {
-    it('eslint.config.mjs contém regra no-restricted-imports para @github/copilot-sdk', () => {
+    it('eslint.config.mjs contém regra no-restricted-imports para @microsoft/copilot-sdk', () => {
         const eslintCfg = readFileSync(join(ROOT, 'eslint.config.mjs'), 'utf8');
         expect(eslintCfg).toContain('no-restricted-imports');
-        expect(eslintCfg).toContain('@github/copilot-sdk');
+        expect(eslintCfg).toContain('@microsoft/copilot-sdk');
     });
 
     it('A regra aplica-se a src/copilot/**/*.js', () => {
@@ -53,10 +53,10 @@ describe('F20 — ESLint no-restricted-imports', () => {
 // 2. hooks/types.js alinhado com sdk/types.js
 // ---------------------------------------------------------------------------
 describe('F20 — hooks/types.js alinhamento', () => {
-    it('hooks/types.js NÃO importa de @github/copilot-sdk em tipo PermissionHandler', () => {
+    it('hooks/types.js NÃO importa de @microsoft/copilot-sdk em tipo PermissionHandler', () => {
         const src = readSource('hooks/types.js');
-        const directImports = src.split('\n').filter((line) => /import\('@github\/copilot-sdk'\)/.test(line));
-        expect(directImports, 'hooks/types.js não deveria importar de @github/copilot-sdk').toHaveLength(0);
+        const directImports = src.split('\n').filter((line) => /import\('@microsoft\/copilot-sdk'\)/.test(line));
+        expect(directImports, 'hooks/types.js não deveria importar de @microsoft/copilot-sdk').toHaveLength(0);
     });
 
     it('hooks/types.js importa PermissionHandler de sdk/types.js', () => {
@@ -112,10 +112,10 @@ describe('F54 — config/index.js cleanup', () => {
 });
 
 // ---------------------------------------------------------------------------
-// 5. Verificação global: zero type imports de @github/copilot-sdk em hooks/types e core/sdk-types
+// 5. Verificação global: zero type imports de @microsoft/copilot-sdk em hooks/types e core/sdk-types
 // ---------------------------------------------------------------------------
-describe('F20 — Cleanup: zero runtime imports de @github/copilot-sdk fora de sdk/', () => {
-    it('Nenhum arquivo fora de sdk/ tem runtime import (import statement) de @github/copilot-sdk', () => {
+describe('F20 — Cleanup: zero runtime imports de @microsoft/copilot-sdk fora de sdk/', () => {
+    it('Nenhum arquivo fora de sdk/ tem runtime import (import statement) de @microsoft/copilot-sdk', () => {
         /**
          * @param {string} dir
          * @returns {string[]}
@@ -137,8 +137,8 @@ describe('F20 — Cleanup: zero runtime imports de @github/copilot-sdk fora de s
                 const t = line.trimStart();
                 // Ignorar comentários JSDoc, // comments — apenas olhar runtime imports
                 if (t.startsWith('//') || t.startsWith('*') || t.startsWith('/**')) continue;
-                // Runtime import: `import { X } from '@github/copilot-sdk'`
-                if (/^\s*import\s.*from\s+['"]@github\/copilot-sdk['"]/.test(line)) {
+                // Runtime import: `import { X } from '@microsoft/copilot-sdk'`
+                if (/^\s*import\s.*from\s+['"]@microsoft\/copilot-sdk['"]/.test(line)) {
                     violations.push(`${file}:${i + 1}`);
                 }
             }

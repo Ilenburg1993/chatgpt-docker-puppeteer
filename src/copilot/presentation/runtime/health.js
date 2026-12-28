@@ -31,7 +31,7 @@ import { readAgentStatusSnapshot } from './status.js';
 const _sdkVersion = (() => {
     try {
         const req = createRequire(import.meta.url);
-        return /** @type {{ version: string }} */ (req('@github/copilot-sdk/package.json')).version;
+        return /** @type {{ version: string }} */ (req('@microsoft/copilot-sdk/package.json')).version;
     } catch {
         return 'unknown';
     }

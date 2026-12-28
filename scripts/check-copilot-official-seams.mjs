@@ -60,7 +60,7 @@ const RULES = [
     {
         filePrefix: `presentation${path.sep}`,
         rule: 'presentation-must-not-runtime-import-sdk',
-        regex: /\bimport\s+[^;]*\s+from\s+['"](?:@github\/copilot-sdk|#copilot\/sdk(?:\/.*)?|\.{1,2}\/.*sdk\/.*)['"]/,
+        regex: /\bimport\s+[^;]*\s+from\s+['"](?:@microsoft\/copilot-sdk|#copilot\/sdk(?:\/.*)?|\.{1,2}\/.*sdk\/.*)['"]/,
     },
     {
         filePrefix: `agent${path.sep}lifecycle${path.sep}`,

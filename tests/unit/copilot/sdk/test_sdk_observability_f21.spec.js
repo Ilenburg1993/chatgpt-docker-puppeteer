@@ -170,15 +170,15 @@ describe('F21 — F117: integração observability', () => {
         expect(src).toContain('onSessionEvent');
     });
 
-    it('sdk/quota-monitor.js importa de server-rpc.js (não de @github/copilot-sdk direto)', () => {
+    it('sdk/quota-monitor.js importa de server-rpc.js (não de @microsoft/copilot-sdk direto)', () => {
         const src = readSource('sdk/telemetry/quota-monitor.js');
-        expect(src).not.toContain("from '@github/copilot-sdk'");
+        expect(src).not.toContain("from '@microsoft/copilot-sdk'");
         expect(src).toContain("from '../rpc/server.js'");
     });
 
-    it('event-collector não importa @github/copilot-sdk direto (runtime)', () => {
+    it('event-collector não importa @microsoft/copilot-sdk direto (runtime)', () => {
         const collector = readSource('observability/event-collector.js');
-        const runtimeImportPattern = /^\s*import\s.*from\s+['"]@github\/copilot-sdk['"]/m;
+        const runtimeImportPattern = /^\s*import\s.*from\s+['"]@microsoft\/copilot-sdk['"]/m;
         expect(runtimeImportPattern.test(collector)).toBe(false);
     });
 });

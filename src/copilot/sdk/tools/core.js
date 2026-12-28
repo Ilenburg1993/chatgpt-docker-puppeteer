@@ -2,8 +2,8 @@
 /**
  * src/copilot/sdk/tools.js
  *
- * Faixa 2 / F6 — Wrapper centralizado para criação de tools via `@github/copilot-sdk`. Ponto único de acesso ao
- * `defineTool` do SDK; consumers **não** devem importar `defineTool` diretamente do `@github/copilot-sdk`.
+ * Faixa 2 / F6 — Wrapper centralizado para criação de tools via `@microsoft/copilot-sdk`. Ponto único de acesso ao
+ * `defineTool` do SDK; consumers **não** devem importar `defineTool` diretamente do `@microsoft/copilot-sdk`.
  *
  * Exports:
  *
@@ -19,7 +19,7 @@
  */
 
 import { toError } from '#copilot/infra/public/platform/error';
-import { BuiltInTools, ToolSet, convertMcpCallToolResult, defineTool } from '@github/copilot-sdk';
+import { BuiltInTools, ToolSet, convertMcpCallToolResult, defineTool } from '@microsoft/copilot-sdk';
 import { createRequire } from 'node:module';
 import { log } from '../logger.js';
 
@@ -29,7 +29,7 @@ import { log } from '../logger.js';
  * @template [T=unknown] Default is `unknown`
  * @typedef {import('zod').ZodType
  *     | import('zod/v3').ZodTypeAny
- *     | import('@github/copilot-sdk').ZodSchema<T>
+ *     | import('@microsoft/copilot-sdk').ZodSchema<T>
  *     | Record<string, unknown>} ToolParameterInput
  */
 
@@ -39,8 +39,8 @@ import { log } from '../logger.js';
  *
  * @template [TArgs=unknown] Default is `unknown`
  * @template [TResult=unknown] Default is `unknown`
- * @typedef {Omit<import('@github/copilot-sdk').Tool<TArgs>, 'handler'> & {
- *     handler: (args: TArgs, invocation?: import('@github/copilot-sdk').ToolInvocation) => Promise<TResult>;
+ * @typedef {Omit<import('@microsoft/copilot-sdk').Tool<TArgs>, 'handler'> & {
+ *     handler: (args: TArgs, invocation?: import('@microsoft/copilot-sdk').ToolInvocation) => Promise<TResult>;
  * }} ExecutableTool
  */
 
@@ -50,52 +50,6 @@ import { log } from '../logger.js';
  */
 function isRecordObject(value) {
     return !!value && typeof value === 'object' && !Array.isArray(value);
-}
-
-/**
- * Structural type for the optional `zod-to-json-schema` fallback. Keeping this local is intentional: the package is
- * loaded opportunistically at runtime and must not become a static TypeScript/package dependency solely through JSDoc.
- *
- * @typedef {(schema: import('zod/v3').ZodTypeAny, options?: unknown) => unknown} ZodToJsonSchemaConverter
- */
-
-/**
- * Estado hoist-safe para ciclos ESM. `createTool()` pode ser chamado durante a avaliação circular de módulos de tools;
- * propriedades em função evitam TDZ.
- *
- * @returns {{ converter: ZodToJsonSchemaConverter | null; attempted: boolean }}
- */
-function getZodConverterState() {
-    const fn =
-        /**
-         * @type {typeof getZodConverterState & {
-         *     _state?: { converter: ZodToJsonSchemaConverter | null; attempted: boolean };
-         * }}
-         */ (getZodConverterState);
-    if (!fn._state) {
-        fn._state = { converter: null, attempted: false };
-    }
-    return fn._state;
-}
-
-/**
- * Carrega o conversor sob demanda. Isso evita falhas de boot em ciclos ESM onde `createTool()` pode ser chamado antes
- * de este módulo terminar sua avaliação.
- *
- * @returns {ZodToJsonSchemaConverter | null}
- */
-function loadZodToJsonSchema() {
-    const state = getZodConverterState();
-    if (state.converter || state.attempted) return state.converter;
-    state.attempted = true;
-    try {
-        const requireFromHere = createRequire(import.meta.url);
-        const mod = requireFromHere('zod-to-json-schema');
-        state.converter = mod.zodToJsonSchema ?? mod.default ?? null;
-    } catch {
-        // zod-to-json-schema não disponível — tools com JSON Schema manual continuam funcionando
-    }
-    return state.converter;
 }
 
 /**
@@ -117,7 +71,7 @@ function tryZodV4ToJsonSchema(schema) {
                   ? mod.toJSONSchema
                   : null;
         if (!toJSONSchema) return undefined;
-        return /** @type {Record<string, unknown>} */ (toJSONSchema(schema));
+        return /** @type {Record<string, unknown>} */ (toJSONSchema(schema, { io: 'input' }));
     } catch {
         return undefined;
     }
@@ -184,7 +138,7 @@ export { BuiltInTools, ToolSet, convertMcpCallToolResult, defineTool };
  * @property {string} name - Nome único da ferramenta (snake_case)
  * @property {string} description - Descrição legível para o modelo
  * @property {ToolParameterInput<T>} [parameters] - Zod schema (ZodType/ZodSchema) ou JSON Schema plano
- * @property {(args: T, invocation?: import('@github/copilot-sdk').ToolInvocation) => Promise<TResult> | TResult} handler
+ * @property {(args: T, invocation?: import('@microsoft/copilot-sdk').ToolInvocation) => Promise<TResult> | TResult} handler
  *   - Callback executor
  *
  * @property {boolean} [skipPermission=false] - Pular verificação de permissão (default: false). Default is `false`
@@ -216,44 +170,13 @@ function tryZodToJsonSchema(schema, toolName) {
         return isUsableToolParameterSchema(schema) ? schema : undefined;
     }
 
-    const directJsonSchema = tryDirectToJsonSchema(schema);
+    const directJsonSchema = '_zod' in schema ? undefined : tryDirectToJsonSchema(schema);
     if (isUsableToolParameterSchema(directJsonSchema)) return directJsonSchema;
 
     const zodV4Schema = tryZodV4ToJsonSchema(schema);
     if (isUsableToolParameterSchema(zodV4Schema)) return zodV4Schema;
 
-    const converter = loadZodToJsonSchema();
-    if (!converter) {
-        const schemaRecord = /** @type {Record<string, unknown>} */ (schema);
-        if (typeof schemaRecord['toJSONSchema'] === 'function') {
-            log('WARN', `[sdk/tools] Schema inválido para '${toolName}' após toJSONSchema(); usando sem parâmetros.`);
-            return undefined;
-        }
-        log(
-            'WARN',
-            `[sdk/tools] Tool '${toolName}' usa Zod schema mas 'zod-to-json-schema' não está disponível. ` +
-                'Tool será registrada sem parâmetros.',
-        );
-        return undefined;
-    }
-
-    try {
-        const converted = /** @type {Record<string, unknown>} */ (
-            converter(/** @type {import('zod/v3').ZodTypeAny} */ (/** @type {unknown} */ (schema)))
-        );
-        if (!isUsableToolParameterSchema(converted)) {
-            log(
-                'WARN',
-                `[sdk/tools] Schema convertido inválido para '${toolName}' (provável fallback raso); usando sem parâmetros.`,
-            );
-            return undefined;
-        }
-        return converted;
-    } catch (err) {
-        const message = toError(err).message;
-        log('WARN', `[sdk/tools] Falha ao converter Zod schema da tool '${toolName}': ${message}`);
-        return undefined;
-    }
+    throw new TypeError('[sdk/tools] Schema Zod inválido ou incompatível em ' + toolName);
 }
 
 /**
@@ -267,7 +190,11 @@ function tryZodToJsonSchema(schema, toolName) {
  * @returns {Record<string, unknown> | undefined}
  */
 export function normalizeToolParametersSchema(parameters, toolName) {
-    return tryZodToJsonSchema(parameters, toolName);
+    if (parameters === undefined) return { type: 'object', properties: {} };
+    const schema = tryZodToJsonSchema(parameters, toolName);
+    if (!schema || schema['type'] !== 'object')
+        throw new TypeError('[sdk/tools] Schema de parâmetros inválido em ' + toolName);
+    return schema;
 }
 
 /**
@@ -279,7 +206,7 @@ function isPlainRecord(value) {
 }
 
 /**
- * @typedef {import('@github/copilot-sdk/extension').JsonValue} JsonValue
+ * @typedef {import('@microsoft/copilot-sdk/extension').JsonValue} JsonValue
  */
 
 /**
@@ -325,11 +252,11 @@ function normalizeJsonValue(value, seen = new WeakSet(), depth = 0) {
  * Normaliza `toolTelemetry` para o shape atual do SDK: `Record<string, Record<string, JsonValue> | undefined>`.
  *
  * @param {unknown} telemetry
- * @returns {import('@github/copilot-sdk').ToolTelemetry | undefined}
+ * @returns {import('@microsoft/copilot-sdk').ToolTelemetry | undefined}
  */
 export function normalizeToolTelemetry(telemetry) {
     if (!isPlainRecord(telemetry)) return undefined;
-    /** @type {import('@github/copilot-sdk').ToolTelemetry} */
+    /** @type {import('@microsoft/copilot-sdk').ToolTelemetry} */
     const normalized = {};
     for (const [key, value] of Object.entries(telemetry)) {
         if (!key) continue;
@@ -348,7 +275,7 @@ export function normalizeToolTelemetry(telemetry) {
 
 /**
  * @param {unknown} result
- * @returns {result is import('@github/copilot-sdk').ToolResultObject}
+ * @returns {result is import('@microsoft/copilot-sdk').ToolResultObject}
  */
 function isToolResultObject(result) {
     return (
@@ -391,14 +318,14 @@ function withSdkToolTelemetry(toolName, result, durationMs) {
  * @param {{
  *     description: string;
  *     parameters?: Record<string, unknown>;
- *     handler?: import('@github/copilot-sdk').ToolHandler<T>;
+ *     handler?: import('@microsoft/copilot-sdk').ToolHandler<T>;
  *     skipPermission?: boolean;
  *     overridesBuiltInTool?: boolean;
  * }} config
- * @returns {import('@github/copilot-sdk').Tool<T>}
+ * @returns {import('@microsoft/copilot-sdk').Tool<T>}
  */
 function makePlainSdkTool(name, config) {
-    return /** @type {import('@github/copilot-sdk').Tool<T>} */ ({ name, ...config });
+    return /** @type {import('@microsoft/copilot-sdk').Tool<T>} */ ({ name, ...config });
 }
 
 /**
@@ -409,11 +336,11 @@ function makePlainSdkTool(name, config) {
  * @param {{
  *     description: string;
  *     parameters?: Record<string, unknown>;
- *     handler?: import('@github/copilot-sdk').ToolHandler<T>;
+ *     handler?: import('@microsoft/copilot-sdk').ToolHandler<T>;
  *     skipPermission?: boolean;
  *     overridesBuiltInTool?: boolean;
  * }} config
- * @returns {import('@github/copilot-sdk').Tool<T>}
+ * @returns {import('@microsoft/copilot-sdk').Tool<T>}
  */
 function defineToolSafe(name, config) {
     try {
@@ -432,7 +359,7 @@ function defineToolSafe(name, config) {
  * @template TArgs
  * @template TResult
  * @param {string} name
- * @param {import('@github/copilot-sdk').Tool<TArgs>} tool
+ * @param {import('@microsoft/copilot-sdk').Tool<TArgs>} tool
  * @returns {ExecutableTool<TArgs, TResult>}
  */
 function requireExecutableTool(name, tool) {
@@ -480,7 +407,7 @@ export function createTool({
 
     const jsonSchema = normalizeToolParametersSchema(/** @type {ToolParameterInput | undefined} */ (parameters), name);
 
-    /** @type {(args: T, invocation?: import('@github/copilot-sdk').ToolInvocation) => Promise<TResult>} */
+    /** @type {(args: T, invocation?: import('@microsoft/copilot-sdk').ToolInvocation) => Promise<TResult>} */
     const wrappedHandler = async (args, invocation) => {
         log('DEBUG', `[sdk/tools] Invocando '${name}' (session=${invocation?.sessionId ?? 'n/a'})`);
         const startedAt = Date.now();
@@ -506,7 +433,7 @@ export function createTool({
  *
  * @template [T=unknown] Default is `unknown`
  * @param {CreateDeclarationToolOptions<T>} options
- * @returns {import('@github/copilot-sdk').Tool<T>}
+ * @returns {import('@microsoft/copilot-sdk').Tool<T>}
  */
 export function createDeclarationTool({
     name,
@@ -552,7 +479,7 @@ export function createToolSync({
         throw new TypeError('[sdk/tools] createToolSync: handler (function) é obrigatório');
     }
 
-    /** @type {(args: T, invocation?: import('@github/copilot-sdk').ToolInvocation) => Promise<TResult>} */
+    /** @type {(args: T, invocation?: import('@microsoft/copilot-sdk').ToolInvocation) => Promise<TResult>} */
     const wrappedHandler = async (args, invocation) => {
         log('DEBUG', `[sdk/tools] Invocando '${name}' (session=${invocation?.sessionId ?? 'n/a'})`);
         const startedAt = Date.now();

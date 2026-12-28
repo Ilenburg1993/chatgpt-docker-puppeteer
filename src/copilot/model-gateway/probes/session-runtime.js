@@ -24,7 +24,7 @@ import { abortSession, onSessionEvents, sendSessionAndWait, withEphemeralSession
  *     subscribe: (session: unknown, handlers: Parameters<typeof onSessionEvents>[1]) => () => void;
  *     sendAndWait: (
  *         session: unknown,
- *         message: import('@github/copilot-sdk').MessageOptions,
+ *         message: import('@microsoft/copilot-sdk').MessageOptions,
  *         timeoutMs: number,
  *     ) => Promise<ModelGatewayProbeAssistantReply | undefined>;
  *     abort: (session: unknown) => Promise<void>;

@@ -31,7 +31,7 @@ import { CustomToolsFileSchema } from './schemas.js';
  *     handler: Function;
  *     requiresApproval?: boolean;
  *     overridesBuiltInTool?: boolean;
- * }) => import('@github/copilot-sdk').Tool} BuildToolFn
+ * }) => import('@microsoft/copilot-sdk').Tool} BuildToolFn
  */
 
 /** @type {BuildToolFn | null} */
@@ -325,11 +325,11 @@ export function isCustomToolsBuilderReady() {
  * Constrói instâncias `Tool` SDK a partir das definições registradas. Cada tool com `handlerId` inválido é ignorada com
  * warning (proteção contra corrupção do arquivo de persistência).
  *
- * @returns {import('@github/copilot-sdk').Tool[]}
+ * @returns {import('@microsoft/copilot-sdk').Tool[]}
  */
 export function buildCustomTools() {
     const buildTool = requireCustomToolsBuilder();
-    /** @type {import('@github/copilot-sdk').Tool[]} */
+    /** @type {import('@microsoft/copilot-sdk').Tool[]} */
     const tools = [];
     for (const def of _registry.values()) {
         const handler = BUILTIN_HANDLER_MAP.get(def.handlerId);

@@ -840,7 +840,7 @@ function isTerminalOperationalActivityActiveForPromptRedraw() {
 function paintTerminalPrompt(rl, prompt, options = {}) {
     if (!isTerminalReadlineOpen(rl)) return;
     const resolvedPrompt = resolvePromptForPaint(prompt, options);
-    if (options.force !== true) {
+    if (options.force !== true || options.finalizeTurn) {
         _lastPromptPaints.set(/** @type {object} */ (rl), { prompt: resolvedPrompt, at: Date.now() });
     }
     rl.setPrompt(resolvedPrompt);
@@ -969,7 +969,13 @@ function breakPromptLineBeforeDurableOutput() {
  */
 export function redrawTerminalPrompt(rl, prompt = buildUserPrompt(), options = {}) {
     if (!rl || !isTerminalReadlineOpen(rl)) return;
-    if (options.force !== true && shouldSkipDuplicatePromptPaint(rl, prompt)) return;
+    // A delayed finalizer can follow an idle paint from the SDK on the same input line.
+    // Preserve forced redraws after durable output and when inline rows need cleanup.
+    if (
+        (options.force !== true || (options.finalizeTurn && !_statusRowsReserved)) &&
+        shouldSkipDuplicatePromptPaint(rl, prompt)
+    )
+        return;
     const hadReservedInlineStatus = options.finalizeTurn === true && _statusRowsReserved > 0;
     if (options.finalizeTurn === true) {
         clearReservedInlineStatus();
@@ -1052,6 +1058,7 @@ export function scheduleTerminalPromptRedraw(rl, prompt = () => buildUserPrompt(
 export function cancelScheduledTerminalPromptRedraw(rl) {
     if (!rl || typeof rl !== 'object') return;
     const key = /** @type {object} */ (rl);
+    _lastPromptPaints.delete(key);
     const current = _scheduledPromptRedraws.get(key);
     if (!current) return;
     clearImmediate(current.immediate);

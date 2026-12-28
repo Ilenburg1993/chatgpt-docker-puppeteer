@@ -9,11 +9,11 @@ import { SESSION_EVENTS } from '../constants.js';
 import { onSessionEvent } from './events.js';
 
 /**
- * @typedef {import('@github/copilot-sdk').CopilotSession} CopilotSession
+ * @typedef {import('@microsoft/copilot-sdk').CopilotSession} CopilotSession
  *
- * @typedef {import('@github/copilot-sdk').SessionCapabilities} SessionCapabilities
+ * @typedef {import('@microsoft/copilot-sdk').SessionCapabilities} SessionCapabilities
  *
- * @typedef {Extract<import('@github/copilot-sdk').SessionEvent, { type: 'capabilities.changed' }>} CapabilitiesChangedEvent
+ * @typedef {Extract<import('@microsoft/copilot-sdk').SessionEvent, { type: 'capabilities.changed' }>} CapabilitiesChangedEvent
  */
 
 /**

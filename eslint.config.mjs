@@ -342,8 +342,7 @@ export default defineConfig(
                 ...globals.node,
             },
         },
-        rules: {
-        },
+        rules: {},
     },
 
     // ======================================================
@@ -378,7 +377,7 @@ export default defineConfig(
         },
     },
 
-    // ── F20: Proíbe imports diretos de @github/copilot-sdk fora de sdk/ ──
+    // ── F20: Proíbe imports diretos de @microsoft/copilot-sdk fora de sdk/ ──
     {
         files: ['src/copilot/**/*.js'],
         ignores: ['src/copilot/sdk/**'],
@@ -388,11 +387,11 @@ export default defineConfig(
                 {
                     paths: [
                         {
-                            name: '@github/copilot-sdk',
+                            name: '@microsoft/copilot-sdk',
                             message:
                                 'Importe de uma surface local do SDK, como "#copilot/sdk/session", "#copilot/sdk/rpc", ' +
                                 '"#copilot/sdk/tools", "#copilot/sdk/telemetry" ou "#copilot/sdk/types". ' +
-                                'Apenas os wrappers em src/copilot/sdk/ podem importar diretamente de @github/copilot-sdk.',
+                                'Apenas os wrappers em src/copilot/sdk/ podem importar diretamente de @microsoft/copilot-sdk.',
                         },
                     ],
                 },

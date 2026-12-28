@@ -7,7 +7,7 @@
  * @module copilot/terminal/runtime-root
  */
 
-import { readCopilotBootConfig } from '#copilot/boot';
+import { recordTerminalReadiness, readCopilotBootConfig } from '#copilot/boot';
 import { toError } from '#copilot/infra/public/platform/error';
 import { log } from '#copilot/observability';
 import { broadcastSse as defaultBroadcastSse } from './dialog/index.js';
@@ -63,6 +63,7 @@ import { loadAliasesAsync } from './stores/index.js';
  * @returns {TerminalBootContext}
  */
 export function createTerminalBootContext(options = {}) {
+    recordTerminalReadiness({ preflight: options.bootPreflight ?? null, session: false });
     if (typeof options.startCopilotServer !== 'function') {
         throw new TypeError('[TerminalServer] startCopilotServer dependency is required by the composition root.');
     }

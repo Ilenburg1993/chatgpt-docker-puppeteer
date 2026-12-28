@@ -2,7 +2,7 @@
 /**
  * src/copilot/config/session-config.js
  *
- * Builder tipado para `SessionConfig` do `@github/copilot-sdk`. Substitui construção manual com objetos literais,
+ * Builder tipado para `SessionConfig` do `@microsoft/copilot-sdk`. Substitui construção manual com objetos literais,
  * garantindo type-safety em todos os 21+ campos da API.
  *
  * @module copilot/config/session-config

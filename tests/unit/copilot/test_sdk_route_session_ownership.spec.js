@@ -218,15 +218,40 @@ describe('sdk routes session ownership SSOT', () => {
 
         assert.equal(res.body.sessionId, 'sdk-rich');
         assert.equal(createdConfigs.length, 1);
-        const { configDir: _legacyConfigDir, ...expectedBody } = body;
-        void _legacyConfigDir;
-        assert.deepEqual(createdConfigs[0], {
-            onPermissionRequest: createdConfigs[0].onPermissionRequest,
-            ...expectedBody,
+        const opts = createdConfigs[0];
+        assert.equal(typeof opts.permissions.onRequest, 'function');
+        assert.deepEqual(opts, {
+            sessionId: body.sessionId,
+            clientName: body.clientName,
+            model: 'gateway/' + body.model,
             configDirectory: body.configDir,
-            provider: { type: 'openai', baseUrl: 'http://localhost:11434/v1' },
+            systemMessage: body.systemMessage,
+            enableConfigDiscovery: true,
+            workingDirectory: body.workingDirectory,
+            inference: {
+                capabilities: body.modelCapabilities,
+                reasoningEffort: body.reasoningEffort,
+                defaultProvider: 'gateway',
+                providers: [{ name: 'gateway', type: 'openai', baseUrl: 'http://localhost:11434/v1' }],
+                models: [{ id: body.model, provider: 'gateway', wireModel: body.model }],
+            },
+            github: { token: body.gitHubToken, capi: { enabled: false } },
+            permissions: { onRequest: opts.permissions.onRequest },
+            events: { streaming: body.streaming, includeSubAgentStreamingEvents: body.includeSubAgentStreamingEvents },
+            tools: { availableTools: body.availableTools, excludedTools: body.excludedTools },
+            mcp: { servers: body.mcpServers },
+            agents: { selected: body.agent, definitions: body.customAgents, default: body.defaultAgent },
+            skills: { directories: body.skillDirectories, disabledSkills: body.disabledSkills },
+            state: { infiniteSessions: { ...body.infiniteSessions, backgroundCompactionThreshold: 0.8 } },
+            execution: {},
+            canvases: {},
+            hooks: {},
+            interaction: {},
+            extensions: {},
+            instructions: {},
+            plugins: {},
+            git: {},
         });
-        assert.equal(typeof createdConfigs[0].onPermissionRequest, 'function');
     });
 
     it('POST /sessions preserva gitHubToken por sessão em rota não-BYOK', async () => {
@@ -236,8 +261,8 @@ describe('sdk routes session ownership SSOT', () => {
             .expect(201);
 
         assert.equal(createdConfigs.length, 1);
-        assert.equal(createdConfigs[0].gitHubToken, 'ghs_session_token');
-        assert.equal(createdConfigs[0].provider, undefined);
+        assert.equal(createdConfigs[0].github.token, 'ghs_session_token');
+        assert.equal(createdConfigs[0].inference.providers, undefined);
         assert.equal(createdConfigs[0].model, 'auto');
     });
 
@@ -377,21 +402,40 @@ describe('sdk routes session ownership SSOT', () => {
 
         assert.equal(res.body.sessionId, 'sdk-rich');
         assert.equal(resumedConfigs.length, 1);
-        const { configDir: _legacyConfigDir, disableResume: _legacyDisableResume, ...expectedBody } = body;
-        void _legacyConfigDir;
-        void _legacyDisableResume;
-        assert.deepEqual(resumedConfigs[0], {
-            onPermissionRequest: resumedConfigs[0].onPermissionRequest,
-            ...expectedBody,
-            configDirectory: body.configDir,
+        const opts = resumedConfigs[0];
+        assert.equal(typeof opts.permissions.onRequest, 'function');
+        assert.deepEqual(opts, {
             suppressResumeEvent: body.disableResume,
-            provider: { type: 'openai', baseUrl: 'http://localhost:11434/v1' },
-            infiniteSessions: {
-                enabled: false,
-                backgroundCompactionThreshold: 0.8,
+            clientName: body.clientName,
+            model: 'gateway/' + body.model,
+            configDirectory: body.configDir,
+            systemMessage: body.systemMessage,
+            enableConfigDiscovery: true,
+            workingDirectory: body.workingDirectory,
+            inference: {
+                capabilities: body.modelCapabilities,
+                reasoningEffort: body.reasoningEffort,
+                defaultProvider: 'gateway',
+                providers: [{ name: 'gateway', type: 'openai', baseUrl: 'http://localhost:11434/v1' }],
+                models: [{ id: body.model, provider: 'gateway', wireModel: body.model }],
             },
+            github: { token: body.gitHubToken, capi: { enabled: false } },
+            permissions: { onRequest: opts.permissions.onRequest },
+            events: { streaming: body.streaming, includeSubAgentStreamingEvents: body.includeSubAgentStreamingEvents },
+            tools: { availableTools: body.availableTools, excludedTools: body.excludedTools },
+            mcp: { servers: body.mcpServers },
+            agents: { selected: body.agent, definitions: body.customAgents, default: body.defaultAgent },
+            skills: { directories: body.skillDirectories, disabledSkills: body.disabledSkills },
+            state: { infiniteSessions: { ...body.infiniteSessions, backgroundCompactionThreshold: 0.8 } },
+            execution: {},
+            canvases: {},
+            hooks: {},
+            interaction: {},
+            extensions: {},
+            instructions: {},
+            plugins: {},
+            git: {},
         });
-        assert.equal(typeof resumedConfigs[0].onPermissionRequest, 'function');
     });
 
     it('POST /sessions/:id/resume preserva gitHubToken independente de provider BYOK', async () => {
@@ -405,8 +449,9 @@ describe('sdk routes session ownership SSOT', () => {
             .expect(200);
 
         assert.equal(resumedConfigs.length, 1);
-        assert.equal(resumedConfigs[0].gitHubToken, 'ghs_resume_token');
-        assert.deepEqual(resumedConfigs[0].provider, {
+        assert.equal(resumedConfigs[0].github.token, 'ghs_resume_token');
+        assert.deepEqual(resumedConfigs[0].inference.providers[0], {
+            name: 'gateway',
             type: 'openai',
             baseUrl: 'https://provider.example/v1',
         });

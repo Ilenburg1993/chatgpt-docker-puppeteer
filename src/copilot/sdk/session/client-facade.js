@@ -17,9 +17,9 @@ import { forceStopClient, getClient, getClientState, stopClient } from './client
 import { createSession, deleteSession, disconnectSession, resumeOrCreate } from './lifecycle.js';
 
 /**
- * @typedef {import('@github/copilot-sdk').CopilotSession} CopilotSession
+ * @typedef {import('@microsoft/copilot-sdk').CopilotSession} CopilotSession
  *
- * @typedef {import('@github/copilot-sdk').SessionConfig} SessionConfig
+ * @typedef {import('../types.js').SessionConfig} SessionConfig
  *
  * @typedef {import('./lifecycle.js').SessionCreateOptions} SessionCreateOptions
  *
@@ -182,7 +182,7 @@ export async function withEphemeralSession(opts, fn) {
  * Garante que o client está conectado, retornando-o. Wrapper semântico para `getClient()` — útil em contextos onde a
  * nomenclatura "ensure" é mais clara que "get".
  *
- * @returns {Promise<import('@github/copilot-sdk').CopilotClient>}
+ * @returns {Promise<import('@microsoft/copilot-sdk').CopilotClient>}
  */
 export async function ensureClient() {
     return getClient();

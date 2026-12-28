@@ -87,7 +87,7 @@ export function createProbeSessionRuntime(overrides = {}) {
  *     finalContent: string;
  *     deltas?: string[];
  *     onConfig?: (config: Parameters<ModelGatewayProbeSessionRuntime['withSession']>[0]) => void;
- *     onMessage?: (message: import('@github/copilot-sdk').MessageOptions, timeoutMs: number) => void;
+ *     onMessage?: (message: import('@microsoft/copilot-sdk').MessageOptions, timeoutMs: number) => void;
  *     onUnsubscribe?: () => void;
  * }} options
  * @returns {ModelGatewayProbeSessionRuntime}

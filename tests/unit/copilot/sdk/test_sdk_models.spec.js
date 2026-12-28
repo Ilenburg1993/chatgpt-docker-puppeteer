@@ -9,7 +9,7 @@ const { mockGetClient } = vi.hoisted(() => {
     return { mockGetClient };
 });
 
-vi.mock('@github/copilot-sdk', () => {
+vi.mock('@microsoft/copilot-sdk', () => {
     const SYSTEM_PROMPT_SECTIONS = Object.freeze({
         identity: 'identity',
         tone: 'tone',

@@ -54,12 +54,25 @@ const EXACT_ALLOWLIST = new Map([
     ['src/copilot/infra/concurrency/locks/file/metadata.js', new Set(['unlink'])],
 ]);
 
-/** @param {t.CallExpression} call */
-function openUsesMutatingFlags(call) {
+/** @param {t.Node | undefined} flag @param {Map<string,string>} bindings @returns {boolean} */
+function readOnlyFlag(flag, bindings) {
+    if (t.isBinaryExpression(flag, { operator: '|' }))
+        return readOnlyFlag(flag.left, bindings) && readOnlyFlag(flag.right, bindings);
+    return (
+        t.isMemberExpression(flag) &&
+        !flag.computed &&
+        t.isIdentifier(flag.object) &&
+        bindings.get(flag.object.name) === 'constants' &&
+        t.isIdentifier(flag.property) &&
+        ['O_RDONLY', 'O_NOFOLLOW', 'O_DIRECTORY', 'O_CLOEXEC'].includes(flag.property.name)
+    );
+}
+/** @param {t.CallExpression} call @param {Map<string,string>} bindings */
+function openUsesMutatingFlags(call, bindings) {
     const flags = call.arguments[1];
     if (t.isStringLiteral(flags)) return /[wa+]/u.test(flags.value);
     // Numeric/computed flags can contain O_CREAT/O_TRUNC/O_APPEND/O_RDWR. Fail closed.
-    return flags !== undefined;
+    return flags !== undefined && !readOnlyFlag(flags, bindings);
 }
 
 /** @param {string} filePath @param {string} operation */
@@ -121,7 +134,7 @@ export function analyzeCopilotFsMutationSource(source, filePath) {
         const operation = fsOperationForCall(node, directBindings, namespaceBindings);
         if (operation) {
             if (DIRECT_MUTATIONS.has(operation)) record(node, operation);
-            else if (OPEN_FUNCTIONS.has(operation) && openUsesMutatingFlags(node))
+            else if (OPEN_FUNCTIONS.has(operation) && openUsesMutatingFlags(node, directBindings))
                 record(node, `${operation}:mutating`);
         }
         const callee = node.callee;

@@ -64,7 +64,7 @@ function defaultAdmission(summary, mode, prompt) {
  *     model?: string | null;
  *     timeoutMs?: number;
  *     prompt?: string;
- *     attachments?: NonNullable<import('@github/copilot-sdk').MessageOptions['attachments']>;
+ *     attachments?: NonNullable<import('@microsoft/copilot-sdk').MessageOptions['attachments']>;
  *     deps?: {
  *         readConfiguredByokState?: typeof readConfiguredByokState;
  *         resolveConfiguredByokSessionOverrides?: typeof resolveConfiguredByokSessionOverrides;

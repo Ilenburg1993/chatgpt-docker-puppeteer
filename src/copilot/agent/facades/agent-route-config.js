@@ -223,6 +223,7 @@ export async function switchAgentRouteTransactional(ctx, targetRoute, options) {
     let bindingEvidenceReadFailed = false;
     try {
         const observedEvidence = await readModelGatewayDirectRebindEvidence({
+            currentRuntimeOnly: true,
             previousProviderId: normalizedPreviousRoute.providerId,
             providerId: normalizedTargetInput.providerId,
             wireApi: normalizedTargetInput.wireApi,

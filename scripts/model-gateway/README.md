@@ -9,6 +9,33 @@ Guia canonico transversal:
 - `src/copilot/docs/model-gateway/CANONICAL_MODEL_GATEWAY_RUNTIME_OPERATOR_AUTOMATION_GUIDE_2026-06-02.md`
 - `src/copilot/docs/model-gateway/CANONICAL_MODEL_GATEWAY_OPERATOR_AND_CODE_GUIDE_2026-06-01.md`
 
+## Operar o terminal com o SDK v2
+
+Use Node 24.22.3 e as dependências do lockfile. O SDK inicia seu próprio runtime em stdio. Para o perfil nativo, autentique o Copilot no DevContainer. Guarde credenciais de provedores apenas no ambiente local.
+
+```sh
+npm run terminal:llm-b
+LLM_B_PROFILE=sdk npm run terminal:llm-b
+LLM_B_PROFILE=openrouter-free npm run terminal:llm-b
+```
+
+`LLM_B_PROFILE` seleciona o perfil de início do terminal. Sem ele, valem as variáveis `COPILOT_BYOK_*` existentes. Use `COPILOT_MODEL` e `COPILOT_REASONING_EFFORT` para personalizar os padrões. A retomada pode preservar a rota da sessão. Confira `/status`, `/health full` e `/byok status`. Consulte `/byok profiles`, `/byok recommend 5` e `/byok probe agent` antes de escolher um provedor. Uma sonda real pode consumir cota.
+
+Na sessão ociosa, use `/byok use openrouter-free` ou `/byok use sdk`. A mudança de provedor reanexa a mesma sessão. Confira o identificador e a confirmação da rota. Uma seleção preparada sem confirmação ainda não está ativa. Não repita automaticamente uma mensagem com efeitos externos após falha. Verifique primeiro se houve execução parcial.
+
+O terminal isolado gera um segredo JWT por processo quando a variável está ausente. Para clientes que compartilham autenticação com o hub, configure o mesmo `JWT_SECRET` persistente nos processos envolvidos.
+
+### Validação
+
+- `npm run test:copilot:scripts` verifica contratos locais, eventos, schemas e bibliotecas auxiliares.
+- `npm run model-gateway:gate` verifica catálogo, SQLite, seleção e prontidão operacional. Se o catálogo estiver ausente, execute `npm run model-gateway:build`. Rode a auditoria com os registros estáveis. Uma gravação concorrente pode invalidar a prova de redação de dados sensíveis.
+- `npm run model-gateway:live:plan -- --no-write --fail` planeja sem inferência.
+- `npm run terminal:llm-b:live-test -- --control-only --byok-fixture --byok-probe` usa servidor local para exercitar o controle BYOK.
+- `npm run terminal:llm-b:live-test -- --live-scenario=model-gateway-tools-readonly` chama o guia e o planejador do gateway pelo Copilot. Com `--byok-real`, o cenário precisa de uma sonda de agente bem-sucedida antes de abrir a sessão. O perfil automático `repo_agent` tenta também `code` e `tool_agent` e considera falhas temporárias por 15 minutos. Ajuste com `--byok-real-route-fallback-profiles` e `--byok-real-route-temporary-failure-cooldown-ms`.
+- `npm run terminal:llm-b:live-test` executa um turno autenticado e pode consumir cota. Confira os relatórios em `artifacts/terminal-live/`. Por padrão o teste usa um arquivo de estado separado.
+
+A prontidão de catálogo não atesta autenticação ou saldo. Um HTTP 401 pede revisão das credenciais do perfil. HTTP 402 indica restrição de pagamento ou saldo. HTTP 410 exige revisar o modelo ou o endpoint. Um timeout isolado não comprova descontinuação.
+
 ## Entrada Estavel
 
 Os consumidores externos devem preferir os comandos `npm run model-gateway:*` ou o runner logico:
@@ -145,7 +172,7 @@ No terminal:
 ```
 
 `apply` só executa efeitos que a policy autorizou. Troca live de modelo é limitada à mesma boundary
-BYOK; troca de provider/perfil exige novo boot de sessão SDK. `recovery-fixture` simula uma falha
+BYOK. A mudança de provedor ou perfil reanexa a sessão pelo mesmo identificador. `recovery-fixture` simula uma falha
 post-turn account-wide, grava o ledger de recovery, persiste health operacional sintetica no SQLite
 e não chama provider. Por padrão ela usa `model-gateway-fixture:*` para não poluir health real; use
 `real-health provider:<id> model:<id>` apenas quando quiser testar deliberadamente uma rota real.

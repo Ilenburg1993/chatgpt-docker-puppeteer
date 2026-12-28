@@ -19,7 +19,7 @@
       "sourceBytes": 7507567,
       "maxSourceBytes": 11261351,
       "externalPackages": [
-        "@github/copilot-sdk",
+        "@microsoft/copilot-sdk",
         "@modelcontextprotocol/client",
         "@modelcontextprotocol/node",
         "@modelcontextprotocol/server",
@@ -40,7 +40,7 @@
       "sourceBytes": 7520019,
       "maxSourceBytes": 11280029,
       "externalPackages": [
-        "@github/copilot-sdk",
+        "@microsoft/copilot-sdk",
         "@modelcontextprotocol/client",
         "@modelcontextprotocol/node",
         "@modelcontextprotocol/server",
@@ -61,7 +61,7 @@
       "sourceBytes": 7346950,
       "maxSourceBytes": 11020425,
       "externalPackages": [
-        "@github/copilot-sdk",
+        "@microsoft/copilot-sdk",
         "@modelcontextprotocol/client",
         "@modelcontextprotocol/server",
         "cloudflare",
@@ -204,7 +204,7 @@
       "sourceBytes": 7338863,
       "maxSourceBytes": 11008295,
       "externalPackages": [
-        "@github/copilot-sdk",
+        "@microsoft/copilot-sdk",
         "@modelcontextprotocol/client",
         "@modelcontextprotocol/server",
         "cloudflare",
@@ -224,7 +224,7 @@
       "sourceBytes": 7562641,
       "maxSourceBytes": 11343962,
       "externalPackages": [
-        "@github/copilot-sdk",
+        "@microsoft/copilot-sdk",
         "@modelcontextprotocol/client",
         "@modelcontextprotocol/node",
         "@modelcontextprotocol/server",
@@ -245,7 +245,7 @@
       "sourceBytes": 7611987,
       "maxSourceBytes": 11417981,
       "externalPackages": [
-        "@github/copilot-sdk",
+        "@microsoft/copilot-sdk",
         "@modelcontextprotocol/client",
         "@modelcontextprotocol/node",
         "@modelcontextprotocol/server",
@@ -293,7 +293,7 @@
       "sourceBytes": 7313583,
       "maxSourceBytes": 10970375,
       "externalPackages": [
-        "@github/copilot-sdk",
+        "@microsoft/copilot-sdk",
         "@modelcontextprotocol/client",
         "@modelcontextprotocol/server",
         "cloudflare",
@@ -399,7 +399,7 @@
       "sourceBytes": 5314588,
       "maxSourceBytes": 7971882,
       "externalPackages": [
-        "@github/copilot-sdk",
+        "@microsoft/copilot-sdk",
         "cloudflare",
         "ignore",
         "jose",
@@ -471,7 +471,7 @@
       "sourceBytes": 4262815,
       "maxSourceBytes": 6394223,
       "externalPackages": [
-        "@github/copilot-sdk",
+        "@microsoft/copilot-sdk",
         "ignore",
         "lru-cache",
         "minimatch",
@@ -592,7 +592,7 @@
       "sourceBytes": 7304193,
       "maxSourceBytes": 10956290,
       "externalPackages": [
-        "@github/copilot-sdk",
+        "@microsoft/copilot-sdk",
         "@modelcontextprotocol/client",
         "@modelcontextprotocol/server",
         "cloudflare",
@@ -628,7 +628,7 @@
       "sourceBytes": 4601264,
       "maxSourceBytes": 6901896,
       "externalPackages": [
-        "@github/copilot-sdk",
+        "@microsoft/copilot-sdk",
         "cloudflare",
         "ignore",
         "lru-cache",
@@ -644,7 +644,7 @@
       "sourceBytes": 7343057,
       "maxSourceBytes": 11014586,
       "externalPackages": [
-        "@github/copilot-sdk",
+        "@microsoft/copilot-sdk",
         "@modelcontextprotocol/client",
         "@modelcontextprotocol/server",
         "cloudflare",
@@ -664,7 +664,7 @@
       "sourceBytes": 7193451,
       "maxSourceBytes": 10790177,
       "externalPackages": [
-        "@github/copilot-sdk",
+        "@microsoft/copilot-sdk",
         "@modelcontextprotocol/client",
         "@modelcontextprotocol/server",
         "cloudflare",

@@ -6,7 +6,7 @@
 
 import { sleep } from '#copilot/infra/public/concurrency/resilience';
 import { toError } from '#copilot/infra/public/platform/error';
-import { CopilotClient } from '@github/copilot-sdk';
+import { CopilotClient } from '@microsoft/copilot-sdk';
 import { CONNECTION_STATES } from '../constants.js';
 import { getSdkRecoveryPolicy, toSdkOperationError } from '../errors.js';
 import { log, logSdkSwallowed } from '../logger.js';
@@ -24,23 +24,23 @@ import { createSdkSessionRegistry, defaultSdkSessionRegistry } from './session-r
 export { CopilotClient };
 
 /**
- * @typedef {import('@github/copilot-sdk').CopilotSession} CopilotSession
+ * @typedef {import('@microsoft/copilot-sdk').CopilotSession} CopilotSession
  *
- * @typedef {import('@github/copilot-sdk').SessionConfig} SessionConfig
+ * @typedef {import('../types.js').SessionConfig} SessionConfig
  *
- * @typedef {import('@github/copilot-sdk').ResumeSessionConfig} ResumeSessionConfig
+ * @typedef {import('../types.js').ResumeSessionConfig} ResumeSessionConfig
  *
- * @typedef {import('@github/copilot-sdk').SessionMetadata} SessionMetadata
+ * @typedef {import('@microsoft/copilot-sdk').SessionMetadata} SessionMetadata
  *
- * @typedef {import('@github/copilot-sdk').SessionListFilter} SessionListFilter
+ * @typedef {import('@microsoft/copilot-sdk').SessionListFilter} SessionListFilter
  *
- * @typedef {import('@github/copilot-sdk').ModelInfo} ModelInfo
+ * @typedef {import('@microsoft/copilot-sdk').Model} ModelInfo
  *
- * @typedef {import('@github/copilot-sdk').GetStatusResponse} GetStatusResponse
+ * @typedef {import('@microsoft/copilot-sdk').GetStatusResponse} GetStatusResponse
  *
- * @typedef {import('@github/copilot-sdk').GetAuthStatusResponse} GetAuthStatusResponse
+ * @typedef {import('@microsoft/copilot-sdk').GetAuthStatusResponse} GetAuthStatusResponse
  *
- * @typedef {import('@github/copilot-sdk').CopilotClientOptions} CopilotClientOptions
+ * @typedef {import('../types.js').CopilotClientOptions} CopilotClientOptions
  *
  * @typedef {import('./session-registry.js').SdkSessionRegistry} SdkSessionRegistry
  *
@@ -122,7 +122,7 @@ function readCompatClientState(client) {
  * Constrói as opções canônicas do CopilotClient.
  *
  * @param {Partial<CopilotClientOptions>} [overrides]
- * @returns {Partial<CopilotClientOptions>}
+ * @returns {import('@microsoft/copilot-sdk').CopilotClientOptions}
  */
 export function buildClientOptions(overrides = {}) {
     return buildCopilotClientOptionsFromEnv(overrides);
@@ -136,18 +136,18 @@ export function buildClientOptions(overrides = {}) {
  */
 export function createCopilotClient(overrides = {}) {
     const options = buildClientOptions(overrides);
-    return new CopilotClient(/** @type {CopilotClientOptions} */ (/** @type {unknown} */ (options)));
+    return new CopilotClient(options);
 }
 
 /**
- * Cria client para o host terminal local, explicitando `mode: "copilot-cli"` em vez de depender do default do SDK.
+ * Cria client para o host terminal local, explicitando `mode: "coding-agent"` em vez de depender do default do SDK.
  *
  * @param {Partial<CopilotClientOptions>} [overrides]
  * @returns {CopilotClient}
  */
 export function createTerminalCopilotClient(overrides = {}) {
     const options = buildTerminalCopilotClientOptions(overrides);
-    return new CopilotClient(/** @type {CopilotClientOptions} */ (/** @type {unknown} */ (options)));
+    return new CopilotClient(options);
 }
 
 /**
@@ -158,7 +158,7 @@ export function createTerminalCopilotClient(overrides = {}) {
  */
 export function createServerCopilotClient(overrides = {}) {
     const options = buildServerCopilotClientOptions(overrides);
-    return new CopilotClient(/** @type {CopilotClientOptions} */ (/** @type {unknown} */ (options)));
+    return new CopilotClient(options);
 }
 
 /**

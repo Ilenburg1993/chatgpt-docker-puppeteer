@@ -97,8 +97,12 @@ function scheduleMaterializedTurnEndPromptRedraw() {
             typeof (/** @type {{ phase?: unknown }} */ (activity).phase) === 'string'
                 ? /** @type {{ phase: string }} */ (activity).phase
                 : '';
-        if (phase !== 'idle') return;
-        scheduleTerminalPromptRedraw(rl, buildUserPrompt(), { finalizeTurn: true });
+        if (phase !== 'idle') {
+            const runtime = readTerminalRuntimeState();
+            if (runtime.pendingQuestionKind === 'question' || runtime.status === 'processing') return;
+            markTerminalActivityIdle('Turno concluído; aguardando próxima mensagem');
+        }
+        scheduleTerminalPromptRedraw(rl, buildUserPrompt(), { finalizeTurn: true, force: true });
     }, MATERIALIZED_TURN_END_PROMPT_REDRAW_DELAY_MS);
     if (typeof timer.unref === 'function') timer.unref();
 }
@@ -621,6 +625,7 @@ export function registerAgentEventListeners(printBanner) {
         ) => {
             const { envelope, reply, turnId, replyAlreadyMaterialized } = createDialogTurnEndSseEnvelope(evt);
             broadcastSse('dialog.turn_end', envelope);
+            if (lastUserInputCompleted && reply.trim()) scheduleMaterializedTurnEndPromptRedraw();
             if (!reply.trim()) {
                 const autoRecovery = shouldAttemptEmptyAfterUserInputAutoRecovery({
                     reply,

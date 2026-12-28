@@ -2,7 +2,7 @@
  * @file Faixa 19 — Testes de migração Config/Hooks/Agent/API/Audit → SDK facade
  *
  *   Valida que todos os consumidores fora de `sdk/` importam exclusivamente via `#copilot/sdk` (barrel) ou
- *   `#copilot/sdk/*.js` (módulos individuais), nunca diretamente de `@github/copilot-sdk`.
+ *   `#copilot/sdk/*.js` (módulos individuais), nunca diretamente de `@microsoft/copilot-sdk`.
  */
 import { readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
@@ -35,7 +35,7 @@ function collectJsFiles(dir) {
     return listSourceFilesSync(dir, { extensions: ['.js'] }).map((full) => relative(SRC_COPILOT, full));
 }
 
-// Arquivos SDK (esses DEVEM importar de @github/copilot-sdk)
+// Arquivos SDK (esses DEVEM importar de @microsoft/copilot-sdk)
 const SDK_DIR = join(SRC_COPILOT, 'sdk');
 
 // Todos os .js fora de sdk/
@@ -52,10 +52,10 @@ const F19_MIGRATED = [
 ];
 
 // ---------------------------------------------------------------------------
-// 1. Zero imports diretos de @github/copilot-sdk fora de sdk/
+// 1. Zero imports diretos de @microsoft/copilot-sdk fora de sdk/
 // ---------------------------------------------------------------------------
-describe('F19 — Zero imports diretos de @github/copilot-sdk fora de sdk/', () => {
-    it('Nenhum arquivo fora de sdk/ importa de @github/copilot-sdk', () => {
+describe('F19 — Zero imports diretos de @microsoft/copilot-sdk fora de sdk/', () => {
+    it('Nenhum arquivo fora de sdk/ importa de @microsoft/copilot-sdk', () => {
         /** @type {string[]} */
         const violations = [];
 
@@ -70,7 +70,7 @@ describe('F19 — Zero imports diretos de @github/copilot-sdk fora de sdk/', () 
                 if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/**')) {
                     continue;
                 }
-                if (/from\s+['"]@github\/copilot-sdk['"]/.test(line)) {
+                if (/from\s+['"]@microsoft\/copilot-sdk['"]/.test(line)) {
                     violations.push(`${file}:${i + 1}: ${line.trim()}`);
                 }
             }
@@ -79,7 +79,7 @@ describe('F19 — Zero imports diretos de @github/copilot-sdk fora de sdk/', () 
         expect(violations, `Imports diretos encontrados:\n${violations.join('\n')}`).toHaveLength(0);
     });
 
-    it('Arquivos sdk/ continuam importando de @github/copilot-sdk (são wrappers)', () => {
+    it('Arquivos sdk/ continuam importando de @microsoft/copilot-sdk (são wrappers)', () => {
         const sdkFiles = collectJsFiles(SDK_DIR).filter(
             (f) => !f.includes('models/'), // models/helpers.js pode não importar
         );
@@ -91,7 +91,7 @@ describe('F19 — Zero imports diretos de @github/copilot-sdk fora de sdk/', () 
                     (line) =>
                         !line.trimStart().startsWith('//') &&
                         !line.trimStart().startsWith('*') &&
-                        /from\s+['"]@github\/copilot-sdk['"]/.test(line),
+                        /from\s+['"]@microsoft\/copilot-sdk['"]/.test(line),
                 );
         });
         // Pelo menos client, tools, permissions, session, system-message, config
@@ -173,7 +173,7 @@ describe('F19 — Contagem de migração', () => {
 // ---------------------------------------------------------------------------
 // 5. Verificação combinada F18+F19: zero bypass em toda a codebase
 // ---------------------------------------------------------------------------
-describe('F19 — Verificação global: zero bypass @github/copilot-sdk', () => {
+describe('F19 — Verificação global: zero bypass @microsoft/copilot-sdk', () => {
     it('Total de arquivos fora de sdk/ com import direto = 0', () => {
         const violators = ALL_NON_SDK_JS.filter((file) => {
             const src = readSource(file);
@@ -182,7 +182,7 @@ describe('F19 — Verificação global: zero bypass @github/copilot-sdk', () => 
                 if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/**')) {
                     return false;
                 }
-                return /from\s+['"]@github\/copilot-sdk['"]/.test(line);
+                return /from\s+['"]@microsoft\/copilot-sdk['"]/.test(line);
             });
         });
         expect(violators, `Arquivos com bypass:\n${violators.join('\n')}`).toHaveLength(0);

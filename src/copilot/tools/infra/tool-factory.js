@@ -27,7 +27,7 @@
  * ### Exemplo com Zod
  *
  * ```js
- * import { z } from 'zod/v3';
+ * import { z } from 'zod';
  * import { buildTool } from '../infra/tool-factory.js';
  *
  * const readFileTool = buildTool({
@@ -62,7 +62,7 @@
  * - **`buildTool`** (este módulo): para tools de produção. Reutiliza a normalização canônica do SDK,
  *   aplica hardening local/fallback e padroniza `skipPermission`. Use em todos os
  *   arquivos internos de `src/copilot/tools/` via import local (`../infra/tool-factory.js`), evitando ciclo com o barrel raiz.
- * - **`defineTool`** (do `@github/copilot-sdk`): uso interno/SDK apenas. Evite chamar diretamente em
+ * - **`defineTool`** (do `@microsoft/copilot-sdk`): uso interno/SDK apenas. Evite chamar diretamente em
  *   código de produção — use `buildTool` que já encapsula o `defineTool`.
  */
 
@@ -332,7 +332,7 @@ export function buildTool({
     handler,
     requiresApproval = true,
     overridesBuiltInTool = false,
-    schemaFailurePolicy = 'warn',
+    schemaFailurePolicy = 'throw',
     outputSchema,
     annotations,
 }) {

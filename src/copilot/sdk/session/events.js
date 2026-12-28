@@ -22,11 +22,11 @@ import { SESSION_EVENTS } from '../constants.js';
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 /**
- * @typedef {import('@github/copilot-sdk').CopilotSession} CopilotSession
+ * @typedef {import('@microsoft/copilot-sdk').CopilotSession} CopilotSession
  */
 
 /**
- * @typedef {import('@github/copilot-sdk').SessionEvent} SessionEvent
+ * @typedef {import('@microsoft/copilot-sdk').SessionEvent} SessionEvent
  */
 
 /**

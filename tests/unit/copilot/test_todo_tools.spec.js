@@ -90,7 +90,7 @@ import { todoReadTools, todoTools, todoWriteTools } from '../../../src/copilot/t
 /**
  * Invoca o handler de uma tool com os parâmetros fornecidos.
  *
- * @param {import('@github/copilot-sdk').Tool<any>} tool
+ * @param {import('@microsoft/copilot-sdk').Tool<any>} tool
  * @param {Record<string, any>} params
  * @returns {Promise<any>}
  */
@@ -102,7 +102,7 @@ async function call(tool, params) {
  * Retorna a tool pelo nome do array todoTools.
  *
  * @param {string} name
- * @returns {import('@github/copilot-sdk').Tool<any>}
+ * @returns {import('@microsoft/copilot-sdk').Tool<any>}
  */
 function getTool(name) {
     const t = todoTools.find((t) => /** @type {any} */ (t).name === name);

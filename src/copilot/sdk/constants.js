@@ -2,7 +2,7 @@
 /**
  * src/copilot/sdk/constants.js
  *
- * Constantes centralizadas derivadas do `@github/copilot-sdk`. Elimina magic strings em consumers; garante consistência
+ * Constantes centralizadas derivadas do `@microsoft/copilot-sdk`. Elimina magic strings em consumers; garante consistência
  * com a API do SDK.
  *
  * @module copilot/sdk/constants
@@ -134,6 +134,9 @@ export const SESSION_LIFECYCLE_EVENTS = /** @type {const} */ ({
 export const SESSION_EVENTS = /** @type {const} */ ({
     // ── Session ──
     SESSION_START: 'session.start',
+    MODEL_CALL_START: 'model.call_start',
+    MODEL_CALL_STARTED: 'model.model_call_started',
+    MODEL_CALL_FINAL_RESULT: 'model.call_final_result',
     SESSION_IDLE: 'session.idle',
     SESSION_ERROR: 'session.error',
     SESSION_RESUME: 'session.resume',
@@ -314,6 +317,63 @@ export const SESSION_EVENTS = /** @type {const} */ ({
     TEXT: 'text',
 
     // ── Custom ──
+    ASSISTANT_FUSION_PHASE_ACTIVITY: 'assistant.fusion_phase_activity',
+    ASSISTANT_FUSION_PHASE_COMPLETED: 'assistant.fusion_phase_completed',
+    ASSISTANT_FUSION_PHASE_FAILED: 'assistant.fusion_phase_failed',
+    ASSISTANT_FUSION_PHASE_STARTED: 'assistant.fusion_phase_started',
+    ASSISTANT_SERVICE_TIER_WAIT: 'assistant.service_tier_wait',
+    AUTO_MODE_RECOVERY_OUTCOME: 'auto_mode_recovery.outcome',
+    AUTO_MODE_RECOVERY_CONSENT_COMPLETED: 'auto_mode_recovery_consent.completed',
+    AUTO_MODE_RECOVERY_CONSENT_REQUESTED: 'auto_mode_recovery_consent.requested',
+    HUMAN_RESPONSE_RECORDED: 'human_response.recorded',
+    IDE_ADD_FILE_REFERENCE: 'ide.add_file_reference',
+    IDE_CONNECTION_CHANGED: 'ide.connection_changed',
+    IDE_ELICITATION_COMPLETE: 'ide.elicitation_complete',
+    IDE_SELECTION_CHANGED: 'ide.selection_changed',
+    INSTRUCTION_UPDATE: 'instruction.update',
+    MCP_OAUTH_RECOVERY_COMPLETED: 'mcp.oauth_recovery_completed',
+    MODEL_CALL_FINISHED: 'model.call_finished',
+    NEXT_ACTION_PREDICTION_CHANGED: 'next_action_prediction.changed',
+    PERMISSION_ASSENTDETECTED: 'permission.assentDetected',
+    PERMISSION_CARRIEDFORWARD: 'permission.carriedForward',
+    PERMISSION_CONTEXTUALAUTHORIZATION: 'permission.contextualAuthorization',
+    PERMISSION_MESSAGEAUTHORIZATION: 'permission.messageAuthorization',
+    PERMISSION_MESSAGEAUTHORIZATIONDEGRADED: 'permission.messageAuthorizationDegraded',
+    PERMISSION_MESSAGEAUTHORIZATIONREAD: 'permission.messageAuthorizationRead',
+    SESSION_AUTO_TIER_RECOMMENDATION: 'session.auto_tier_recommendation',
+    SESSION_AUTO_TIER_SWITCH_FAILED: 'session.auto_tier_switch_failed',
+    SESSION_AUTOPILOT_STOPPED: 'session.autopilot_stopped',
+    SESSION_COMPACTION_SUMMARIZED: 'session.compaction_summarized',
+    SESSION_COMPLETION_RECEIPT: 'session.completion_receipt',
+    SESSION_ESCALATED: 'session.escalated',
+    SESSION_ESCALATION_RESET: 'session.escalation_reset',
+    SESSION_FEEDBACK_NUDGE: 'session.feedback_nudge',
+    SESSION_FUSION_COMPLETED: 'session.fusion_completed',
+    SESSION_FUSION_FEEDBACK_COMPLETED: 'session.fusion_feedback_completed',
+    SESSION_FUSION_FEEDBACK_DETAIL_SUBMITTED: 'session.fusion_feedback_detail_submitted',
+    SESSION_FUSION_FEEDBACK_REQUESTED: 'session.fusion_feedback_requested',
+    SESSION_FUSION_RESOLVED: 'session.fusion_resolved',
+    SESSION_FUSION_ROUTE_FAILED: 'session.fusion_route_failed',
+    SESSION_FUSION_ROUTE_STARTED: 'session.fusion_route_started',
+    SESSION_INDEXED_SEARCH: 'session.indexed_search',
+    SESSION_JOURNAL_LINK: 'session.journal_link',
+    SESSION_MANAGED_PLUGIN_PROGRESS: 'session.managed_plugin_progress',
+    SESSION_MCP_SERVER_NEEDS_RECONNECT: 'session.mcp_server_needs_reconnect',
+    SESSION_MCP_SERVER_REMOVED: 'session.mcp_server_removed',
+    SESSION_MCP_SERVER_TOOLS_LOADED: 'session.mcp_server_tools_loaded',
+    SESSION_MODE_NOTICE_DELIVERED: 'session.mode_notice_delivered',
+    SESSION_MODEL_DESELECTED: 'session.model_deselected',
+    SESSION_PERMISSION_RECOVERY: 'session.permission_recovery',
+    SESSION_QUOTA_OBSERVATION: 'session.quota_observation',
+    SESSION_SANDBOX_STATE_CHANGED: 'session.sandbox_state_changed',
+    SESSION_SENSITIVITY_LABEL_OBSERVATION: 'session.sensitivity_label_observation',
+    SESSION_SERVICE_TIER_CHANGED: 'session.service_tier_changed',
+    SUBAGENT_CONFIGURED: 'subagent.configured',
+    TOOL_SHELL_OUTPUT: 'tool.shell_output',
+    UI_EPHEMERAL_QUERY: 'ui.ephemeral_query',
+    WORKFLOW_RUN_SETTLED: 'workflow.run_settled',
+    WORKFLOW_RUN_STARTED: 'workflow.run_started',
+    WORKFLOW_RUN_UPDATED: 'workflow.run_updated',
     CUSTOM: 'custom',
 });
 

@@ -14,15 +14,15 @@
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 /**
- * @typedef {import('@github/copilot-sdk').TelemetryConfig} TelemetryConfig
+ * @typedef {import('@microsoft/copilot-sdk').TelemetryConfig} TelemetryConfig
  */
 
 /**
- * @typedef {import('@github/copilot-sdk').TraceContextProvider} TraceContextProvider
+ * @typedef {import('@microsoft/copilot-sdk').TraceContextProvider} TraceContextProvider
  */
 
 /**
- * @typedef {import('@github/copilot-sdk').TraceContext} TraceContext
+ * @typedef {import('@microsoft/copilot-sdk').TraceContext} TraceContext
  */
 
 // ─── Public API ───────────────────────────────────────────────────────────────

@@ -160,7 +160,10 @@ describe('agent-lifecycle › source contracts', () => {
     });
 
     it('initSession recebe ctx, client e host como parâmetros', () => {
-        assert.ok(src.includes('function initSession(ctx, client, host)'), 'initSession deve ter assinatura correta');
+        assert.ok(
+            src.includes("function initSession(ctx, client, host, requiredSessionId = '')"),
+            'initSession deve ter assinatura correta',
+        );
     });
 
     it('initSession explicita start do client SDK pela façade antes de criar/retomar sessão', () => {

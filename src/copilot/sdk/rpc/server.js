@@ -24,7 +24,7 @@ import { log as appLog } from '../logger.js';
 import { assertRpcClient } from './guards.js';
 
 /**
- * @typedef {import('@github/copilot-sdk').CopilotClient} CopilotClient
+ * @typedef {import('@microsoft/copilot-sdk').CopilotClient} CopilotClient
  *
  * @typedef {{ message: string; timestamp: string; protocolVersion?: number }} PingResult
  *

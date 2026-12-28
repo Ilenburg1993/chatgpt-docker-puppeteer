@@ -5,7 +5,7 @@
  * F62.9: Catch-all para eventos genuinamente não tratados por nenhum módulo do sistema.
  */
 
-import { onAllSessionEvents } from '#copilot/events/sdk-events';
+import { onAllSessionEvents, SESSION_EVENTS } from '#copilot/events/sdk-events';
 import { log } from '#copilot/observability';
 
 /**
@@ -14,6 +14,7 @@ import { log } from '#copilot/observability';
  * @type {ReadonlySet<string>}
  */
 export const KNOWN_SDK_EVENTS = new Set([
+    ...Object.values(SESSION_EVENTS),
     // ── Gerenciados pelo event-collector.js (53+ handlers) ──────────────────────
     'abort',
     'assistant.intent',

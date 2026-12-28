@@ -1,6 +1,6 @@
 // @ts-check
 /**
- * src/copilot/sdk/index.js — [L1] Wrapper @github/copilot-sdk. SSOT runtime + tipos.
+ * src/copilot/sdk/index.js — [L1] Wrapper @microsoft/copilot-sdk. SSOT runtime + tipos.
  *
  * Barrel de re-exportação para a camada SDK do Copilot. ~120 exports organizados em faixas temáticas.
  *
@@ -256,7 +256,7 @@ export {
  *
  * @template [T=unknown] Default is `unknown`
  * @param {import('./tools/core.js').CreateToolOptions<T>} options
- * @returns {import('@github/copilot-sdk').Tool<T>}
+ * @returns {import('@microsoft/copilot-sdk').Tool<T>}
  */
 export function createTool(options) {
     return createToolCore(options);
@@ -267,7 +267,7 @@ export function createTool(options) {
  *
  * @template [T=unknown] Default is `unknown`
  * @param {import('./tools/core.js').CreateDeclarationToolOptions<T>} options
- * @returns {import('@github/copilot-sdk').Tool<T>}
+ * @returns {import('@microsoft/copilot-sdk').Tool<T>}
  */
 export function createDeclarationTool(options) {
     return createDeclarationToolCore(options);
@@ -278,7 +278,7 @@ export function createDeclarationTool(options) {
  *
  * @template [T=unknown] Default is `unknown`
  * @param {import('./tools/core.js').CreateToolOptions<T>} options
- * @returns {import('@github/copilot-sdk').Tool<T>}
+ * @returns {import('@microsoft/copilot-sdk').Tool<T>}
  */
 export function createToolSync(options) {
     return createToolSyncCore(options);

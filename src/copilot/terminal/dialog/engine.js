@@ -1,3 +1,4 @@
+import { recordTerminalReadiness } from '#copilot/boot';
 // @ts-check
 /**
  * src/copilot/terminal/dialog/engine.js
@@ -1022,7 +1023,22 @@ async function _tryStartDialogLoop() {
         resumeSessionAttach,
         onReady: () => {
             println('');
-            println(terminalThemeHeadline('success', 'LLM-B pronta', ['pode começar']));
+            const byok = readConfiguredByokSummary();
+            const report = recordTerminalReadiness({
+                session: Boolean(readTerminalRuntimeState().sessionId),
+                hub: Boolean(getHubSessionId()),
+                byok: byok.enabled,
+                providerReady: byok.ready,
+            });
+            if (report.status === 'ready') println(terminalThemeHeadline('success', 'LLM-B pronta', ['pode começar']));
+            else
+                println(
+                    terminalThemeHeadline(
+                        'warn',
+                        report.status === 'blocked' ? 'LLM-B bloqueada' : 'LLM-B degradada',
+                        report.reasons,
+                    ),
+                );
             println('');
         },
     });

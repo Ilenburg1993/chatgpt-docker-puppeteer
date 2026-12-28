@@ -546,7 +546,7 @@ export const modelGatewayWorkflowPlanTool = buildTool({
     schemaFailurePolicy: 'throw',
     requiresApproval: false,
     handler: async (args) => {
-        const readPlane = createModelGatewayReadControlPlane();
+        const readPlane = createModelGatewayReadControlPlane({ singleWorkflow: true });
         const overview = await readPlane.inspectOverview({
             maxSnapshotAgeHours: args.maxSnapshotAgeHours,
             operationLimit: 10,

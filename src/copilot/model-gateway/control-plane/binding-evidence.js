@@ -11,6 +11,9 @@
 
 import { SqliteModelGatewayCatalogStore } from '../catalog/sqlite-catalog-store.js';
 
+// Session persistence and provider projection changed together. Never infer
+// rebind reliability from a different runtime contract.
+export const SESSION_BINDING_REVISION = 'sdk2-named-explicit-provider-v1';
 export const MODEL_GATEWAY_DIRECT_REBIND_EVIDENCE_DEFAULT_MAX_AGE_MS = 30 * 24 * 60 * 60_000;
 
 const SUCCESS_STATUSES = new Set(['route_confirmed_same_session']);
@@ -121,6 +124,7 @@ export function classifyModelGatewayDirectRebindEvidence(records, options = {}) 
  *     previousProviderId?: string | null;
  *     wireApi?: string | null;
  *     selectedRouteKey?: string | null;
+ *     currentRuntimeOnly?: boolean;
  *     limit?: number;
  *     maxAgeMs?: number;
  *     now?: number;
@@ -143,10 +147,13 @@ export async function readModelGatewayDirectRebindEvidence(input) {
         maxAgeMs: input.maxAgeMs ?? MODEL_GATEWAY_DIRECT_REBIND_EVIDENCE_DEFAULT_MAX_AGE_MS,
         now: input.now ?? Date.now(),
     });
-    return classifyModelGatewayDirectRebindEvidence(records, {
-        providerId,
-        previousProviderId,
-        wireApi,
-        ...(typeof input.now === 'number' ? { now: input.now } : {}),
-    });
+    return classifyModelGatewayDirectRebindEvidence(
+        records.filter((row) => !input.currentRuntimeOnly || row['bindingRevision'] === SESSION_BINDING_REVISION),
+        {
+            providerId,
+            previousProviderId,
+            wireApi,
+            ...(typeof input.now === 'number' ? { now: input.now } : {}),
+        },
+    );
 }

@@ -6,10 +6,10 @@ import {
     matchesGlobPattern,
     matchesPlainPathPattern,
     simpleGlobToRegExp,
-} from '../../../../src/copilot/infra/indexing/scanner/index.js';
+} from '#copilot/infra/public/diagnostic/indexing/scanner';
 
 describe('canonical IO glob policy', () => {
-    it('uses minimatch v10 as the shared engine', () => {
+    it('uses minimatch v11 as the shared engine', () => {
         expect(IO_GLOB_ENGINE).toBe('minimatch-v11');
     });
 

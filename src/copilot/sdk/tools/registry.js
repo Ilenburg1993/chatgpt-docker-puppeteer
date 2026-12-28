@@ -15,7 +15,7 @@ import { validateToolDefinitionContract } from './contracts.js';
  */
 
 /**
- * @typedef {import('@github/copilot-sdk').Tool} Tool
+ * @typedef {import('@microsoft/copilot-sdk').Tool} Tool
  */
 
 /**

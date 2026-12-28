@@ -31,13 +31,13 @@ import {
 // Helpers
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** @param {import('@github/copilot-sdk').Tool<any>} tool */
+/** @param {import('@microsoft/copilot-sdk').Tool<any>} tool */
 function toolName(tool) {
     return /** @type {any} */ (tool).name;
 }
 
 /**
- * @param {import('@github/copilot-sdk').Tool<any>} tool
+ * @param {import('@microsoft/copilot-sdk').Tool<any>} tool
  * @param {Record<string, any>} params
  */
 async function callTool(tool, params) {

@@ -196,6 +196,20 @@
       "reason": "Binds the finite development OAuth issuer state files from one configuration snapshot so queued persistence cannot retarget in-flight writes."
     },
     {
+      "file": "src/copilot/mcp/auth/issuer/owner-consent.js",
+      "classification": "mcp-owner",
+      "grants": [
+        {
+          "id": "mcp.auth.issuer.owner",
+          "pathMode": "exact",
+          "operations": ["read"],
+          "symlinkPolicy": "deny",
+          "durability": ["file-and-directory"]
+        }
+      ],
+      "reason": "Reads only the issuer owner proof key at the exact configured path with symlinks denied."
+    },
+    {
       "file": "src/copilot/mcp/cloudflare/process/cli-process.js",
       "classification": "mcp-owner",
       "grants": [

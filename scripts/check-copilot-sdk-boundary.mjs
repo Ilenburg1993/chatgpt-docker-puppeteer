@@ -13,16 +13,16 @@ const ALLOWED_SEGMENT = `${path.sep}src${path.sep}copilot${path.sep}sdk${path.se
 /** @type {{ kind: string; regex: RegExp }[]} */
 const RULES = [
     {
-        kind: 'import from @github/copilot-sdk',
-        regex: /\bimport\s+[^;]*\s+from\s+['"]@github\/copilot-sdk['"]/,
+        kind: 'import from @microsoft/copilot-sdk',
+        regex: /\bimport\s+[^;]*\s+from\s+['"]@microsoft\/copilot-sdk['"]/,
     },
     {
-        kind: 'dynamic import @github/copilot-sdk',
-        regex: /\bimport\s*\(\s*['"]@github\/copilot-sdk['"]\s*\)/,
+        kind: 'dynamic import @microsoft/copilot-sdk',
+        regex: /\bimport\s*\(\s*['"]@microsoft\/copilot-sdk['"]\s*\)/,
     },
     {
-        kind: 'require @github/copilot-sdk',
-        regex: /\brequire\s*\(\s*['"]@github\/copilot-sdk['"]\s*\)/,
+        kind: 'require @microsoft/copilot-sdk',
+        regex: /\brequire\s*\(\s*['"]@microsoft\/copilot-sdk['"]\s*\)/,
     },
 ];
 
@@ -60,7 +60,7 @@ for (const file of walk(TARGET)) {
 }
 
 if (findings.length === 0) {
-    console.log('[check-copilot-sdk-boundary] OK — @github/copilot-sdk importado apenas em src/copilot/sdk/.');
+    console.log('[check-copilot-sdk-boundary] OK — @microsoft/copilot-sdk importado apenas em src/copilot/sdk/.');
     process.exit(0);
 }
 
@@ -68,5 +68,5 @@ console.error('[check-copilot-sdk-boundary] Falhas encontradas:');
 for (const finding of findings) {
     console.error(`- ${finding.file}:${finding.line} [${finding.kind}] ${finding.text}`);
 }
-console.error('Regra: somente src/copilot/sdk/** pode importar @github/copilot-sdk diretamente.');
+console.error('Regra: somente src/copilot/sdk/** pode importar @microsoft/copilot-sdk diretamente.');
 process.exit(2);

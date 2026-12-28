@@ -452,11 +452,15 @@ export class ModelGatewayReadControlPlane {
     #profileStore;
     /** @type {() => number} */
     #now;
+    /** @type {Promise<Awaited<ReturnType<SqliteModelGatewayCatalogStore['readRoutingSnapshot']>>> | undefined} */
+    #workflowSnapshot;
+    #singleWorkflow;
 
     /**
      * @param {{
      *     catalogStore?:
      *         import('../catalog/json-catalog-store.js').JsonModelGatewayCatalogStore | SqliteModelGatewayCatalogStore;
+     *     singleWorkflow?: boolean;
      *     sqliteStore?: SqliteModelGatewayCatalogStore;
      *     profileStore?: ReturnType<typeof createModelGatewayEnvProfileStore>;
      *     env?: Record<string, string | undefined>;
@@ -464,6 +468,7 @@ export class ModelGatewayReadControlPlane {
      * }} [options]
      */
     constructor(options = {}) {
+        this.#singleWorkflow = options.singleWorkflow === true;
         this.#sqliteStore = options.sqliteStore ?? new SqliteModelGatewayCatalogStore();
         this.#catalogStore =
             /** @type {import('../catalog/json-catalog-store.js').JsonModelGatewayCatalogStore | SqliteModelGatewayCatalogStore} */ (
@@ -483,6 +488,12 @@ export class ModelGatewayReadControlPlane {
      */
     async #readRoutingSnapshot(options = {}) {
         if (this.#catalogStore instanceof SqliteModelGatewayCatalogStore) {
+            // One immutable catalog view for discovery, proof, evaluation and probe planning.
+            // Shared control planes continue reading fresh data on every request.
+            if (this.#singleWorkflow) {
+                this.#workflowSnapshot ??= this.#catalogStore.readRoutingSnapshot({ includeImportRuns: true });
+                return this.#workflowSnapshot;
+            }
             return this.#catalogStore.readRoutingSnapshot(options);
         }
         return this.#catalogStore.readSnapshot();
@@ -690,6 +701,7 @@ export class ModelGatewayReadControlPlane {
         if (selectedRouteBase) {
             try {
                 const observedEvidence = await readModelGatewayDirectRebindEvidence({
+                    currentRuntimeOnly: true,
                     store: this.#sqliteStore,
                     previousProviderId: activeProviderId,
                     providerId: String(selectedRouteBase['providerId']),

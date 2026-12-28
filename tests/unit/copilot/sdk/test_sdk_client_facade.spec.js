@@ -8,7 +8,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Mock do SDK
-vi.mock('@github/copilot-sdk', () => ({
+vi.mock('@microsoft/copilot-sdk', () => ({
     approveAll: Object.assign(async () => ({ kind: 'approve-once' }), { _isMockApproveAll: true }),
     CopilotClient: vi.fn(),
     SYSTEM_MESSAGE_SECTIONS: {

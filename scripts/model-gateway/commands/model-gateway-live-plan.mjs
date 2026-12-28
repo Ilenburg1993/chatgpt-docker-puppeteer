@@ -44,6 +44,10 @@ function runReadiness() {
         encoding: 'utf8',
     });
     if (result.status !== 0) {
+        if (result.stderr?.includes('MODEL_GATEWAY_CATALOG_MISSING')) {
+            process.stderr.write(result.stderr);
+            process.exit(1);
+        }
         throw new Error(`model-gateway live readiness failed: ${result.stderr || result.stdout || result.status}`);
     }
     return /** @type {LiveReadiness} */ (JSON.parse(result.stdout));

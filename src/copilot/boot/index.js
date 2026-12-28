@@ -17,3 +17,5 @@ export * from './session-fs.js';
 export * from './skills.js';
 export * from './surface-validation.js';
 export * from './workspace.js';
+
+export { inspectSchemas, assessTerminal, recordTerminalReadiness, terminalReadiness } from './terminal-readiness.js';

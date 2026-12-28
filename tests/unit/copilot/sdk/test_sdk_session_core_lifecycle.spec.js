@@ -10,7 +10,7 @@ vi.mock('#copilot/observability/logger', () => ({
 
 const copilotCtor = vi.fn();
 
-vi.mock('@github/copilot-sdk', () => {
+vi.mock('@microsoft/copilot-sdk', () => {
     class MockCopilotClient {
         constructor(/** @type {unknown} */ options) {
             this.options = options;
@@ -21,9 +21,9 @@ vi.mock('@github/copilot-sdk', () => {
     return {
         CopilotClient: MockCopilotClient,
         RuntimeConnection: {
-            forUri: vi.fn((url, opts) => ({ kind: 'uri', url, ...(opts ?? {}) })),
-            forStdio: vi.fn((opts) => ({ kind: 'stdio', ...(opts ?? {}) })),
-            forTcp: vi.fn((opts) => ({ kind: 'tcp', ...(opts ?? {}) })),
+            forTcp: vi.fn((host, port, opts) => ({ kind: 'tcp', host, port, ...(opts ?? {}) })),
+            forSpawnedStdio: vi.fn((opts) => ({ kind: 'spawned-stdio', ...(opts ?? {}) })),
+            forSpawnedTcp: vi.fn((opts) => ({ kind: 'spawned-tcp', ...(opts ?? {}) })),
         },
         approveAll: vi.fn().mockResolvedValue({ kind: 'approve-once' }),
     };
@@ -95,15 +95,17 @@ describe('sdk/session/lifecycle core hardening', () => {
         expect(client.createSession).toHaveBeenCalledWith(
             expect.objectContaining({
                 model: 'gpt-4.1',
-                gitHubToken: 'ghs_session',
+                github: { capi: { enabled: true }, token: 'ghs_session' },
                 configDirectory: '/tmp/copilot-config',
-                createSessionFsProvider: sessionFsHandler,
-                onElicitationRequest: elicitationHandler,
-                commands: [expect.objectContaining({ name: 'diagnose', handler: commandHandler })],
-                modelCapabilities: { supports: { vision: false } },
+                state: { createSessionFsProvider: sessionFsHandler },
+                interaction: {
+                    onElicitationRequest: elicitationHandler,
+                    commands: [expect.objectContaining({ name: 'diagnose', handler: commandHandler })],
+                },
+                inference: { defaultProvider: null, capabilities: { supports: { vision: false } } },
                 enableConfigDiscovery: true,
-                includeSubAgentStreamingEvents: false,
-                defaultAgent: { excludedTools: ['shell'] },
+                events: { streaming: true, includeSubAgentStreamingEvents: false },
+                agents: { default: { excludedTools: ['shell'] } },
             }),
         );
         const payload = client.createSession.mock.calls[0]?.[0];
@@ -127,9 +129,9 @@ describe('sdk/session/lifecycle core hardening', () => {
         const payload = client.createSession.mock.calls[0]?.[0];
         expect(payload).toMatchObject({
             configDirectory: '/tmp/official-config',
-            createSessionFsProvider: officialSessionFsProvider,
+            state: { createSessionFsProvider: officialSessionFsProvider },
         });
-        expect(payload.createSessionFsProvider).not.toBe(legacySessionFsHandler);
+        expect(payload.state.createSessionFsProvider).not.toBe(legacySessionFsHandler);
         expect(payload).not.toHaveProperty('configDir');
         expect(payload).not.toHaveProperty('createSessionFsHandler');
     });
@@ -166,7 +168,7 @@ describe('sdk/session/lifecycle core hardening', () => {
             expect(client.createSession).toHaveBeenCalledWith(
                 expect.objectContaining({
                     model: 'gpt-5-mini',
-                    reasoningEffort: 'medium',
+                    inference: { defaultProvider: null, reasoningEffort: 'medium' },
                 }),
             );
         } finally {
@@ -234,16 +236,18 @@ describe('sdk/session/lifecycle core hardening', () => {
         expect(client.resumeSession).toHaveBeenCalledWith(
             's2',
             expect.objectContaining({
-                gitHubToken: 'ghs_resume',
+                github: { capi: { enabled: true }, token: 'ghs_resume' },
                 configDirectory: '/tmp/copilot-resume',
-                createSessionFsProvider: sessionFsHandler,
+                state: { createSessionFsProvider: sessionFsHandler },
                 suppressResumeEvent: true,
-                onElicitationRequest: elicitationHandler,
-                commands: [expect.objectContaining({ name: 'resume-diagnose', handler: commandHandler })],
-                modelCapabilities: { supports: { vision: true } },
+                interaction: {
+                    onElicitationRequest: elicitationHandler,
+                    commands: [expect.objectContaining({ name: 'resume-diagnose', handler: commandHandler })],
+                },
+                inference: { defaultProvider: null, capabilities: { supports: { vision: true } } },
                 enableConfigDiscovery: true,
-                includeSubAgentStreamingEvents: false,
-                defaultAgent: { excludedTools: ['write_file'] },
+                events: { streaming: true, includeSubAgentStreamingEvents: false },
+                agents: { default: { excludedTools: ['write_file'] } },
             }),
         );
         const payload = client.resumeSession.mock.calls[0]?.[1];
@@ -269,10 +273,10 @@ describe('sdk/session/lifecycle core hardening', () => {
         const payload = client.resumeSession.mock.calls[0]?.[1];
         expect(payload).toMatchObject({
             configDirectory: '/tmp/official-resume',
-            createSessionFsProvider: officialSessionFsProvider,
+            state: { createSessionFsProvider: officialSessionFsProvider },
             suppressResumeEvent: false,
         });
-        expect(payload.createSessionFsProvider).not.toBe(legacySessionFsHandler);
+        expect(payload.state.createSessionFsProvider).not.toBe(legacySessionFsHandler);
         expect(payload).not.toHaveProperty('configDir');
         expect(payload).not.toHaveProperty('createSessionFsHandler');
         expect(payload).not.toHaveProperty('disableResume');
@@ -358,7 +362,8 @@ describe('sdk/session/lifecycle core hardening', () => {
         const client = createClientFromCliUrl('http://localhost:3111');
         expect(client).toBeDefined();
         expect(copilotCtor).toHaveBeenCalledWith({
-            connection: { kind: 'uri', url: 'http://localhost:3111' },
+            mode: 'coding-agent',
+            runtime: { kind: 'tcp', host: 'localhost', port: 3111 },
         });
     });
 });
