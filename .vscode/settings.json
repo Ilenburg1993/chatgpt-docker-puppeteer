@@ -960,7 +960,7 @@
   "workbench.editor.limit.value": 15,
   "workbench.externalBrowser": "chrome",
   "workbench.iconTheme": "vs-seti",
-  "workbench.startupEditor": "agentSessionsWelcomePage",
+  "workbench.startupEditor": "welcomePage",
   // Subfase 20.2) Telemetria e AI Studio
   "redhat.telemetry.enabled": false,
   "telemetry.telemetryLevel": "off",
@@ -1063,4 +1063,5 @@
   "github.copilot.chat.localIndex.enabled": true,
   "editor.experimentalGpuAcceleration": "off",
   "terminal.integrated.enableWin32InputMode": true,
+  "js/ts.tsdk.path": "node_modules/typescript",
 }
