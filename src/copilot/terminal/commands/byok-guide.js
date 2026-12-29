@@ -16,7 +16,8 @@ export function terminalByokGuide(example) {
         'A task retoma o último modelo. Sessões novas começam em Copilot Auto. Estes comandos funcionam sem resposta do modelo.',
         '/byok copilot   Voltar ao Copilot na mesma sessão. Use /model auto ou /model <id> no Copilot.',
         '/byok list   Ver perfis, modelos, custo indicado e saúde.',
-        '/byok plan [perfil]   Inspecionar a ordem e as alternativas locais sem chamar APIs.',
+        '/byok plan [perfil] [modelo]   Inspecionar a ordem e as alternativas locais sem chamar APIs.',
+        '/byok access <perfil>   Consultar acesso no provedor sem gerar texto nem trocar de sessão.',
         '/byok find   Testar até 3 modelos gratuitos confirmados, sem trocar.',
         'Preço desconhecido ou positivo sai da fila. Ter uma chave não determina o preço.',
         'A sonda agent não certifica streaming. Use /byok plan para ver bloqueios locais.',
@@ -49,24 +50,25 @@ export function probeAdvice(code, status) {
  * @param {string[]} rest
  * @param {(model?:string)=>ReturnType<typeof import('../../model-gateway/profiles/index.js').rankTerminalProfiles>} rank
  * @param {{
+ * listCandidates?:(provider:string)=>{providerId:string,providerModel:string,vision:boolean}[],
  * println:(line:string)=>void,selectors:readonly string[],clearRuntimeSelectors:()=>void,
  * probe:(selection:{env:Record<string,string|undefined>,profile:string,provider:string,model:string,baseUrl:string|null,wireApi:string|null,timeoutMs:number})=>Promise<{ok:boolean,model:string|null,status:string,providerAttempted?:boolean,providerFailure?:{kind?:string,statusCode?:number|null,operatorAction?:string|null,operatorLabel?:string|null}|null}>
  * }} context
  */
-export async function guideSelection(sub, rest, rank, { println, selectors, clearRuntimeSelectors, probe: test }) {
-    if (
-        (sub === 'plan' && rest.length > 1) ||
-        rest.length > 2 ||
-        (sub === 'test' && !rest[0]) ||
-        (sub === 'list' && rest.length)
-    ) {
+export async function guideSelection(
+    sub,
+    rest,
+    rank,
+    { println, selectors, clearRuntimeSelectors, probe: test, listCandidates },
+) {
+    if (rest.length > 2 || (sub === 'test' && !rest[0]) || (sub === 'list' && rest.length)) {
         println(
-            'Uso: /byok plan [perfil] · /byok list · /byok find · /byok test <perfil> [modelo] · /byok connect [perfil] [modelo]',
+            'Uso: /byok plan [perfil] [modelo] · /byok list · /byok find · /byok test <perfil> [modelo] · /byok connect [perfil] [modelo]',
         );
         return;
     }
 
-    const ranked = rank(sub === 'connect' || sub === 'test' || sub === 'find' ? rest[1] : undefined);
+    const ranked = rank(sub === 'plan' || sub === 'connect' || sub === 'test' || sub === 'find' ? rest[1] : undefined);
     if (sub === 'sync') {
         if (rest.length) return println('Uso: /byok sync');
         const inventory = await listTerminalSdkSessionInventory().catch(() => null);
@@ -125,16 +127,48 @@ export async function guideSelection(sub, rest, rank, { println, selectors, clea
                         ? 'fora da seleção gratuita'
                         : 'fora da fila';
             println([reason, p.name, p.preset ?? 'sem provedor', p.model ?? 'sem modelo', status].join(' · '));
+            println(
+                '  Custo · ' +
+                    row.costReason +
+                    (p.profileFreeTier === true && !free ? ' · indicação do perfil não comprova cota' : ''),
+            );
             const alternatives = (p.configuredModels ?? []).filter((id) => id !== p.model);
             if (alternatives.length)
                 println('Alternativas configuradas (confira o preço): ' + alternatives.slice(0, 10).join(', '));
+            if (rest[0] && !rest[1] && p.preset && listCandidates) {
+                const suggestions = listCandidates(canonicalGatewayProviderId(p.preset))
+                    .filter(
+                        (x) =>
+                            x.providerModel !== p.model &&
+                            routeIsFree(x) === true &&
+                            /^[a-z0-9~@._:/+-]+$/iu.test(x.providerModel),
+                    )
+                    .slice(0, 6);
+                if (suggestions.length) {
+                    println('Catálogo local · preço zero e ferramentas declaradas · disponibilidade pendente');
+                    for (const x of suggestions)
+                        println(
+                            '  /byok plan ' + p.name + ' ' + x.providerModel + (x.vision ? ' · visão declarada' : ''),
+                        );
+                }
+            }
             if (row.automatic && p.model)
-                println('/byok test ' + p.name + ' · /byok connect ' + p.name + ' ' + p.model);
+                println(
+                    '/byok test ' +
+                        p.name +
+                        (rest[1] ? ' ' + p.model : '') +
+                        ' · /byok connect ' +
+                        p.name +
+                        ' ' +
+                        p.model,
+                );
             else if (!p.ready) println('Confira /byok env e /byok reload --keep-selection.');
         }
         println(
             rows.some((row) => row.automatic)
-                ? 'Teste sem trocar com /byok find. Para testar e trocar use /byok connect.'
+                ? rest[0]
+                    ? 'Use o comando de teste acima para verificar somente esta rota.'
+                    : 'Teste sem trocar com /byok find. Para testar e trocar use /byok connect.'
                 : 'Sem candidato automático nesta seleção. Use /byok plan ou /byok copilot.',
         );
         return;
@@ -200,6 +234,8 @@ export async function guideSelection(sub, rest, rank, { println, selectors, clea
         try {
             const env = { ...process.env };
             for (const key of selectors) delete env[key];
+            delete env['COPILOT_BYOK_API_KEY'];
+            delete env['COPILOT_BYOK_BEARER_TOKEN'];
             activateModelGatewayByokProfileEnv(p.name, env);
             env['COPILOT_MODEL_GATEWAY_PROVIDER_ID'] = p.preset;
             env['COPILOT_BYOK_MODEL'] = model;
@@ -351,7 +387,7 @@ export function allowTerminalProbe(selection, profiles, summary) {
     )
         return false;
     const raw = selected?.preset ?? selection.provider ?? summary.preset;
-    const provider = raw === 'kilo-code' ? 'kilo' : raw;
+    const provider = canonicalGatewayProviderId(raw);
     const model = selection.model ?? selected?.model ?? summary.model;
     if (!provider || !model) return false;
     const projection = new SqliteModelGatewayCatalogStore().readDefaultModelProjection?.(provider, model);

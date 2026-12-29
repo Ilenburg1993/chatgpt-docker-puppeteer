@@ -1,6 +1,6 @@
 // @ts-check
 import { canonicalGatewayProviderId } from '../providers/endpoints/index.js';
-import { routeIsFree } from '../routing/cost.js';
+import { explainRouteCost } from '../routing/cost.js';
 import {
     accountCooldown,
     probeTokenLimit,
@@ -43,12 +43,27 @@ export function rankTerminalProfiles(profiles, health, now = Date.now(), lookup 
             const configured = profile.ready === true && Boolean(model && model !== 'auto') && !profile.errors?.length;
             const provider = canonicalGatewayProviderId(profile.preset);
             const projection = provider && model ? lookup(provider, model) : null;
-            const cost = routeIsFree(projection ?? { providerId: provider, providerModel: model });
+            const { free: cost, reason: costReason } = explainRouteCost(
+                projection ?? { providerId: provider, providerModel: model },
+            );
             const free = cost === true;
             const limit = probeTokenLimit(profile);
             const blocked = limit !== null && limit < floor;
             const accountBlocked = provider && accountCooldown(records, provider, profile.name, now);
-            const automatic = configured && free && !cooling && !blocked && !accountBlocked;
+            const caps = projection?.['capabilities'];
+            const lifecycle = projection?.['lifecycle'];
+            const invalidRoute =
+                lifecycle &&
+                typeof lifecycle === 'object' &&
+                'status' in lifecycle &&
+                ['retired', 'inactive', 'expired', 'disabled'].includes(String(lifecycle.status));
+            const noTools = caps && typeof caps === 'object' && 'tools' in caps && caps.tools === false;
+            const routeBlock = invalidRoute
+                ? 'modelo inativo no catálogo'
+                : noTools
+                  ? 'modelo sem suporte a ferramentas'
+                  : null;
+            const automatic = configured && !routeBlock && free && !cooling && !blocked && !accountBlocked;
             // A free pool can route around an unavailable individual model. Never trust the label without a live test.
             const pool = /(?:^|\/)free$/iu.test(model ?? '');
             const score =
@@ -60,26 +75,29 @@ export function rankTerminalProfiles(profiles, health, now = Date.now(), lookup 
                 Number(free);
             const status = !configured
                 ? 'configuração incompleta'
-                : blocked
-                  ? 'limite ' + limit + ' < ' + floor + ' tokens'
-                  : accountBlocked
-                    ? 'autenticação recusada · confira a chave e aguarde até 15 min'
-                    : cooling
-                      ? 'falha recente'
-                      : !free
-                        ? cost === false
-                            ? 'tarifa positiva'
-                            : 'gratuidade não confirmada'
-                        : proven
-                          ? 'teste recente aprovado'
-                          : 'sem teste recente';
+                : routeBlock
+                  ? routeBlock
+                  : blocked
+                    ? 'limite ' + limit + ' < ' + floor + ' tokens'
+                    : accountBlocked
+                      ? 'autenticação recusada · confira a chave e aguarde até 15 min'
+                      : cooling
+                        ? 'falha recente'
+                        : !free
+                          ? cost === false
+                              ? 'tarifa positiva'
+                              : 'gratuidade não confirmada'
+                          : proven
+                            ? 'teste recente aprovado'
+                            : 'sem teste recente';
             return {
                 profile,
                 automatic,
                 score,
                 status,
                 free,
-                canTest: configured && !cooling && !accountBlocked && !blocked,
+                costReason,
+                canTest: configured && !routeBlock && !cooling && !accountBlocked && !blocked,
             };
         })
         .sort((a, b) => b.score - a.score || a.profile.name.localeCompare(b.profile.name));

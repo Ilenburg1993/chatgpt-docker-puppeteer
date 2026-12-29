@@ -461,7 +461,13 @@ export class ModelGatewayEnvProfileStore {
     listTerminalSummaries() {
         return this.list().map((descriptor) => {
             const materialized = createModelGatewayEnvProfileStore({
-                env: { ...this.#env, COPILOT_BYOK_PROFILE: descriptor.name },
+                env: {
+                    ...this.#env,
+                    COPILOT_BYOK_PROFILE: descriptor.name,
+                    COPILOT_BYOK_API_KEY: undefined,
+                    COPILOT_BYOK_BEARER_TOKEN: undefined,
+                    COPILOT_BYOK_HEADERS_JSON: undefined,
+                },
             }).materializeActiveEnv({ preserveGatewayRoute: false });
             const errors = profileSummaryErrors(descriptor, materialized.env);
             return {

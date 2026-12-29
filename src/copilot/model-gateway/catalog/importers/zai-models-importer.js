@@ -89,8 +89,8 @@ function splitMarkdownRow(line) {
 function usdPerMillionValue(value) {
     const cleaned = value.replace(/,/gu, '').trim().toLowerCase();
     if (!cleaned || cleaned === '-' || cleaned === 'n/a') return null;
-    if (cleaned.includes('free')) return 0;
-    const match = cleaned.match(/\$?\s*([0-9]+(?:\.[0-9]+)?)/u);
+    if (cleaned === 'free') return 0;
+    const match = cleaned.match(/^\$?\s*([0-9]+(?:\.[0-9]+)?)$/u);
     return match ? Number(match[1]) : null;
 }
 

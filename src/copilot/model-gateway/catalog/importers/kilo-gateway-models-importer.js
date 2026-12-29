@@ -17,7 +17,7 @@ import {
     normalizeModelModalities,
     normalizeModelTokenLimits,
     normalizeOpenAICompatibleModelCapabilities,
-    normalizeUsdPricing,
+    normalizeGatewayPricing,
 } from '../normalizers.js';
 import { readCatalogResponseJson } from './response-body.js';
 
@@ -144,14 +144,7 @@ function modelEvidenceValues(row) {
         contextWindowTokens: row['context_length'] ?? topProvider['context_length'],
         maxOutputTokens: topProvider['max_completion_tokens'],
     });
-    const normalizedPricing = normalizeUsdPricing({
-        inputPerTokenUsd: pricing['prompt'],
-        outputPerTokenUsd: pricing['completion'],
-        cacheReadPerTokenUsd: pricing['input_cache_read'],
-        cacheWritePerTokenUsd: pricing['input_cache_write'],
-        requestUsd: pricing['request'],
-        webSearchUsdPerRequest: pricing['web_search'],
-    });
+    const normalizedPricing = normalizeGatewayPricing(pricing);
     const values = [
         { fieldPath: 'displayName', value: stringValue(row['name']) },
         ...Object.entries(aliases).map(([key, value]) => ({ fieldPath: `aliases.${key}`, value })),

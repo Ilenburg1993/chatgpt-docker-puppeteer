@@ -15,6 +15,7 @@ import {
     createProviderAccountOverlay,
 } from '../contracts.js';
 import {
+    normalizeGatewayPricing,
     normalizeAccountOverlayControls,
     normalizeModelAliases,
     normalizeModelIdentityTraits,
@@ -124,7 +125,9 @@ function modelEvidenceValues(row) {
     });
     const capabilities = providerModel ? capabilitiesFromModelId(providerModel) : {};
     const modalities = providerModel ? modalitiesFromModelId(providerModel) : { input: ['text'], output: ['text'] };
+    const pricing = isRecord(row['pricing']) ? normalizeGatewayPricing(row['pricing']) : {};
     const values = [
+        ...Object.entries(pricing).map(([key, value]) => ({ fieldPath: 'pricing.' + key, value })),
         { fieldPath: 'displayName', value: providerModel },
         ...Object.entries(aliases).map(([key, value]) => ({ fieldPath: `aliases.${key}`, value })),
         ...Object.entries(lifecycle).map(([key, value]) => ({ fieldPath: `lifecycle.${key}`, value })),

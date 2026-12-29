@@ -48,6 +48,7 @@ function scalarString(value) {
  * @returns {number | null}
  */
 function finiteNumber(value) {
+    if (typeof value === 'string' && !value.trim()) return null;
     const number = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : NaN;
     return Number.isFinite(number) ? number : null;
 }
@@ -206,7 +207,9 @@ export function normalizeModelTokenLimits(input = {}) {
  */
 function usdPerMillionTokens(value) {
     const number = finiteNumber(value);
-    return number === null ? null : Math.round(number * 1_000_000 * 1_000_000) / 1_000_000;
+    if (number === null || number < 0) return null;
+    const scaled = number * 1_000_000;
+    return Math.round(scaled * 1_000_000) / 1_000_000 || scaled;
 }
 
 /**
@@ -1056,4 +1059,46 @@ export function normalizeAccountOverlayControls(input = {}) {
         spendingLimits,
         providerMetadata,
     };
+}
+
+const GATEWAY_EXTRA_PRICES = new Map([
+    ['internal_reasoning', 'internalReasoningUsdPerToken'],
+    ['input_cache_write_1h', 'cacheWrite1hUsdPerToken'],
+    ['image', 'imageUsd'],
+    ['image_token', 'imageTokenUsd'],
+    ['image_output', 'imageOutputUsd'],
+    ['audio', 'audioUsd'],
+    ['audio_output', 'audioOutputUsd'],
+    ['input_audio_cache', 'inputAudioCacheUsd'],
+]);
+
+/** Preserve explicit per-request fees and reject ambiguous gateway prices before zero-cost admission.
+ * @param {Record<string,unknown>} pricing
+ */
+export function normalizeGatewayPricing(pricing) {
+    const result = normalizeUsdPricing({
+        inputPerTokenUsd: pricing['prompt'],
+        outputPerTokenUsd: pricing['completion'],
+        cacheReadPerTokenUsd: pricing['input_cache_read'],
+        cacheWritePerTokenUsd: pricing['input_cache_write'],
+        requestUsd: pricing['request'],
+        webSearchUsdPerRequest: pricing['web_search'],
+    });
+    /** @type {Record<string,number|boolean>} */
+    const additional = {};
+    for (const [key, raw] of Object.entries(pricing)) {
+        if (raw == null || key === 'discount') continue;
+        const value = finiteNumber(raw);
+        if (value === null || value < 0) {
+            additional['unverified'] = true;
+            continue;
+        }
+        const field = GATEWAY_EXTRA_PRICES.get(key);
+        if (field) additional[field] = value;
+        else if (
+            !['prompt', 'completion', 'input_cache_read', 'input_cache_write', 'request', 'web_search'].includes(key)
+        )
+            additional['unverified'] = true;
+    }
+    return { ...result, ...additional };
 }

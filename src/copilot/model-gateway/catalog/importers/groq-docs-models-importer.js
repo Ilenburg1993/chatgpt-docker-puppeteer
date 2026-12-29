@@ -315,13 +315,18 @@ function modelEvidenceValues(row) {
         requestsPerMinute: rateLimits['requestsPerMinute'],
     });
     const normalizedPricing = normalizeUsdPricing({
-        inputPerTokenUsd: pricing['inputUsdPerMillion'] ? Number(pricing['inputUsdPerMillion']) / 1_000_000 : undefined,
-        outputPerTokenUsd: pricing['outputUsdPerMillion']
-            ? Number(pricing['outputUsdPerMillion']) / 1_000_000
-            : undefined,
-        cacheReadPerTokenUsd: promptCaching['cacheReadUsdPerMillion']
-            ? Number(promptCaching['cacheReadUsdPerMillion']) / 1_000_000
-            : undefined,
+        inputPerTokenUsd:
+            typeof pricing['inputUsdPerMillion'] === 'number'
+                ? Number(pricing['inputUsdPerMillion']) / 1_000_000
+                : undefined,
+        outputPerTokenUsd:
+            typeof pricing['outputUsdPerMillion'] === 'number'
+                ? Number(pricing['outputUsdPerMillion']) / 1_000_000
+                : undefined,
+        cacheReadPerTokenUsd:
+            typeof promptCaching['cacheReadUsdPerMillion'] === 'number'
+                ? Number(promptCaching['cacheReadUsdPerMillion']) / 1_000_000
+                : undefined,
     });
     const capabilities = capabilitiesFromModelId(providerModel);
     const values = [

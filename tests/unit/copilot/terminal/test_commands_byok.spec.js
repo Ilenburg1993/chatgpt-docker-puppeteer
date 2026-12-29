@@ -3059,6 +3059,10 @@ describe('terminal /byok command', () => {
         expect(ctx.output()).toContain('tentativa 1 · kilo');
         expect(ctx.output()).toContain('kilo-auto/balanced');
         expect(ctx.output()).toContain('/byok connect kilo kilo-auto/free');
+        const other = mockCtx();
+        await cmdByok(other, 'plan kilo kilo-auto/balanced');
+        expect(other.output()).toContain('sem evidência de preço zero');
+        expect(other.output()).not.toContain('/byok connect kilo kilo-auto/balanced');
         expect(runConfiguredByokAgentProbe).not.toHaveBeenCalled();
     });
     it.each([true, false])('find adapta a fila após falha com providerAttempted=%s', async (attempted) => {

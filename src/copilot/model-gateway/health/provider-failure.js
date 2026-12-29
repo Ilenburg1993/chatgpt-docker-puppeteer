@@ -106,7 +106,7 @@ function readStructuredStatusCode(error) {
  */
 function readMessageStatusCode(message) {
     const explicit = message.match(
-        /\b(?:http\s*|status(?:\s+code)?\s*[:=]?\s*|response\s+status\s*[:=]?\s*)([1-5]\d{2})\b/iu,
+        /\b(?:http\s*|last error:\s*|status(?:\s+code)?\s*[:=]?\s*|response\s+status\s*[:=]?\s*)([1-5]\d{2})\b/iu,
     );
     if (explicit) return Number(explicit[1]);
     const leading = message.match(/^\s*([1-5]\d{2})\b/u);
@@ -308,7 +308,7 @@ function textLooksLikeCreditsFailure(message) {
  * @returns {boolean}
  */
 function textLooksLikeAuthFailure(message) {
-    return /\b(unauthori[sz]ed|forbidden|invalid api key|api[_ ]key[_ ](?:not valid|invalid|expired|disabled)|authentication|credential|permission denied)\b/iu.test(
+    return /\b(unauthori[sz]ed|forbidden|invalid api key|api[_ ]key[_ ](?:not valid|invalid|expired|disabled|service_blocked)|authentication|credential|permission denied)\b/iu.test(
         message,
     );
 }

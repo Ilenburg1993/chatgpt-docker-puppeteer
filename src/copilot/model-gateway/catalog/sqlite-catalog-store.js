@@ -769,6 +769,38 @@ export class SqliteModelGatewayCatalogStore {
         initializedSqliteCatalogDatabases.add(this.#db);
     }
 
+    /** Small read model for local discovery. Never return the full catalog or account metadata.
+     * @param {string} provider
+     */
+    listDefaultAgentCandidates(provider) {
+        return this.#db
+            .prepare(
+                `
+            SELECT provider_model, json_extract(payload_json,'$.pricing') AS pricing_json,
+              json_extract(payload_json,'$.routing.tier') AS tier,
+              json_extract(payload_json,'$.capabilities.vision') AS vision
+            FROM copilot_model_gateway_model_projections
+            WHERE provider_id=? AND route_profile='default' AND json_valid(payload_json)
+              AND json_extract(payload_json,'$.capabilities.tools')=1
+              AND json_extract(payload_json,'$.lifecycle.status')='active'
+            ORDER BY vision DESC,provider_model
+        `,
+            )
+            .all(provider)
+            .flatMap((row) => {
+                if (!isRecord(row) || typeof row['provider_model'] !== 'string') return [];
+                return [
+                    {
+                        providerId: provider,
+                        providerModel: row['provider_model'],
+                        pricing: parsePayload(row['pricing_json']),
+                        routing: { tier: row['tier'] },
+                        vision: row['vision'] === 1,
+                    },
+                ];
+            });
+    }
+
     /** Exact default projection only. Never borrow a price from another provider or route.
      * @param {string} provider
      * @param {string} model

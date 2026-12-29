@@ -165,7 +165,8 @@ function providerModel(row) {
 function isFreeModel(row) {
     const id = providerModel(row) ?? '';
     return (
-        row['isFree'] === true || id.includes(':free') || id === 'openrouter/free' || id.startsWith('kilo-auto/free')
+        row['isFree'] === true ||
+        (row['isFree'] !== false && (id.endsWith(':free') || id === 'openrouter/free' || id === 'kilo-auto/free'))
     );
 }
 

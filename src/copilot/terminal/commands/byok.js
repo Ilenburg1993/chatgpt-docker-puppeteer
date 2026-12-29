@@ -1,4 +1,5 @@
 // @ts-check
+import { checkProfileAccess } from '../../model-gateway/account-access/profile-access.js';
 import { probeTokenLimit } from '../../model-gateway/probes/admission.js';
 import { freeSelectionOnly, routeIsFree } from '../../model-gateway/routing/cost.js';
 /**
@@ -7682,6 +7683,14 @@ export async function cmdByok({ println, eventBus = null }, arg) {
         return;
     }
     const { envKeys, models, profiles, summary } = projection;
+    if (sub === 'access') {
+        const name = rest[0];
+        if (!name || rest.length !== 1 || !profiles.some((p) => p.name === name))
+            return println('Uso: /byok access <perfil> · veja /byok list');
+        println(await checkProfileAccess(name).catch(() => 'Não foi possível ler o perfil. Confira /byok env.'));
+        println('A consulta não executa inferência. Ela não garante preço, cota ou suporte a ferramentas.');
+        return;
+    }
     if (['list', 'plan', 'sync', 'find', 'connect', 'test'].includes(sub)) {
         const store = new SqliteModelGatewayCatalogStore();
         return guideSelection(
@@ -7689,7 +7698,7 @@ export async function cmdByok({ println, eventBus = null }, arg) {
             rest,
             (model) =>
                 rankTerminalProfiles(
-                    model ? profiles.map((p) => ({ ...p, model })) : profiles,
+                    model ? profiles.map((p) => (p.name === rest[0] ? { ...p, model } : p)) : profiles,
                     readHealthForByokProfile,
                     Date.now(),
                     (provider, id) => store.readDefaultModelProjection?.(provider, id) ?? null,
@@ -7697,6 +7706,7 @@ export async function cmdByok({ println, eventBus = null }, arg) {
                 ),
             {
                 println,
+                listCandidates: (provider) => store.listDefaultAgentCandidates?.(provider) ?? [],
                 selectors: BYOK_RUNTIME_SELECTOR_ENV_KEYS,
                 clearRuntimeSelectors,
                 probe: async (selection) => (await runByokProbe('agent', selection, eventBus)).probe,

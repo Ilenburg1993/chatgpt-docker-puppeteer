@@ -1,5 +1,8 @@
 // @ts-check
 import { describe, expect, it } from 'vitest';
+import { rankTerminalProfiles } from '../../../../src/copilot/model-gateway/profiles/selection.js';
+import { checkProfileAccess } from '../../../../src/copilot/model-gateway/account-access/profile-access.js';
+import { normalizeGatewayPricing } from '../../../../src/copilot/model-gateway/catalog/normalizers.js';
 import { routeIsFree, freeSelectionOnly } from '../../../../src/copilot/model-gateway/routing/cost.js';
 import {
     accountAdmission,
@@ -78,6 +81,67 @@ describe('seleção gratuita antes de sondas', () => {
             ],
         });
         expect(plan.selected.map((x) => x.command)).toEqual(['first', 'last']);
+    });
+    it('não confunde custo nulo, adicional, desconhecido e restrição de cliente', () => {
+        const base = { prompt: '0', completion: '0' };
+        /** @param {Record<string,unknown>} extra */
+        const price = (extra) => routeIsFree({ ...route, pricing: normalizeGatewayPricing({ ...base, ...extra }) });
+        expect(price({})).toBe(true);
+        for (const field of ['request', 'image', 'audio', 'internal_reasoning', 'input_cache_write_1h', 'prompt']) {
+            expect(price({ [field]: '0.00000000000001' })).toBe(false);
+            expect(price({ [field]: '  ' })).toBeNull();
+        }
+        expect(price({ overrides: [{ price: 1 }] })).toBeNull();
+        expect(routeIsFree({ ...route, pricing: { ...zero, currency: 'EUR' } })).toBeNull();
+        expect(routeIsFree({ providerId: 'opencode', providerModel: 'big-pickle', pricing: zero })).toBeNull();
+        expect(routeIsFree({ ...route, providerId: 'kilo-gateway' })).toBe(true);
+    });
+    it('consulta apenas o endpoint autenticado do perfil sem reutilizar segredos nem exibir respostas brutas', async () => {
+        const env = {
+            COPILOT_BYOK_API_KEY: 'other',
+            COPILOT_BYOK_BEARER_TOKEN: 'old',
+            COPILOT_BYOK_PROFILES_JSON: JSON.stringify({
+                sample: { preset: 'gemini', model: 'm', apiKey: 'specific' },
+                missing: { preset: 'groq', model: 'm' },
+                custom: { preset: 'groq', baseUrl: 'https://example.invalid', apiKey: 'private', model: 'm' },
+            }),
+        };
+        let calls = 0;
+        /** @type {typeof fetch} */
+        const request = async (url, init) => {
+            calls++;
+            expect(url).toBe('https://generativelanguage.googleapis.com/v1beta/models');
+            expect(init?.redirect).toBe('error');
+            expect(new Headers(init?.headers).get('x-goog-api-key')).toBe('specific');
+            return Response.json({ models: [{ name: 'models/m' }], message: 'private' });
+        };
+        const output = await checkProfileAccess('sample', env, request);
+        expect(output).toContain('padrão listado');
+        expect(output).not.toContain('private');
+        expect(await checkProfileAccess('missing', env, request)).toContain('Falta credencial');
+        expect(await checkProfileAccess('custom', env, request)).toContain('Nenhuma chamada');
+        expect(calls).toBe(1);
+        expect(env.COPILOT_BYOK_API_KEY).toBe('other');
+        expect(
+            await checkProfileAccess('sample', env, async () =>
+                Response.json({ error: { details: [{ reason: 'API_KEY_INVALID' }] } }, { status: 400 }),
+            ),
+        ).toContain('chave inválida');
+    });
+    it('bloqueia no plano de agente uma rota inativa ou explicitamente sem ferramentas mesmo com preço zero', () => {
+        const profiles = readModelGatewayByokProfileSummaries({
+            COPILOT_BYOK_PROFILES_JSON: JSON.stringify({ a: { preset: 'groq', apiKey: 'test', model: 'one' } }),
+        });
+        for (const data of [{ capabilities: { tools: false } }, { lifecycle: { status: 'inactive' } }]) {
+            expect(
+                rankTerminalProfiles(
+                    profiles,
+                    () => null,
+                    100,
+                    () => ({ pricing: zero, ...data }),
+                )[0],
+            ).toMatchObject({ automatic: false, canTest: false, free: true });
+        }
     });
     it('não usa a chave nem o nome do perfil como prova', () => {
         for (const apiKeyConfigured of [true, false]) {

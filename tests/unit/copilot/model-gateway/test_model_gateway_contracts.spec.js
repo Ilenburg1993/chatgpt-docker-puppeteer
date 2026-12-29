@@ -9926,6 +9926,9 @@ describe('model-gateway foundation', () => {
                     json: async () => ({
                         data: [
                             { id: 'kilo-auto/free', isFree: true },
+                            { id: 'kilo-auto/free-premium' },
+                            { id: 'vendor/x:free-preview' },
+                            { id: 'vendor/y:free', isFree: false },
                             { id: 'anthropic/claude-sonnet-4.6', allowed: true },
                             { id: 'openai/gpt-5.4', blocked: true },
                             { id: 'google/gemini-3.1-pro-preview' },
@@ -9988,7 +9991,7 @@ describe('model-gateway foundation', () => {
             ],
             true,
         );
-        assert.equal(providerEvidence.get('providerMetadata.kilo.accountApi.visibleModelCount'), 4);
+        assert.equal(providerEvidence.get('providerMetadata.kilo.accountApi.visibleModelCount'), 7);
         assert.equal(providerEvidence.get('providerMetadata.kilo.accountApi.remainingCreditsUsd'), 12.25);
         assert.equal(providerEvidence.get('providerMetadata.kilo.token.validJwtShape'), true);
     });
@@ -11196,6 +11199,7 @@ describe('model-gateway foundation', () => {
                                     active: true,
                                     context_window: 131072,
                                     public_apps: null,
+                                    pricing: { prompt: '0.0000008', completion: '0.000004', request: '0' },
                                 },
                                 {
                                     id: 'old-model',
@@ -11267,6 +11271,8 @@ describe('model-gateway foundation', () => {
         assert.equal(requireFixtureIndex(snapshot.sources, 0, 'snapshot.sources[0]')['providerId'], 'groq');
         assert.equal(byModel.get('groq:openai/gpt-oss-120b:limits.contextWindowTokens'), 131072);
         assert.equal(byModel.get('groq:openai/gpt-oss-120b:limits.maxOutputTokens'), 32768);
+        assert.equal(byModel.get('groq:openai/gpt-oss-120b:pricing.inputUsdPerMillion'), 0.8);
+        assert.equal(byModel.get('groq:openai/gpt-oss-120b:pricing.outputUsdPerMillion'), 4);
         assert.equal(byModel.get('groq:openai/gpt-oss-120b:capabilities.chat'), true);
         assert.equal(byModel.get('groq:openai/gpt-oss-120b:capabilities.tools'), true);
         assert.equal(byModel.get('groq:openai/gpt-oss-120b:capabilities.reasoning'), true);

@@ -104,6 +104,50 @@ Base 036b265d2. Esta seção atualiza os resultados de 003, 007, 014 e 036. A or
 
 **Validação.** Passaram 545 testes em 26 arquivos do Gateway, BYOK, inicialização e agente, ESLint dos JavaScript alterados e TypeScript estrito de src/copilot. Não foi provocado 429 real. A sonda usa sessão descartável e não demonstra troca real na conversa do operador.
 
+### Rodada de 29 de dezembro de 2026 — descoberta gratuita e acesso por conta
+
+**Conclusão.** A instalação tinha 13 perfis, 12 com configuração local suficiente. Dois padrões BYOK entravam na fila gratuita. Copilot é uma opção separada do SDK. A leitura do SQLite antes da revisão encontrou 16 projeções de custo zero em Kilo, 18 em OpenRouter e 11 em OpenCode. São registros de catálogo, sujeitos a desatualização e sobreposição entre provedores. A lista pública do OpenCode consultada nesta rodada mostrou 10 modelos com custo textual zero. A [política do OpenCode](https://opencode.ai/docs/console/models) restringe o chat gratuito ao cliente próprio.
+
+#### Como reproduzir na task terminal:llm-b
+
+1. Execute `/byok plan` para ver a fila local e os motivos de exclusão. Este comando não faz inferência nem consulta a rede.
+2. Execute `/byok plan kilo` ou `/byok plan openrouter-free`. O SQLite retorna alternativas do mesmo provedor com rota padrão, estado ativo e ferramentas declaradas. A interface mostra até seis opções, priorizando visão declarada. O anúncio de capacidade não equivale à sua comprovação.
+3. Para analisar um modelo exato, use `/byok plan kilo nvidia/nemotron-3.5-super-vl:free`. A simulação altera apenas o perfil nomeado nesta consulta. Não muda a conversa.
+4. Para consultar uma credencial, use `/byok access groq-free` ou `/byok access gemini-free`. O comando envia um GET autenticado a um destino fixo, com limite de 8 s e corpo de até 4 MiB. Recusa redirecionamentos e endpoints personalizados. Não envia transcript nem imprime corpo ou chave. Acesso ao catálogo não comprova permissão de inferência ou saldo.
+5. Para verificar ferramentas sem trocar a conversa, execute `/byok test kilo nvidia/nemotron-3.5-super-vl:free`. Para testar e trocar, use diretamente `/byok connect kilo nvidia/nemotron-3.5-super-vl:free`. Executar ambos repete a sonda. Use `/byok copilot` para retornar.
+
+#### Decisão anterior à sonda
+
+- A consulta usa `providerId` canônico, `providerModel` exato e `routeProfile=default`. A política gratuita é padrão. Somente `COPILOT_MODEL_GATEWAY_COST_POLICY=allow-metered` relaxa o filtro nos caminhos que admitem custo medido. A fila automática do guia permanece gratuita.
+- O Gateway normaliza `pricing.prompt` e `pricing.completion` de USD por token para `inputUsdPerMillion` e `outputUsdPerMillion`. Verifica ambos iguais a zero e todos os demais campos monetários presentes. Conserva cobranças de requisição, cache, imagem, áudio, raciocínio e pesquisa. Tarifa positiva exclui a rota. Campo inválido, preço parcial, regra de preço desconhecida ou moeda incompatível impede confirmação. Os importadores novos valem a partir da próxima importação dos dados.
+- Na ausência de preços monetários, aceita `routing.tier=free` ou identificadores específicos de Kilo e OpenRouter, inclusive variantes OpenRouter com sufixo exato `:free`. O nome do perfil, `metadata.freeLimit`, `metadata.freeFirst`, `profileFreeTier` e presença da chave não constituem prova. A exceção OpenCode impede usar preço nulo como autorização de cliente.
+- A admissão de agente ainda considera configuração, ferramentas, ciclo de vida, saúde, pausa por autenticação e o menor limite declarado entre `maxRequestTokens` e `tokensPerMinute`. O piso local de 16.384 tokens é uma estimativa conservadora do envelope do SDK. Não é um consumo medido nem um limite universal do provedor.
+
+#### Diagnóstico da instalação
+
+| Provedor | Evidência observada | Consequência |
+| --- | --- | --- |
+| Kilo | Catálogo público. Sonda real de agente no Nemotron 3.5 Super VL gratuito passou em 13,32 s, com duas ferramentas. Visão retornou 503 em 25,85 s após cinco repetições do SDK. | Acesso de agente confirmado nessa tentativa. Visão permanece inconclusiva. |
+| OpenRouter | GET de chave 200, anônimo 401, conta free. Teste do Gemma 4 26B gratuito excedeu a janela de 30 s. | Credencial aceita. Não promover o modelo por isso. |
+| Gemini | A chave do perfil e quatro aliases de mesmo valor receberam HTTP 400 API_KEY_INVALID. A alternativa Cloud recebeu 403 API_KEY_SERVICE_BLOCKED. | Gerar chave em projeto elegível no [AI Studio](https://aistudio.google.com/apikey). Conferir restrição ao serviço e cota antes de inferir. O modelo do perfil tem tarifa de tabela. |
+| Groq | GET autenticado 200. O antigo Qwen 3 32B estava ausente. O perfil local agora usa `qwen/qwen3.8-27b`, listado e ativo. | Preservados 6.000 tokens locais. Preços publicados de US$ 0,80 e US$ 4 por milhão de entrada e saída. A conta pode ter franquia própria. |
+| Cerebras | GET autenticado 200 e GPT OSS 120B listado. | Tarifa publicada de entrada positiva. Cota efetiva sem comprovação. |
+| Mistral e Hugging Face | Catálogo Mistral 200 com modelo listado e identidade HF 200. | Sem comprovação de gratuidade para a rota. |
+| Z.AI | GET autenticado 200 com GLM 4.6 listado e tarifado. GLM 4.7 Flash e 4.5 Flash ausentes da resposta. | A [tabela](https://docs.z.ai/guides/overview/pricing) indica tokens gratuitos nos dois Flash antigos. O catálogo local inclui pesquisa opcional a US$ 0,01. O filtro conservador não libera a rota. |
+| Cloudflare | Busca da conta respondeu 200 com credencial e 400 sem ela. | A consulta não prova direito de inferência sem excedente. Verificar o plano e a franquia por modelo. |
+| NVIDIA, Chutes, Ollama Cloud | Os respectivos catálogos também responderam 200 sem autenticação. Os IDs padrão exatos não apareceram nas listas consultadas. | Validade das credenciais inconclusiva. Ollama local apareceu com configuração incompleta. |
+| OpenCode | GET da Console respondeu 401 api_key_expired. Sonda com perfil temporário também recebeu 401. | Perfil temporário removido. Renovação isolada não habilita chat gratuito via SDK externo. |
+
+**Correções registradas nesta rodada**
+
+- BUG-057. O importador OpenRouter ignorava preço por requisição. Kilo e OpenRouter descartavam encargos adicionais. Strings vazias e arredondamento podiam produzir zeros indevidos. O parser Z.AI aceitava texto contendo “free” sem verificar a célula inteira.
+- BUG-058. Kilo aceitava prefixos e substrings que pareciam gratuitos inclusive diante de negativa explícita. A importação Groq ignorava preços do catálogo autenticado e os zeros em documentação.
+- BUG-059. O guia não explicava a prova de preço, projetava o modelo solicitado sobre outros perfis e não excluía negativas explícitas de ferramentas na fila de agente. Corrigidos ranking, inspeção por ID e alternativas SQLite.
+- BUG-060. A chave genérica da sessão podia interferir no diagnóstico e no teste guiado de outro perfil. O resumo, a consulta de acesso e a preparação do teste isolam credenciais. Uma consulta pública não é apresentada como teste de chave.
+- BUG-061. O erro HTTP encapsulado pelo SDK em “Last error” era classificado como desconhecido. O diagnóstico agora identifica 503 e a restrição do serviço Google.
+
+**Validação e limites.** Passaram 512 testes em 24 arquivos do Gateway e terminal BYOK, ESLint dos arquivos alterados e TypeScript estrito de src/copilot. A task foi exercitada em pseudoterminal com sessão e saúde isoladas. A única alteração persistente fora do Git foi o modelo do perfil Groq em `.env.local`. Não houve mudança de limites nem habilitação de cobrança. Não se validou outro provedor gratuito de agente além dos gateways já conhecidos.
+
 ### Resultado da revisão dos 36 achados
 
 As seções numeradas preservam o diagnóstico de origem para comparação. A tabela abaixo é o estado corrente. “Corrigido” delimita o comportamento descrito, sem inferir aprovação de todas as propostas associadas.
@@ -175,6 +219,10 @@ As seções numeradas preservam o diagnóstico de origem para comparação. A ta
 - [x] R4. Medir concorrência de traces e colisões reais de identidade antes de alterar o contrato de armazenamento.
 - [x] R5.1 Validar a ordem de tentativas em cenário controlado e separar falha local de falha de provedor.
 - [ ] R5.2 Comparar latência e proporção de respostas úteis em provedores reais, mantendo o orçamento gratuito.
+- [x] R6.1 Expor motivo de custo, alternativas e consulta de credencial independente da geração.
+- [ ] R6.2 Vincular franquia gratuita a uma conta, endpoint, modelo e validade, exigindo prova de bloqueio de excedente antes de admitir tarifa de tabela positiva. Validar revogação, troca de chave e cota esgotada.
+- [ ] R6.3 Medir o tamanho real do envelope por modalidade e separar pesquisa opcional do custo básico apenas quando o adaptador garantir que não a utilizará.
+- [ ] R6.4 Após renovação do Gemini, rever catálogo e limites do projeto. Avaliar [Cohere Trial](https://docs.cohere.com/docs/rate-limits) com perfil próprio, suporte a ferramentas e limites de avaliação.
 
 ## Histórico da primeira retomada — status das correções
 

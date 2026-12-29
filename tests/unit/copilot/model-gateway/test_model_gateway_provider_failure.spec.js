@@ -19,6 +19,14 @@ describe('model-gateway BYOK provider failure taxonomy', () => {
         expect(failure.operatorAction).toContain('/byok probe agent');
     });
 
+    it('recupera a falha do último retry do SDK e o bloqueio da API Google', () => {
+        expect(
+            classifyByokProviderFailure(
+                'Failed to get response; retried 5 times (total retry wait time: 15.59 seconds) Last error: 503 Provider returned error',
+            ),
+        ).toMatchObject({ kind: 'upstream', statusCode: 503 });
+        expect(classifyByokProviderFailure('API_KEY_SERVICE_BLOCKED').kind).toBe('auth');
+    });
     it('preserva classes diferentes para auth, modelo/rota e rede', () => {
         expect(classifyByokProviderFailure(Object.assign(new Error('Forbidden'), { status: 403 })).kind).toBe('auth');
         expect(classifyByokProviderFailure('HTTP status code 404').kind).toBe('model-or-route');
