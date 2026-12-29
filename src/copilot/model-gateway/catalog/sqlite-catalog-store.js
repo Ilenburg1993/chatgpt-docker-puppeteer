@@ -2856,9 +2856,10 @@ export class SqliteModelGatewayCatalogStore {
 
     /**
      * @param {Record<string, unknown>[]} handoffs
+     * @param {Record<string, unknown>[]} [confirmations] Terminal evidence shares the handoff transaction.
      * @returns {Promise<{ sdkSessionHandoffs: number }>}
      */
-    async writeSdkSessionHandoffRecords(handoffs) {
+    async writeSdkSessionHandoffRecords(handoffs, confirmations = []) {
         const insert = this.#db.prepare(`
             INSERT INTO copilot_model_gateway_sdk_session_handoffs
                 (handoff_id, decision_id, route_profile, selected_route_key, status, session_id, target_model,
@@ -2980,6 +2981,7 @@ export class SqliteModelGatewayCatalogStore {
                     );
                 });
             }
+            if (confirmations.length) this.#insertSessionConfirmations(confirmations);
         });
         tx();
         return { sdkSessionHandoffs: writable.length };
@@ -3241,6 +3243,16 @@ export class SqliteModelGatewayCatalogStore {
      * @returns {Promise<{ sdkSessionConfirmations: number }>}
      */
     async writeSdkSessionConfirmationRecords(confirmations) {
+        let sdkSessionConfirmations = 0;
+        const write = this.#db.transaction(() => {
+            sdkSessionConfirmations = this.#insertSessionConfirmations(confirmations);
+        });
+        write();
+        return { sdkSessionConfirmations };
+    }
+
+    /** @param {Record<string,unknown>[]} confirmations */
+    #insertSessionConfirmations(confirmations) {
         const insert = this.#db.prepare(`
             INSERT INTO copilot_model_gateway_sdk_session_confirmations
                 (confirmation_id, handoff_id, decision_id, session_id, previous_provider_id, provider_id,
@@ -3265,36 +3277,30 @@ export class SqliteModelGatewayCatalogStore {
                 payload_json = excluded.payload_json
         `);
         const writable = confirmations.filter(isRecord);
-        const tx = this.#db.transaction(() => {
-            for (const confirmation of writable) {
-                const observedAtMs =
-                    dateMs(confirmation['observedAt']) ?? dateMs(confirmation['timestamp']) ?? Date.now();
-                insert.run(
-                    optionalString(confirmation['confirmationId']) ?? createSdkSessionConfirmationId(observedAtMs),
-                    optionalString(confirmation['handoffId']),
-                    optionalString(confirmation['decisionId']),
-                    optionalString(confirmation['sessionId']),
-                    optionalString(confirmation['previousProviderId']),
-                    optionalString(confirmation['providerId']) ??
-                        optionalString(confirmation['targetProviderId']) ??
-                        optionalString(confirmation['confirmedProviderId']),
-                    optionalString(confirmation['previousModel']),
-                    optionalString(confirmation['confirmedModel']) ??
-                        optionalString(confirmation['newModel']) ??
-                        'unknown',
-                    optionalString(confirmation['bindingStrategy']) ?? 'unknown',
-                    optionalString(confirmation['wireApi']),
-                    optionalString(confirmation['selectedRouteKey']),
-                    optionalString(confirmation['operationState']),
-                    optionalString(confirmation['reasoningEffort']),
-                    optionalString(confirmation['status']) ?? 'observed',
-                    observedAtMs,
-                    operationalPayloadJson(confirmation),
-                );
-            }
-        });
-        tx();
-        return { sdkSessionConfirmations: writable.length };
+        for (const confirmation of writable) {
+            const observedAtMs = dateMs(confirmation['observedAt']) ?? dateMs(confirmation['timestamp']) ?? Date.now();
+            insert.run(
+                optionalString(confirmation['confirmationId']) ?? createSdkSessionConfirmationId(observedAtMs),
+                optionalString(confirmation['handoffId']),
+                optionalString(confirmation['decisionId']),
+                optionalString(confirmation['sessionId']),
+                optionalString(confirmation['previousProviderId']),
+                optionalString(confirmation['providerId']) ??
+                    optionalString(confirmation['targetProviderId']) ??
+                    optionalString(confirmation['confirmedProviderId']),
+                optionalString(confirmation['previousModel']),
+                optionalString(confirmation['confirmedModel']) ?? optionalString(confirmation['newModel']) ?? 'unknown',
+                optionalString(confirmation['bindingStrategy']) ?? 'unknown',
+                optionalString(confirmation['wireApi']),
+                optionalString(confirmation['selectedRouteKey']),
+                optionalString(confirmation['operationState']),
+                optionalString(confirmation['reasoningEffort']),
+                optionalString(confirmation['status']) ?? 'observed',
+                observedAtMs,
+                operationalPayloadJson(confirmation),
+            );
+        }
+        return writable.length;
     }
 
     /**
@@ -3323,6 +3329,7 @@ export class SqliteModelGatewayCatalogStore {
      *     providerId: string;
      *     previousProviderId?: string | null;
      *     bindingStrategy?: string;
+     *     bindingRevision?: string | null;
      *     wireApi?: string | null;
      *     selectedRouteKey?: string | null;
      *     limit?: number;
@@ -3352,8 +3359,9 @@ export class SqliteModelGatewayCatalogStore {
                       AND binding_strategy = ?
                       AND (? IS NULL OR wire_api = ?)
                       AND (? IS NULL OR selected_route_key = ?)
-                      AND observed_at_ms >= ?
-                    ORDER BY observed_at_ms DESC, confirmation_id DESC
+                      AND observed_at_ms BETWEEN ? AND ?
+                      AND (? IS NULL OR json_extract(payload_json,'$.bindingRevision') = ?)
+                    ORDER BY observed_at_ms DESC, rowid DESC
                     LIMIT ?
                 `,
             )
@@ -3367,6 +3375,9 @@ export class SqliteModelGatewayCatalogStore {
                 selectedRouteKey,
                 selectedRouteKey,
                 minObservedAtMs,
+                now,
+                options.bindingRevision ?? null,
+                options.bindingRevision ?? null,
                 limit,
             )
             .map((row) => parsePayload(/** @type {{ payload_json: string }} */ (row).payload_json));

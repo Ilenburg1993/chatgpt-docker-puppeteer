@@ -154,10 +154,11 @@ function sameRouteIdentity(left, right) {
 
 /**
  * @param {Record<string, unknown>} route
+ * @param {string} sessionId
  */
-function ingressRegistryEntryForRoute(route) {
+function ingressRegistryEntryForRoute(route, sessionId) {
     const sdkRouteKey = typeof route['sdkRouteKey'] === 'string' ? route['sdkRouteKey'] : null;
-    return sdkRouteKey ? defaultModelGatewayIngressRouteRegistry.findBySdkRouteKey(sdkRouteKey) : null;
+    return sdkRouteKey ? defaultModelGatewayIngressRouteRegistry.findBySdkRouteKey(sdkRouteKey, { sessionId }) : null;
 }
 
 /**
@@ -167,6 +168,13 @@ function ingressRegistryEntryForRoute(route) {
  */
 function ingressRegistryEntryMatchesRoute(entry, route) {
     if (!entry) return false;
+    const endpoint = route['openAICompatibleBaseUrl'] ?? route['baseUrl'];
+    if (
+        typeof endpoint === 'string' &&
+        endpoint.replace(/\/+$/u, '') !== entry.ingressRoute.upstreamBaseUrl.replace(/\/+$/u, '')
+    )
+        return false;
+    if (route['sdkVisibleModel'] && route['sdkVisibleModel'] !== entry.ingressRoute.sdkVisibleModel) return false;
     return sameRouteIdentity(
         {
             providerId: entry.ingressRoute.providerId,
@@ -200,6 +208,9 @@ export async function switchAgentRouteTransactional(ctx, targetRoute, options) {
         };
     }
     const persisted = readAgentRuntimePersistedStateSync();
+    if (persisted?.sessionId && persisted.sessionId !== session.sessionId) {
+        throw new Error('SAME_SESSION_ROUTE_SWITCH_PERSISTED_ID_MISMATCH');
+    }
     const previousRoute = record(persisted?.modelGatewayActiveRoute);
     const previousBinding = record(persisted?.byokSessionBinding);
     const fallbackRoute =
@@ -290,8 +301,12 @@ export async function switchAgentRouteTransactional(ctx, targetRoute, options) {
     const previousUsesIngress = normalizedPreviousRoute.bindingStrategy === 'ingress';
     const targetUsesIngress = normalizedTargetRoute['bindingStrategy'] === 'ingress';
     const previousIngressRegistryEntryBefore = previousUsesIngress
-        ? ingressRegistryEntryForRoute(normalizedPreviousRoute)
+        ? ingressRegistryEntryForRoute(normalizedPreviousRoute, session.sessionId)
         : null;
+    /** @type {ReturnType<typeof ingressRegistryEntryForRoute>} */
+    let targetBeforeRollback = null;
+    /** @type {number|null} */
+    let cleanedTargetRevision = null;
     const operation = await executeModelGatewayRuntimeRouteSwitch({
         sessionId: session.sessionId,
         previousRoute: normalizedPreviousRoute,
@@ -328,6 +343,12 @@ export async function switchAgentRouteTransactional(ctx, targetRoute, options) {
             : {}),
         reattach: async (route, signal) => {
             signal.throwIfAborted();
+            if (route === normalizedPreviousRoute && !previousUsesIngress && targetUsesIngress) {
+                const current = ingressRegistryEntryForRoute(normalizedTargetRoute, session.sessionId);
+                if (current && !ingressRegistryEntryMatchesRoute(current, normalizedTargetRoute))
+                    throw new Error('ROLLBACK_INGRESS_TARGET_CHANGED');
+                targetBeforeRollback = current;
+            }
             const routeState = persistentRoute(route);
             const persistedRoute = await persistAgentRuntimeStatePartial(
                 { modelGatewayActiveRoute: routeState },
@@ -357,6 +378,8 @@ export async function switchAgentRouteTransactional(ctx, targetRoute, options) {
             );
             return (
                 live.sessionId === session.sessionId &&
+                (route['bindingStrategy'] !== 'ingress' ||
+                    ingressRegistryEntryMatchesRoute(ingressRegistryEntryForRoute(route, session.sessionId), route)) &&
                 (nativeSdkRoute ? Reflect.get(live, '__copilotByokEnabled') !== true : liveProvider === providerId) &&
                 liveModel === expectedSdkModel
             );
@@ -372,16 +395,24 @@ export async function switchAgentRouteTransactional(ctx, targetRoute, options) {
                 { label: 'runtime.model-gateway.route.commit' },
             );
             if (!committed.ok) throw committed.error;
+            // The outer caller may have returned outcome_unknown. Cleanup must still run
+            // inside the rollback, with the revision observed before reconnect.
+            if (route === normalizedPreviousRoute && targetBeforeRollback) {
+                defaultModelGatewayIngressRouteRegistry.delete(targetBeforeRollback.ingressRoute.routeId, {
+                    expectedRevision: targetBeforeRollback.revision,
+                });
+                cleanedTargetRevision = targetBeforeRollback.revision;
+            }
             ctx.setSession(live);
             ctx.setModel(model);
         },
     });
     const operationRecord = record(operation);
     const targetIngressRegistryEntryAfter = targetUsesIngress
-        ? ingressRegistryEntryForRoute(normalizedTargetRoute)
+        ? ingressRegistryEntryForRoute(normalizedTargetRoute, session.sessionId)
         : null;
     const rollbackIngressRegistryEntryAfter = previousUsesIngress
-        ? ingressRegistryEntryForRoute(normalizedPreviousRoute)
+        ? ingressRegistryEntryForRoute(normalizedPreviousRoute, session.sessionId)
         : null;
     const operationState = String(operationRecord['state'] ?? 'unknown');
     const operationWarnings = Array.isArray(operationRecord['warnings']) ? operationRecord['warnings'].map(String) : [];
@@ -390,12 +421,12 @@ export async function switchAgentRouteTransactional(ctx, targetRoute, options) {
 
     if (operationState === 'committed') {
         if (targetUsesIngress) {
-            const committedEntry = ingressRegistryEntryForRoute(normalizedTargetRoute);
+            const committedEntry = ingressRegistryEntryForRoute(normalizedTargetRoute, session.sessionId);
             if (!ingressRegistryEntryMatchesRoute(committedEntry, normalizedTargetRoute)) {
                 registryWarnings.push('committed_ingress_registry_target_not_verified');
                 registryReconciliationRequired = true;
             }
-        } else if (previousUsesIngress && previousIngressRegistryEntryBefore) {
+        } else if (previousUsesIngress && previousIngressRegistryEntryBefore && operationRecord['replayed'] !== true) {
             try {
                 defaultModelGatewayIngressRouteRegistry.delete(
                     previousIngressRegistryEntryBefore.ingressRoute.routeId,
@@ -414,14 +445,9 @@ export async function switchAgentRouteTransactional(ctx, targetRoute, options) {
                 registryReconciliationRequired = true;
             }
         } else if (targetUsesIngress && targetIngressRegistryEntryAfter) {
-            try {
-                defaultModelGatewayIngressRouteRegistry.delete(targetIngressRegistryEntryAfter.ingressRoute.routeId, {
-                    expectedRevision: targetIngressRegistryEntryAfter.revision,
-                });
-            } catch {
-                registryWarnings.push('rolled_back_ingress_registry_cleanup_revision_conflict');
-                registryReconciliationRequired = true;
-            }
+            // Never delete a replacement registered after rollback or a replayed operation.
+            registryWarnings.push('rolled_back_ingress_registry_cleanup_revision_conflict');
+            registryReconciliationRequired = true;
         }
     } else if (operationState === 'failed' && targetIngressRegistryEntryAfter) {
         const rollback = record(operationRecord['rollback']);
@@ -438,7 +464,7 @@ export async function switchAgentRouteTransactional(ctx, targetRoute, options) {
         registryReconciliation: {
             previousUsesIngress,
             targetUsesIngress,
-            targetRevision: targetIngressRegistryEntryAfter?.revision ?? null,
+            targetRevision: targetIngressRegistryEntryAfter?.revision ?? cleanedTargetRevision,
             rollbackRevision: rollbackIngressRegistryEntryAfter?.revision ?? null,
             previousRevision: previousIngressRegistryEntryBefore?.revision ?? null,
             verified: !registryReconciliationRequired,

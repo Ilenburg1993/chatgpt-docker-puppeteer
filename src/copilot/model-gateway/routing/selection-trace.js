@@ -4,6 +4,7 @@
  */
 
 import { createConfiguredFsGrant, createConfiguredFsIo } from '#copilot/infra/public/composition/filesystem/configured';
+import { randomUUID } from 'node:crypto';
 import { basename, resolve } from 'node:path';
 
 export const DEFAULT_MODEL_GATEWAY_SELECTION_TRACE_DIR = 'data/copilot/model-gateway/selection-traces';
@@ -234,7 +235,7 @@ export function buildModelGatewaySelectionDecisionTrace(input) {
     const rows = Array.isArray(input.policyResolution['rows']) ? input.policyResolution['rows'] : [];
     return {
         schema: 'model-gateway-selection-decision-trace',
-        traceId: normalizeTraceId(input.traceId ?? generatedAt),
+        traceId: normalizeTraceId(optionalString(input.traceId) ?? generatedAt.slice(0, 72) + '-' + randomUUID()),
         generatedAt,
         source: optionalString(input.source) ?? 'model-gateway-effective-selection',
         snapshot: {
@@ -291,7 +292,7 @@ function normalizeTraceFileName(value) {
 }
 
 /**
- * Build a trace store from a directory capability already granted by the composition root. The store owns its queue;
+ * Build a trace store from a directory capability already granted by the composition root. Writers and retention share the pointer lock across processes;
  * operational calls may choose trace ids/file basenames, but can never retarget the persistence directory.
  *
  * @param {{ directory: string; io: ReturnType<typeof createConfiguredFsIo> }} binding
@@ -299,8 +300,19 @@ function normalizeTraceFileName(value) {
 export function createModelGatewaySelectionTraceStore(binding) {
     const directory = resolve(binding.directory);
     const io = binding.io;
-    /** @type {Promise<void>} */
-    let persistQueue = Promise.resolve();
+    const pointer = resolve(directory, 'latest.json');
+    /** @template T @param {()=>Promise<T>} callback */
+    const serialize = (callback) =>
+        io.withPathLock(pointer, 'write', callback, { riskClass: 'high', interprocess: true });
+    /** @param {string} path */
+    const readOptional = async (path) => {
+        try {
+            return (await io.readTextFresh(path)).content;
+        } catch (error) {
+            if (isMissingTracePathError(error)) return null;
+            throw error;
+        }
+    };
 
     return Object.freeze({
         directory,
@@ -311,40 +323,51 @@ export function createModelGatewaySelectionTraceStore(binding) {
             const traceId = normalizeTraceId(trace['traceId']);
             const fileName = normalizeTraceFileName(options.fileName ?? traceId);
             const filePath = resolve(directory, fileName);
-            const latestPath = options.writeLatest === false ? null : resolve(directory, 'latest.json');
-            const operation = persistQueue
-                .catch(() => undefined)
-                .then(async () => {
-                    try {
-                        const payload = `${JSON.stringify(trace, null, 2)}\n`;
-                        await io.writeFileAtomic(filePath, payload, { mode: 0o600 });
-                        if (latestPath) await io.writeFileAtomic(latestPath, payload, { mode: 0o600 });
-                        return {
-                            schema: /** @type {const} */ ('model-gateway-selection-decision-trace-persistence'),
-                            ok: true,
-                            written: true,
-                            traceId,
-                            filePath,
-                            latestPath,
-                            error: null,
-                        };
-                    } catch (error) {
-                        return {
-                            schema: /** @type {const} */ ('model-gateway-selection-decision-trace-persistence'),
-                            ok: false,
-                            written: false,
-                            traceId,
-                            filePath: null,
-                            latestPath: null,
-                            error: error instanceof Error ? error.message : String(error),
-                        };
+            let written = false;
+            try {
+                if (fileName.toLowerCase() === 'latest.json') throw new Error('SELECTION_TRACE_RESERVED_FILENAME');
+                const generated = Date.parse(String(trace['generatedAt']));
+                if (!Number.isFinite(generated)) throw new Error('SELECTION_TRACE_INVALID_TIMESTAMP');
+                const payload = JSON.stringify(trace, null, 2) + '\n';
+                const latestUpdated = await serialize(async () => {
+                    const existing = await readOptional(filePath);
+                    if (existing !== null && existing !== payload) throw new Error('SELECTION_TRACE_ID_CONFLICT');
+                    if (existing === null) await io.writeFileAtomic(filePath, payload, { mode: 0o600 });
+                    written = true;
+                    if (options.writeLatest === false) return false;
+                    const current = await readOptional(pointer);
+                    if (current !== null) {
+                        const prior = optionalRecord(JSON.parse(current));
+                        const priorTime = Date.parse(String(prior?.['generatedAt']));
+                        if (!Number.isFinite(priorTime)) throw new Error('SELECTION_TRACE_INVALID_LATEST');
+                        if (priorTime > generated || (priorTime === generated && String(prior?.['traceId']) >= traceId))
+                            return false;
                     }
+                    await io.writeFileAtomic(pointer, payload, { mode: 0o600 });
+                    return true;
                 });
-            persistQueue = operation.then(
-                () => undefined,
-                () => undefined,
-            );
-            return operation;
+                return {
+                    schema: /** @type {const} */ ('model-gateway-selection-decision-trace-persistence'),
+                    ok: true,
+                    written,
+                    traceId,
+                    filePath,
+                    latestPath: options.writeLatest === false ? null : pointer,
+                    latestUpdated,
+                    error: null,
+                };
+            } catch (error) {
+                return {
+                    schema: /** @type {const} */ ('model-gateway-selection-decision-trace-persistence'),
+                    ok: false,
+                    written,
+                    traceId,
+                    filePath: written ? filePath : null,
+                    latestPath: null,
+                    latestUpdated: false,
+                    error: error instanceof Error ? error.message : String(error),
+                };
+            }
         },
         async read(/** @type {string} */ fileName) {
             const target = resolve(directory, normalizeTraceFileName(fileName));
@@ -360,71 +383,73 @@ export function createModelGatewaySelectionTraceStore(binding) {
             const maxFiles = normalizePositiveInteger(options.maxFiles, 100);
             const dryRun = options.dryRun !== false;
             try {
-                const files = await listSelectionTraceMetadata(directory, io);
-                const cutoff = Date.now() - 30 * 86400000;
-                const retained = files.slice(0, maxFiles);
-                const pruned = [];
-                let deletedCount = 0;
-                const latest = await io
-                    .readTextFresh(resolve(directory, 'latest.json'))
-                    .then((row) => optionalRecord(JSON.parse(row.content)))
-                    .catch(() => null);
-                for (const file of files.slice(maxFiles)) {
-                    retained.push(file);
-                    if (!latest?.['traceId'] || file.mtimeMs >= cutoff) continue;
-                    const { stats } = await io.lstatPath(file.filePath);
-                    if (
-                        !stats.isFile() ||
-                        stats.nlink !== 1 ||
-                        ![stats.atimeMs, stats.mtimeMs, stats.ctimeMs].every((ts) => ts > 0 && ts < cutoff)
-                    )
-                        continue;
-                    const trace = await io
-                        .readTextFresh(file.filePath)
+                return await serialize(async () => {
+                    const files = await listSelectionTraceMetadata(directory, io);
+                    const cutoff = Date.now() - 30 * 86400000;
+                    const retained = files.slice(0, maxFiles);
+                    const pruned = [];
+                    let deletedCount = 0;
+                    const latest = await io
+                        .readTextFresh(resolve(directory, 'latest.json'))
                         .then((row) => optionalRecord(JSON.parse(row.content)))
                         .catch(() => null);
-                    if (
-                        trace?.['schema'] !== 'model-gateway-selection-decision-trace' ||
-                        trace['traceId'] === latest['traceId'] ||
-                        trace['traceId'] !== file.name.slice(0, -5) ||
-                        !Array.isArray(trace['rows'])
-                    )
-                        continue;
-                    const created = Date.parse(String(trace['generatedAt']));
-                    if (!(created > 0 && created < cutoff)) continue;
-                    const after = (await io.lstatPath(file.filePath)).stats;
-                    if (
-                        stats.dev !== after.dev ||
-                        stats.ino !== after.ino ||
-                        stats.ctimeMs !== after.ctimeMs ||
-                        stats.mtimeMs !== after.mtimeMs
-                    )
-                        continue;
-                    if (!dryRun) {
-                        const removed = await io.deleteFile(file.filePath, {
-                            ignoreMissing: true,
-                            expectedFile: after,
-                        });
-                        if (!removed) continue;
-                        deletedCount++;
+                    for (const file of files.slice(maxFiles)) {
+                        retained.push(file);
+                        if (!latest?.['traceId'] || file.mtimeMs >= cutoff) continue;
+                        const { stats } = await io.lstatPath(file.filePath);
+                        if (
+                            !stats.isFile() ||
+                            stats.nlink !== 1 ||
+                            ![stats.atimeMs, stats.mtimeMs, stats.ctimeMs].every((ts) => ts > 0 && ts < cutoff)
+                        )
+                            continue;
+                        const trace = await io
+                            .readTextFresh(file.filePath)
+                            .then((row) => optionalRecord(JSON.parse(row.content)))
+                            .catch(() => null);
+                        if (
+                            trace?.['schema'] !== 'model-gateway-selection-decision-trace' ||
+                            trace['traceId'] === latest['traceId'] ||
+                            trace['traceId'] !== file.name.slice(0, -5) ||
+                            !Array.isArray(trace['rows'])
+                        )
+                            continue;
+                        const created = Date.parse(String(trace['generatedAt']));
+                        if (!(created > 0 && created < cutoff)) continue;
+                        const after = (await io.lstatPath(file.filePath)).stats;
+                        if (
+                            stats.dev !== after.dev ||
+                            stats.ino !== after.ino ||
+                            stats.ctimeMs !== after.ctimeMs ||
+                            stats.mtimeMs !== after.mtimeMs
+                        )
+                            continue;
+                        if (!dryRun) {
+                            const removed = await io.deleteFile(file.filePath, {
+                                ignoreMissing: true,
+                                expectedFile: after,
+                            });
+                            if (!removed) continue;
+                            deletedCount++;
+                        }
+                        retained.pop();
+                        pruned.push(file);
                     }
-                    retained.pop();
-                    pruned.push(file);
-                }
-                return {
-                    schema: /** @type {const} */ ('model-gateway-selection-trace-retention'),
-                    ok: true,
-                    directory,
-                    dryRun,
-                    maxFiles,
-                    candidateCount: files.length,
-                    retainedCount: retained.length,
-                    prunedCount: pruned.length,
-                    deletedCount,
-                    retained,
-                    pruned,
-                    error: null,
-                };
+                    return {
+                        schema: /** @type {const} */ ('model-gateway-selection-trace-retention'),
+                        ok: true,
+                        directory,
+                        dryRun,
+                        maxFiles,
+                        candidateCount: files.length,
+                        retainedCount: retained.length,
+                        prunedCount: pruned.length,
+                        deletedCount,
+                        retained,
+                        pruned,
+                        error: null,
+                    };
+                });
             } catch (error) {
                 return {
                     schema: /** @type {const} */ ('model-gateway-selection-trace-retention'),

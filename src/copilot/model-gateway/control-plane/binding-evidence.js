@@ -13,7 +13,7 @@ import { SqliteModelGatewayCatalogStore } from '../catalog/sqlite-catalog-store.
 
 // Session persistence and provider projection changed together. Never infer
 // rebind reliability from a different runtime contract.
-export const SESSION_BINDING_REVISION = 'sdk2-named-explicit-provider-v1';
+export const SESSION_BINDING_REVISION = 'sdk2-committed-binding-v2';
 export const MODEL_GATEWAY_DIRECT_REBIND_EVIDENCE_DEFAULT_MAX_AGE_MS = 30 * 24 * 60 * 60_000;
 
 const SUCCESS_STATUSES = new Set(['route_confirmed_same_session']);
@@ -141,6 +141,7 @@ export async function readModelGatewayDirectRebindEvidence(input) {
         providerId,
         previousProviderId,
         bindingStrategy: 'direct',
+        bindingRevision: input.currentRuntimeOnly ? SESSION_BINDING_REVISION : null,
         wireApi,
         selectedRouteKey: text(input.selectedRouteKey),
         limit: input.limit ?? 20,

@@ -24,6 +24,11 @@ describe('model-gateway BYOK provider failure taxonomy', () => {
         expect(classifyByokProviderFailure('HTTP status code 404').kind).toBe('model-or-route');
         expect(
             classifyByokProviderFailure(
+                new Error('400 This model supports text input only. This conversation contains an image.'),
+            ).kind,
+        ).toBe('capability-unsupported');
+        expect(
+            classifyByokProviderFailure(
                 Object.assign(new Error('400 400 400 Invalid model: mistral-nemo-2407'), { status: 400 }),
             ).kind,
         ).toBe('model-or-route');

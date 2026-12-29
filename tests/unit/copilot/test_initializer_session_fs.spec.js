@@ -757,7 +757,7 @@ describe('agent/session/initializer — sessionFs wiring', () => {
                 bindingStrategy: 'ingress',
             },
         });
-        defaultModelGatewayIngressRouteRegistry.register({
+        const originalEntry = defaultModelGatewayIngressRouteRegistry.register({
             ingressRoute: previousRoute,
             localApiKey: 'previous-local-key',
             upstreamAuthHeaders: { authorization: 'Bearer previous-upstream' },
@@ -788,7 +788,7 @@ describe('agent/session/initializer — sessionFs wiring', () => {
         );
 
         expect(defaultModelGatewayIngressRouteRegistry.findBySdkRouteKey('saved-sess:live-provider')).toMatchObject({
-            revision: 3,
+            revision: originalEntry.revision + 2,
             localApiKey: 'previous-local-key',
             upstreamAuthHeaders: { authorization: 'Bearer previous-upstream' },
             ingressRoute: {
@@ -797,8 +797,8 @@ describe('agent/session/initializer — sessionFs wiring', () => {
             },
             metadata: {
                 source: 'session.initializer.rollback',
-                restoredFromRevision: 1,
-                rollbackOfRevision: 2,
+                restoredFromRevision: originalEntry.revision,
+                rollbackOfRevision: originalEntry.revision + 1,
             },
         });
     });

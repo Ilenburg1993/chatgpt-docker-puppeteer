@@ -138,11 +138,18 @@ export async function executeModelGatewaySameSessionRouteSwitch(input) {
      */
     const transition = async (state, details = {}) => {
         const timestamp = new Date(now()).toISOString();
-        operation['state'] = state;
-        operation['updatedAt'] = timestamp;
-        Object.assign(operation, details);
-        transitions.push({ state, timestamp, ...details });
-        await record({ ...operation, transitions: [...transitions] });
+        const step = { state, timestamp, ...details };
+        const next = { ...operation, ...details, state, updatedAt: timestamp, transitions: [...transitions, step] };
+        try {
+            await record(next);
+        } catch (error) {
+            // Keep the uncertainty visible even when its checkpoint was lost, but never
+            // republish a rejected transition as part of the subsequent rollback.
+            if (state === 'outcome_unknown') Object.assign(operation, details, { state, updatedAt: timestamp });
+            throw error;
+        }
+        Object.assign(operation, details, { state, updatedAt: timestamp });
+        transitions.push(step);
     };
     // A rejected claim must never overwrite the operation that owns the session.
     await transition('planned');

@@ -2,7 +2,7 @@
 
 **Data**: 2026-03-20
 **Escopo auditado**: `src/copilot/model-gateway/probes/**` e o subconjunto de promoção same-session em `src/copilot/model-gateway/control-plane/**` (`same-session-route-switch.js`, `runtime-route-switch.js`, `deferred-route-promotion.js`, `deferred-route-operation.js`, `probe-execution.js`).
-**Modo**: `code-audit` — auditoria manual e semântica, **sem lint, sem typecheck e sem execução de testes**, conforme instrução do usuário. Todos os achados vêm de leitura integral do código e do raciocínio causal sobre os contratos observados.
+**Modo da auditoria original de março**: `code-audit` — auditoria manual e semântica, **sem lint, sem typecheck e sem execução de testes**, conforme instrução do usuário. Todos os achados vêm de leitura integral do código e do raciocínio causal sobre os contratos observados.
 **Perfil**: `diagnosis_first`, `proposal_depth: deep`, `audit_mode: manual_semantic_report`.
 **Idioma**: pt-BR (documentação permanente do repositório).
 
@@ -77,6 +77,33 @@ Base 036b265d2. Esta seção atualiza os resultados de 003, 007, 014 e 036. A or
 
 **Limites.** A recuperação manual cobre novas preparações com revisão. Uma operação antiga sem revisão e qualquer operação que talvez já tenha alterado o SDK continuam protegidas. Não há prova de que a espera histórica de 80 segundos tenha uma causa única. Não foi induzido um 429 real, nem repetido automaticamente um turno com possíveis efeitos externos. Evidências sem horário de observação não permitem calcular o tempo já decorrido com precisão.
 
+### Rodada de 29 de dezembro de 2026 — concorrência, confirmação de rota e sondas reais
+
+| ID | Falha observada | Correção e critério de regressão |
+| --- | --- | --- |
+| BUG-051 | Traces simultâneos com o mesmo horário se sobrescreviam. Uma decisão atrasada podia fazer `latest.json` regredir. | ID gerado com UUID, escrita e retenção sob trava compartilhada por caminho, ordenação por horário da decisão e ID para desempate. Repetição idêntica é aceita, colisão divergente e nome reservado são recusados. O terminal distingue arquivo salvo com ponteiro pendente de sucesso integral. |
+| BUG-052 | Uma verificação podia confirmar uma troca ainda sujeita a falha na aplicação. | A transição terminal e a evidência são gravadas na mesma transação SQLite. O histórico em memória só incorpora a transição aceita. Uma falha injetada por trigger na confirmação força rollback sem sucesso fantasma. Falha não confirma o destino. |
+| BUG-053 | Amostras futuras ou de outra revisão podiam ocupar o limite da consulta. | A janela temporal e, quando solicitada, a revisão corrente são aplicadas antes de LIMIT. A revisão `sdk2-committed-binding-v2` preserva o histórico anterior e o exclui da decisão corrente. A equivalência de destino também considera estratégia, chave SDK, modelo visível e tipo do provedor. |
+| BUG-054 | Sessões distintas podiam compartilhar chave SDK. Um rollback tardio para conexão direta podia deixar uma entrada órfã. | Conferir sessão, chave, provedor, modelo de destino, endpoint e alias de ingress. Limpar pela revisão capturada na aplicação da rota, inclusive após retorno incerto. Replay preserva a entrada corrente. |
+| BUG-055 | Após remoção e recriação, a revisão podia voltar a 1, aceitando uma exclusão antiga. | Revisões monotônicas por instância do registro, inclusive após expiração e limpeza. O teste recria a rota e recusa o token inicial. A sequência não atravessa reinício de processo. |
+| BUG-056 | PNG de 69 bytes com CRC de IDAT inválido e falha de descompressão. O nome revelava a cor e uma frase negativa podia passar. | PNG RGB de 128 × 128 com nome neutro. Teste confere assinatura, CRC, pixels descomprimidos e rejeição de texto livre. A resposta deve seguir o marcador e indicar a cor correta. HTTP 400 com “supports text input only” é classificado como capacidade incompatível. |
+
+**Ensaios de concorrência.** Três processos gravaram decisões de 02h UTC e depois chegou uma de 01h. Antes, restou um dos três registros simultâneos e o ponteiro indicou 01h. Depois, os três permaneceram e o ponteiro indicou 02h. Arquivo e ponteiro continuam sendo duas gravações distintas. Uma queda entre elas pode exigir reconstrução do ponteiro.
+
+**Queda durante troca.** Um processo terminou com código 42 ao entrar no adaptador simulado de reattach. Outro processo abriu o mesmo SQLite, encontrou `reattach_requested`, zero confirmações e recusou a segunda troca com `SAME_SESSION_ROUTE_SWITCH_BUSY_OR_RECONCILIATION_REQUIRED`. Isso comprova o bloqueio. A liberação automática depende de identificar a rota efetiva no SDK após a queda. Evitar repetição de turno ou remoção manual do registro.
+
+**Execução pelo terminal.** Em pseudoterminal, `npm --silent run terminal:llm-b` usou estado isolado e política gratuita. `/byok plan kilo` selecionou apenas `kilo-auto/free`. Para reproduzir, execute `/byok probe agent profile:kilo model:kilo-auto/free timeout:26000` e substitua `agent` pela modalidade desejada. Cada linha abaixo é uma observação até o retorno do prompt, incluindo cerca de 650 ms de espera do leitor. A amostra não estima a latência média do provedor.
+
+| Modalidade | Tempo | Evidência |
+| --- | ---: | --- |
+| Chat | 6,60 s | Passou |
+| Streaming | 5,59 s | Passou |
+| JSON | 5,61 s | Passou |
+| Agente | 9,78 s | Duas chamadas, uma leitura, uma pergunta e uma resposta |
+| Visão após correção | 8,53 s | HTTP 400 explícito de modelo somente textual. Usar uma rota com suporte a imagens. O resultado vale para essa tentativa do roteador automático. |
+
+**Validação.** Passaram 545 testes em 26 arquivos do Gateway, BYOK, inicialização e agente, ESLint dos JavaScript alterados e TypeScript estrito de src/copilot. Não foi provocado 429 real. A sonda usa sessão descartável e não demonstra troca real na conversa do operador.
+
 ### Resultado da revisão dos 36 achados
 
 As seções numeradas preservam o diagnóstico de origem para comparação. A tabela abaixo é o estado corrente. “Corrigido” delimita o comportamento descrito, sem inferir aprovação de todas as propostas associadas.
@@ -139,11 +166,13 @@ As seções numeradas preservam o diagnóstico de origem para comparação. A ta
 ### Próximas etapas por risco
 
 - [x] R1.1 Cancelar preparação sem efeito remoto por revisão e sessão. Testar perda do registro de timeout e atraso de rollback.
-- [ ] R1.2 Reconciliar operações interrompidas após o início do reattach com evidência do SDK e revisão de ingress. Exercitar queda de processo entre duas conexões reais.
+- [x] R1.2a Simular queda no início do reattach e verificar bloqueio em outro processo.
+- [ ] R1.2b Reconciliar operações interrompidas após o início do reattach com evidência do SDK e revisão de ingress.
 - [x] R2. Verificar empate de timestamps, chegada posterior e paginação em SQLite. Ver BUG-042. Ainda cabe ensaio concorrente entre processos com escrita durante a busca.
 - [x] R3.1 Isolar as falhas específicas de visão, JSON e streaming e validar contagem das tentativas agent.
-- [ ] R3.2 Revalidar canários estritos em amostra live gratuita e distinguir latência do SDK e do aborto do turno.
-- [ ] R4. Medir concorrência de traces e colisões reais de identidade antes de alterar o contrato de armazenamento.
+- [x] R3.2a Revalidar cinco modalidades em rota gratuita. Ver BUG-056.
+- [ ] R3.2b Distinguir latência do SDK e do aborto do turno.
+- [x] R4. Medir concorrência de traces e colisões reais de identidade antes de alterar o contrato de armazenamento.
 - [x] R5.1 Validar a ordem de tentativas em cenário controlado e separar falha local de falha de provedor.
 - [ ] R5.2 Comparar latência e proporção de respostas úteis em provedores reais, mantendo o orçamento gratuito.
 

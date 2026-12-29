@@ -13,11 +13,11 @@ import { blobAttachment } from '#copilot/sdk/session';
 import { runConfiguredByokChatProbe } from './chat-probe.js';
 
 export const BYOK_VISION_PROBE_MIME_TYPE = 'image/png';
-export const BYOK_VISION_PROBE_DISPLAY_NAME = 'byok-vision-probe-red-pixel.png';
+export const BYOK_VISION_PROBE_DISPLAY_NAME = 'byok-vision-probe.png';
 
-// 1x1 red PNG. Kept inline so the probe is hermetic and never needs to read arbitrary operator files.
-const BYOK_VISION_PROBE_RED_PIXEL_BASE64 =
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mP8z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC';
+// 128x128 RGB PNG. Kept inline so the probe is hermetic and never needs to read arbitrary operator files.
+const BYOK_VISION_PROBE_RED_IMAGE_BASE64 =
+    'iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAIAAABMXPacAAAAxElEQVR42u3RMQ0AAAjAsPk3DTLgaDIFa1M6zAIAAAQAgAAAEAAAAgBAAAAIAAABACAAAAQAgAAAEAAAAgBAAAAIAAABACAAAAQAgAAAEAAAAgBAAAAIAAABACAAAAQAgAAAEAAAAgBAAAAIAAABAADAAgAABACAAAAQAAACAEAAAAgAAAEAIAAABACAAAAQAAACAEAAAAgAAAEAIAAABACAAAAQAAACAEAAAAgAAAEAIAAABACAAAAQAAACAEAAAAjAixYgaMOy89oM6gAAAABJRU5ErkJggg==';
 
 const DEFAULT_VISION_PROBE_PROMPT =
     'Observe a imagem anexada. Responda somente no formato VISION_PROBE_OK:<cor dominante em ingles ou portugues>.';
@@ -28,9 +28,8 @@ const DEFAULT_VISION_PROBE_PROMPT =
  */
 function extractDominantColor(text) {
     const normalized = text.trim().toLowerCase();
-    const match = normalized.match(/vision_probe_ok\s*:\s*([a-zçãéíóúâêôáàü-]+)/iu);
+    const match = normalized.match(/^vision_probe_ok\s*:\s*([a-zçãéíóúâêôáàü-]+)$/iu);
     if (match?.[1]) return match[1].normalize('NFD').replace(/[\u0300-\u036f]/gu, '');
-    if (/\b(?:red|vermelh[oa])\b/iu.test(normalized)) return 'red';
     return null;
 }
 
@@ -46,7 +45,7 @@ function isExpectedRed(color) {
  * @param {Parameters<typeof runConfiguredByokChatProbe>[0]} [options]
  */
 export async function runConfiguredByokVisionProbe(options = {}) {
-    const attachment = blobAttachment(BYOK_VISION_PROBE_RED_PIXEL_BASE64, BYOK_VISION_PROBE_MIME_TYPE, {
+    const attachment = blobAttachment(BYOK_VISION_PROBE_RED_IMAGE_BASE64, BYOK_VISION_PROBE_MIME_TYPE, {
         displayName: BYOK_VISION_PROBE_DISPLAY_NAME,
     });
     const chatResult = await runConfiguredByokChatProbe({
@@ -60,7 +59,7 @@ export async function runConfiguredByokVisionProbe(options = {}) {
             visionProved: false,
             dominantColor: null,
             attachmentMimeType: BYOK_VISION_PROBE_MIME_TYPE,
-            attachmentBytes: Buffer.byteLength(BYOK_VISION_PROBE_RED_PIXEL_BASE64, 'base64'),
+            attachmentBytes: Buffer.byteLength(BYOK_VISION_PROBE_RED_IMAGE_BASE64, 'base64'),
         };
     }
 
@@ -73,7 +72,7 @@ export async function runConfiguredByokVisionProbe(options = {}) {
             visionProved: false,
             dominantColor,
             attachmentMimeType: BYOK_VISION_PROBE_MIME_TYPE,
-            attachmentBytes: Buffer.byteLength(BYOK_VISION_PROBE_RED_PIXEL_BASE64, 'base64'),
+            attachmentBytes: Buffer.byteLength(BYOK_VISION_PROBE_RED_IMAGE_BASE64, 'base64'),
             errors: [
                 ...chatResult.errors,
                 dominantColor
@@ -90,6 +89,6 @@ export async function runConfiguredByokVisionProbe(options = {}) {
         visionProved: true,
         dominantColor,
         attachmentMimeType: BYOK_VISION_PROBE_MIME_TYPE,
-        attachmentBytes: Buffer.byteLength(BYOK_VISION_PROBE_RED_PIXEL_BASE64, 'base64'),
+        attachmentBytes: Buffer.byteLength(BYOK_VISION_PROBE_RED_IMAGE_BASE64, 'base64'),
     };
 }

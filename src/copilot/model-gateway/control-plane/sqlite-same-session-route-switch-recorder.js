@@ -32,50 +32,61 @@ export function createSqliteSameSessionRouteSwitchRecorder(options) {
         const selectedRouteKey =
             typeof targetRoute['selectedRouteKey'] === 'string' ? targetRoute['selectedRouteKey'] : null;
         const updatedAt = String(operation['updatedAt'] ?? new Date().toISOString());
-        await store.writeSdkSessionHandoffRecords([
-            {
-                handoffId: operationId,
-                decisionId: operationId,
-                routeProfile: targetRoute['routeProfile'] ?? null,
-                selectedRouteKey: targetRoute['selectedRouteKey'] ?? null,
-                status: state,
-                sessionId: options.sessionId,
-                targetModel,
-                requestedAt: operation['createdAt'],
-                confirmedAt: state === 'committed' || state === 'rolled_back' ? updatedAt : null,
-                source,
-                operation,
-            },
-        ]);
-        if (state === 'verified' || state === 'rolled_back' || state === 'failed') {
-            await store.writeSdkSessionConfirmationRecords([
+        // Verification alone precedes the runtime commit and cannot prove a successful switch.
+        const confirmations =
+            state === 'committed' || state === 'rolled_back' || state === 'failed'
+                ? [
+                      {
+                          bindingRevision: SESSION_BINDING_REVISION,
+                          confirmationId: `${operationId}:${state}`,
+                          handoffId: operationId,
+                          decisionId: operationId,
+                          sessionId: options.sessionId,
+                          previousProviderId,
+                          providerId: targetProviderId,
+                          targetProviderId,
+                          confirmedProviderId:
+                              state === 'failed'
+                                  ? null
+                                  : state === 'rolled_back'
+                                    ? previousProviderId
+                                    : targetProviderId,
+                          previousModel,
+                          confirmedModel:
+                              state === 'failed' ? null : state === 'rolled_back' ? previousModel : targetModel,
+                          bindingStrategy,
+                          wireApi,
+                          selectedRouteKey,
+                          operationState: state,
+                          error: operation['error'] ?? null,
+                          status:
+                              state === 'committed'
+                                  ? 'route_confirmed_same_session'
+                                  : state === 'rolled_back'
+                                    ? 'route_rollback_confirmed_same_session'
+                                    : 'route_switch_failed_same_session',
+                          observedAt: updatedAt,
+                          source,
+                      },
+                  ]
+                : [];
+        await store.writeSdkSessionHandoffRecords(
+            [
                 {
-                    bindingRevision: SESSION_BINDING_REVISION,
-                    confirmationId: `${operationId}:${state}`,
                     handoffId: operationId,
                     decisionId: operationId,
+                    routeProfile: targetRoute['routeProfile'] ?? null,
+                    selectedRouteKey: targetRoute['selectedRouteKey'] ?? null,
+                    status: state,
                     sessionId: options.sessionId,
-                    previousProviderId,
-                    providerId: targetProviderId,
-                    targetProviderId,
-                    confirmedProviderId: state === 'rolled_back' ? previousProviderId : targetProviderId,
-                    previousModel,
-                    confirmedModel: state === 'rolled_back' ? previousModel : targetModel,
-                    bindingStrategy,
-                    wireApi,
-                    selectedRouteKey,
-                    operationState: state,
-                    error: operation['error'] ?? null,
-                    status:
-                        state === 'verified'
-                            ? 'route_confirmed_same_session'
-                            : state === 'rolled_back'
-                              ? 'route_rollback_confirmed_same_session'
-                              : 'route_switch_failed_same_session',
-                    observedAt: updatedAt,
+                    targetModel,
+                    requestedAt: operation['createdAt'],
+                    confirmedAt: state === 'committed' || state === 'rolled_back' ? updatedAt : null,
                     source,
+                    operation,
                 },
-            ]);
-        }
+            ],
+            confirmations,
+        );
     };
 }

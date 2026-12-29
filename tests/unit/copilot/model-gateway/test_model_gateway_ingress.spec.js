@@ -150,6 +150,17 @@ describe('model gateway dynamic ingress', () => {
             revision: 2,
             targetFingerprint: secondEntry.targetFingerprint,
         });
+        registry.delete(first.routeId, { expectedRevision: secondEntry.revision });
+        const replacement = registry.register({
+            ingressRoute: first,
+            localApiKey: 'replacement',
+            expectedRevision: null,
+        });
+        expect(replacement.revision).toBeGreaterThan(secondEntry.revision);
+        expect(() => registry.delete(first.routeId, { expectedRevision: firstEntry.revision })).toThrow(
+            /REVISION_CONFLICT/u,
+        );
+        expect(registry.get(first.routeId)?.revision).toBe(replacement.revision);
     });
 
     it('restaura snapshot somente contra a revisão esperada e mantém revisão monotônica', () => {

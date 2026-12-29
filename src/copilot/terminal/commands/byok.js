@@ -4550,7 +4550,16 @@ async function renderByokGatewaySelectionAudit(println, rest) {
                   }),
               )
             : null;
-    const persistedStatus = tracePersistence?.written === true ? 'sim' : args.writeTrace ? 'falha' : 'não';
+    const persistedStatus =
+        tracePersistence?.ok === false
+            ? tracePersistence.written
+                ? 'parcial'
+                : 'falha'
+            : tracePersistence?.written
+              ? 'sim'
+              : args.writeTrace
+                ? 'falha'
+                : 'não';
     const modeLabel = `${renderByokTokenLabel(selection.mode)}${args.effective ? ' + efetivo' : ''}${args.requireRuntimeProof ? ' + prova obrigatória' : ''}`;
     println('');
     println(terminalThemeHeadline('tool', 'BYOK auditoria de seleção'));
@@ -4616,7 +4625,10 @@ async function renderByokGatewaySelectionAudit(println, rest) {
                 terminalThemeWrappedRow(
                     'Trace',
                     `persistido ${tracePersistence?.written ? 'sim' : 'não'} · arquivo ${tracePersistence?.filePath ?? '-'} · mais recente ${tracePersistence?.latestPath ?? '-'} · erro ${tracePersistence?.error ?? '-'}`,
-                    { role: tracePersistence?.written ? 'success' : 'warn', columns: 112 },
+                    {
+                        role: tracePersistence?.written && tracePersistence.ok !== false ? 'success' : 'warn',
+                        columns: 112,
+                    },
                 ),
             );
         }

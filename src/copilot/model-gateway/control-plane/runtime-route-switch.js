@@ -25,6 +25,10 @@ function sameRouteIdentity(left, right) {
     const fields = [
         'providerId',
         'providerModel',
+        'bindingStrategy',
+        'sdkRouteKey',
+        'sdkVisibleModel',
+        'providerType',
         'selectorSyntax',
         'baseUrl',
         'openAICompatibleBaseUrl',

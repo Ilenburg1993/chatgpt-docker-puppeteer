@@ -200,6 +200,44 @@ describe('model gateway same-session route switch', () => {
             db.close();
         }
     });
+    it('não publica prova antes do commit e reverte o lote se a confirmação falhar', async () => {
+        const { default: Database } = await import('better-sqlite3');
+        const db = new Database(':memory:');
+        try {
+            const store = new SqliteModelGatewayCatalogStore({ db: adaptBetterSqliteDatabase(db) });
+            db.exec(`CREATE TRIGGER reject_success BEFORE INSERT ON copilot_model_gateway_sdk_session_confirmations
+             WHEN NEW.operation_state='committed' BEGIN SELECT RAISE(ABORT,'simulated ledger write failure'); END;`);
+            const sessionId = 'same-test';
+            const previousRoute = { providerId: 'a', providerModel: 'old' };
+            const targetRoute = { providerId: 'b', providerModel: 'new' };
+            const applied = [];
+            const result = await executeModelGatewayRuntimeRouteSwitch({
+                sessionId,
+                store,
+                previousRoute,
+                targetRoute,
+                reattach: async () => ({ sessionId }),
+                verify: async () => true,
+                commit: async (_session, route) => {
+                    applied.push(route['providerModel']);
+                    expect(await store.readSdkSessionConfirmationRecords()).toHaveLength(0);
+                },
+            });
+            expect(applied).toEqual(['new', 'old']);
+            expect(result.state).toBe('rolled_back');
+            const evidence = await store.readSdkSessionConfirmationRecords();
+            expect(evidence).toHaveLength(1);
+            expect(evidence[0]).toMatchObject({ operationState: 'rolled_back', confirmedModel: 'old' });
+            expect(requireStoredOperation(await store.readSdkSessionHandoffRecord(result.operationId))['state']).toBe(
+                'rolled_back',
+            );
+            expect(
+                (await store.readSdkSessionHandoffTransitionRecords(result.operationId)).map((t) => t['state']),
+            ).not.toContain('committed');
+        } finally {
+            db.close();
+        }
+    });
     it('adia reattach durante turno ativo sem chamar a camada de reconnect', async () => {
         const { default: Database } = await import('better-sqlite3');
         const db = new Database(':memory:');

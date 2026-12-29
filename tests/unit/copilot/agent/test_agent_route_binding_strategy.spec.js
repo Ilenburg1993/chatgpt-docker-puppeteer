@@ -205,13 +205,15 @@ describe('agent route binding strategy authority', () => {
             {
                 idempotencyKey: 'agent-route-ingress-sdk-visible-model',
                 source: 'unit.agent.ingress-verification',
-                reattach: async (route) =>
-                    /** @type {any} */ ({
+                reattach: async (route) => {
+                    registerIngressRoute(route);
+                    return /** @type {any} */ ({
                         sessionId: 'session-stable',
                         __copilotModelGatewayProviderId: route['providerId'],
                         __copilotConfiguredModel: route['sdkVisibleModel'],
                         __copilotEffectiveModel: route['sdkVisibleModel'],
-                    }),
+                    });
+                },
             },
         );
 
@@ -404,7 +406,7 @@ describe('agent route binding strategy authority', () => {
             registryReconciliation: {
                 previousUsesIngress: true,
                 targetUsesIngress: false,
-                previousRevision: 1,
+                previousRevision: previousEntry.revision,
                 verified: true,
             },
         });
@@ -458,12 +460,56 @@ describe('agent route binding strategy authority', () => {
             registryReconciliation: {
                 previousUsesIngress: false,
                 targetUsesIngress: true,
-                targetRevision: 1,
+                targetRevision: expect.any(Number),
                 verified: true,
             },
         });
     });
 
+    it('não aceita alias de outra sessão e limpa o ingress após retorno tardio', async () => {
+        const { switchAgentRouteTransactional } =
+            await import('../../../../src/copilot/agent/facades/agent-route-config.js');
+        const ctx = createContext();
+        const route = {
+            providerId: 'groq',
+            providerModel: 'test',
+            bindingStrategy: 'ingress',
+            sdkRouteKey: 'shared-key',
+            baseUrl: 'https://api.groq.com/openai/v1',
+            wireApi: 'completions',
+        };
+        const foreign = createModelGatewayIngressRoute({
+            sessionId: 'foreign-session',
+            route,
+            publicBaseUrl: 'http://127.0.0.1:4567',
+        });
+        defaultModelGatewayIngressRouteRegistry.register({
+            ingressRoute: foreign,
+            localApiKey: createModelGatewayIngressLocalApiKey(),
+        });
+        mocks.executeRouteSwitch.mockImplementationOnce(async (input) => ({
+            state: 'outcome_unknown',
+            sessionId: input.sessionId,
+            reconciliationRequired: true,
+        }));
+        await switchAgentRouteTransactional(/** @type {any} */ (ctx), route, {
+            reattach: async () => /** @type {any} */ ({ sessionId: 'session-stable' }),
+        });
+        const input = mocks.executeRouteSwitch.mock.calls[0]?.[0];
+        const signal = new AbortController().signal;
+        const live = {
+            sessionId: 'session-stable',
+            __copilotModelGatewayProviderId: 'groq',
+            __copilotConfiguredModel: input.targetRoute.sdkVisibleModel,
+        };
+        expect(await input.verify(live, input.targetRoute, signal)).toBe(false);
+        registerIngressRoute(input.targetRoute);
+        expect(await input.verify(live, input.targetRoute, signal)).toBe(true);
+        const restored = await input.reattach(input.previousRoute, signal);
+        await input.commit(restored, input.previousRoute);
+        expect(defaultModelGatewayIngressRouteRegistry.listRedacted()).toHaveLength(1);
+        expect(defaultModelGatewayIngressRouteRegistry.get(foreign.routeId)).not.toBeNull();
+    });
     it('verifica rollback ingress para ingress na revisão restaurada', async () => {
         const previousRoute = {
             providerId: 'openrouter',
@@ -476,7 +522,7 @@ describe('agent route binding strategy authority', () => {
             updatedAt: Date.now(),
         };
         mocks.readState.mockReturnValueOnce({ modelGatewayActiveRoute: previousRoute });
-        registerIngressRoute(previousRoute, { expectedRevision: null });
+        const previousEntry = registerIngressRoute(previousRoute, { expectedRevision: null });
         mocks.executeRouteSwitch.mockImplementationOnce(async (input) => {
             await input.reattach(input.targetRoute, new AbortController().signal);
             const previous = await input.reattach(input.previousRoute, new AbortController().signal);
@@ -524,7 +570,7 @@ describe('agent route binding strategy authority', () => {
             'session-stable:repo_agent:model-gateway',
         );
         expect(restored).toMatchObject({
-            revision: 3,
+            revision: previousEntry.revision + 2,
             ingressRoute: {
                 providerId: 'openrouter',
                 providerModel: 'old-model',
@@ -536,9 +582,9 @@ describe('agent route binding strategy authority', () => {
             registryReconciliation: {
                 previousUsesIngress: true,
                 targetUsesIngress: true,
-                targetRevision: 3,
-                rollbackRevision: 3,
-                previousRevision: 1,
+                targetRevision: previousEntry.revision + 2,
+                rollbackRevision: previousEntry.revision + 2,
+                previousRevision: previousEntry.revision,
                 verified: true,
             },
         });
@@ -601,12 +647,12 @@ describe('agent route binding strategy authority', () => {
             reconciliationRequired: true,
             warnings: expect.arrayContaining(['previous_ingress_registry_cleanup_revision_conflict']),
             registryReconciliation: {
-                previousRevision: 1,
+                previousRevision: previousEntry.revision,
                 verified: false,
             },
         });
         expect(defaultModelGatewayIngressRouteRegistry.findBySdkRouteKey(previousRoute.sdkRouteKey)).toMatchObject({
-            revision: 2,
+            revision: previousEntry.revision + 1,
             ingressRoute: { providerId: 'concurrent-provider' },
         });
     });

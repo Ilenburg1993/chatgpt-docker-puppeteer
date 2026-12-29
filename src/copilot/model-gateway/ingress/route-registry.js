@@ -154,6 +154,9 @@ function revisionConflict(routeId, expectedRevision, actualRevision) {
 }
 
 export class ModelGatewayIngressRouteRegistry {
+    // Never recycle CAS tokens after delete, expiration or clear within this registry.
+    #lastRevision = 0;
+
     constructor() {
         /** @type {Map<string, ModelGatewayIngressRouteEntry>} */
         this.routes = new Map();
@@ -214,7 +217,7 @@ export class ModelGatewayIngressRouteRegistry {
             localApiKey,
             upstreamAuthHeaders: stringHeaders(input.upstreamAuthHeaders),
             metadata: isRecord(input.metadata) ? { ...input.metadata } : {},
-            revision: (actualRevision ?? 0) + 1,
+            revision: ++this.#lastRevision,
             targetFingerprint: targetFingerprint(ingressRoute),
             registeredAt: current?.registeredAt ?? timestamp,
             updatedAt: timestamp,
@@ -236,7 +239,7 @@ export class ModelGatewayIngressRouteRegistry {
 
     /**
      * @param {string} sdkRouteKey
-     * @param {{ now?: number }} [options]
+     * @param {{ now?: number; sessionId?:string }} [options]
      * @returns {ModelGatewayIngressRouteEntry | null}
      */
     findBySdkRouteKey(sdkRouteKey, options = {}) {
@@ -245,7 +248,9 @@ export class ModelGatewayIngressRouteRegistry {
         const now = typeof options.now === 'number' && Number.isFinite(options.now) ? options.now : Date.now();
         this.pruneExpired({ now });
         const entry = [...this.routes.values()].find(
-            (candidate) => candidate.ingressRoute.sdkRouteKey === normalizedKey,
+            (candidate) =>
+                candidate.ingressRoute.sdkRouteKey === normalizedKey &&
+                (options.sessionId === undefined || candidate.ingressRoute.sessionId === options.sessionId),
         );
         return entry ? cloneEntry(entry) : null;
     }

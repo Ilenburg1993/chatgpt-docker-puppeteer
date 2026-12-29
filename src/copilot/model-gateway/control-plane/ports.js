@@ -26,7 +26,7 @@
 /**
  * @typedef {{
  *     readSdkSessionHandoffRecord: (operationId: string) => Promise<Record<string, unknown> | null>;
- *     writeSdkSessionHandoffRecords: (records: Record<string, unknown>[]) => Promise<unknown>;
+ *     writeSdkSessionHandoffRecords: (records: Record<string, unknown>[], confirmations?:Record<string, unknown>[]) => Promise<unknown>;
  *     writeSdkSessionConfirmationRecords: (records: Record<string, unknown>[]) => Promise<unknown>;
  * }} ModelGatewayOperationStorePort
  */

@@ -2,6 +2,7 @@
 
 import { adaptBetterSqliteDatabase } from '#copilot/infra/public/testing/database/sqlite';
 
+import { SESSION_BINDING_REVISION } from '../../../../src/copilot/model-gateway/control-plane/binding-evidence.js';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -28,6 +29,43 @@ const pair = {
 };
 
 describe('model gateway direct rebind evidence', () => {
+    it('filtra revisão e data antes de aplicar a janela da consulta', async () => {
+        const db = new Database(':memory:');
+        databases.push(db);
+        const store = new SqliteModelGatewayCatalogStore({ db: adaptBetterSqliteDatabase(db) });
+        const now = Date.now();
+        await store.writeSdkSessionConfirmationRecords([
+            {
+                ...pair,
+                confirmationId: 'current',
+                bindingRevision: SESSION_BINDING_REVISION,
+                status: 'route_confirmed_same_session',
+                observedAt: now - 500,
+            },
+            {
+                ...pair,
+                confirmationId: 'old',
+                bindingRevision: 'old-contract',
+                status: 'route_switch_failed_same_session',
+                observedAt: now - 100,
+            },
+            {
+                ...pair,
+                confirmationId: 'future',
+                bindingRevision: SESSION_BINDING_REVISION,
+                status: 'route_switch_failed_same_session',
+                observedAt: now + 5000,
+            },
+        ]);
+        const result = await readModelGatewayDirectRebindEvidence({
+            ...pair,
+            store,
+            currentRuntimeOnly: true,
+            now,
+            limit: 1,
+        });
+        expect(result).toMatchObject({ sampleSize: 1, directRebindReliability: 'proven' });
+    });
     it('usa a observação significativa mais recente e mantém contagens históricas', () => {
         const evidence = classifyModelGatewayDirectRebindEvidence(
             [

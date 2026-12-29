@@ -370,6 +370,7 @@ function textLooksLikeWireSchemaFailure(message) {
 function textLooksLikeUnsupportedCapabilityFailure(message) {
     return (
         /\binvalid api parameter\b/iu.test(message) ||
+        /\bsupports? text input only\b/iu.test(message) ||
         /\bunsupported (?:parameter|field|capability|modality|attachment|image|vision)\b/iu.test(message) ||
         /\b(?:image|vision|attachment|tool|tools|function calling|json schema|response format)\b.*\b(?:unsupported|not supported|invalid)\b/iu.test(
             message,

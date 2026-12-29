@@ -11,6 +11,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { crc32, inflateSync } from 'node:zlib';
 import { afterEach, describe, it } from 'vitest';
 import { catalogRequestHeader } from '../../../../src/copilot/model-gateway/catalog/importers/http-port.js';
 
@@ -3467,6 +3468,17 @@ describe('model-gateway foundation', () => {
             const secondPersistedTrace = await traceStore.persist(secondTrace);
             await traceStore.persist({ ...trace, traceId: 'unit-selection-trace-c' });
             assert.equal(secondPersistedTrace.filePath, join(traceDir, 'unit-selection-trace-b.json'));
+            const conflict = await traceStore.persist({ ...trace, source: 'changed' });
+            assert.equal(conflict.error, 'SELECTION_TRACE_ID_CONFLICT');
+            const reserved = await traceStore.persist(trace, { fileName: 'latest.json', writeLatest: false });
+            assert.equal(reserved.error, 'SELECTION_TRACE_RESERVED_FILENAME');
+            const older = await traceStore.persist({
+                ...trace,
+                traceId: 'zzz-old',
+                generatedAt: '2026-05-26T10:00:00Z',
+            });
+            assert.equal(older.latestUpdated, false);
+            assert.equal((await traceStore.read('latest.json'))['traceId'], 'unit-selection-trace-c');
             const readBackTrace = await traceStore.read('unit-selection-trace-b.json');
             assert.equal(readBackTrace['traceId'], 'unit-selection-trace-b');
             const traceFiles = await traceStore.list({ limit: 2 });
@@ -3489,7 +3501,7 @@ describe('model-gateway foundation', () => {
             assert.equal(retentionApply.prunedCount, 0);
             assert.equal(retentionApply.deletedCount, 0);
             const retainedFiles = await readdir(traceDir);
-            assert.equal(retainedFiles.filter((name) => name !== 'latest.json').length, 3);
+            assert.equal(retainedFiles.filter((name) => name !== 'latest.json').length, 4);
         } finally {
             await rm(traceDir, { recursive: true, force: true });
         }
@@ -16177,6 +16189,30 @@ describe('model-gateway foundation', () => {
         assert.equal(attachment.type, 'blob');
         assert.equal(attachment.mimeType, BYOK_VISION_PROBE_MIME_TYPE);
         assert.equal(attachment.displayName, BYOK_VISION_PROBE_DISPLAY_NAME);
+        assert.doesNotMatch(attachment.displayName ?? '', /red|vermelh/i);
+        const png = Buffer.from(attachment.data, 'base64');
+        assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+        let offset = 8;
+        for (const tag of ['IHDR', 'IDAT', 'IEND']) {
+            const end = offset + 8 + png.readUInt32BE(offset);
+            assert.equal(png.toString('ascii', offset + 4, offset + 8), tag);
+            assert.equal(crc32(png.subarray(offset + 4, end)), png.readUInt32BE(end));
+            if (tag === 'IHDR')
+                assert.equal(png.subarray(offset + 8, end).toString('hex'), '00000080000000800802000000');
+            if (tag === 'IDAT') {
+                const row = Buffer.concat([Buffer.from([0]), Buffer.alloc(128 * 3, Buffer.from([255, 0, 0]))]);
+                assert.deepEqual(inflateSync(png.subarray(offset + 8, end)), Buffer.concat(Array(128).fill(row)));
+            }
+            offset = end + 4;
+        }
+        assert.equal(offset, png.length);
+        const negative = await runConfiguredByokVisionProbe({
+            deps: {
+                ...baseDeps,
+                sessionRuntime: createReplyProbeSessionRuntime({ finalContent: 'I cannot see a red image' }),
+            },
+        });
+        assert.equal(negative.visionProved, false);
         assert.equal(invalid.ok, false);
         assert.equal(invalid.status, 'vision-mismatch');
         assert.equal(invalid.visionProved, false);
