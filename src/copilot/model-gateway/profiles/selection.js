@@ -1,4 +1,5 @@
 // @ts-check
+import { canonicalGatewayProviderId } from '../providers/endpoints/index.js';
 import { routeIsFree } from '../routing/cost.js';
 import {
     accountCooldown,
@@ -6,7 +7,19 @@ import {
     MODEL_GATEWAY_PROBE_REQUEST_FLOOR_TOKENS as floor,
 } from '../probes/admission.js';
 /** @typedef {ReturnType<typeof import('./env-profile-store.js').readModelGatewayByokProfileSummaries>[number]} Profile */
-/** @typedef {{agentProbeStatus?:string|null,lastAgentProbeSuccessAt?:number|null,lastAgentProbeFailureAt?:number|null,lastStatus?:string|null,lastFailureAt?:number|null}} Health */
+/** @typedef {{lastResetAt?:string|null,lastRetryAfterSeconds?:number|null,lastAt?:number|null}} Limit */
+/** @typedef {Limit & {probes?:Record<string,Limit>,agentProbeStatus?:string|null,lastAgentProbeSuccessAt?:number|null,lastAgentProbeFailureAt?:number|null,lastStatus?:string|null,lastFailureAt?:number|null}} Health */
+
+/**
+ * @param {number} timestamp
+ * @param {Limit|null|undefined} evidence
+ */
+function retryDeadline(timestamp, evidence) {
+    const explicit = Date.parse(evidence?.lastResetAt ?? '');
+    if (Number.isFinite(explicit)) return explicit;
+    const wait = evidence?.lastRetryAfterSeconds;
+    return timestamp + (typeof wait === 'number' && Number.isFinite(wait) && wait >= 0 ? wait * 1000 : 900000);
+}
 
 /** @param {Profile[]} profiles @param {(p:Profile)=>Health|null} health @param {number} [now] @param {(provider:string,model:string)=>Record<string,unknown>|null} [lookup] @param {Record<string,unknown>[]} [records] */
 export function rankTerminalProfiles(profiles, health, now = Date.now(), lookup = () => null, records = []) {
@@ -18,11 +31,17 @@ export function rankTerminalProfiles(profiles, health, now = Date.now(), lookup 
                 h?.lastStatus === 'failed' ? (h.lastFailureAt ?? 0) : 0,
                 h?.lastAgentProbeFailureAt ?? 0,
             );
-            const cooling = failure > success && now - failure < 900000;
+            const agentFailure = h?.lastAgentProbeFailureAt ?? 0;
+            const chatFailure = h?.lastStatus === 'failed' ? (h.lastFailureAt ?? 0) : 0;
+            const agentEvidence = h?.probes?.['agent'];
+            const cooling =
+                (agentFailure > success &&
+                    now < retryDeadline(agentFailure, agentEvidence?.lastAt === agentFailure ? agentEvidence : null)) ||
+                (chatFailure > success && now < retryDeadline(chatFailure, h));
             const proven = h?.agentProbeStatus === 'ok' && success > failure && now - success < 86400000;
             const model = profile.model?.trim();
             const configured = profile.ready === true && Boolean(model && model !== 'auto') && !profile.errors?.length;
-            const provider = profile.preset === 'kilo-code' ? 'kilo' : profile.preset;
+            const provider = canonicalGatewayProviderId(profile.preset);
             const projection = provider && model ? lookup(provider, model) : null;
             const cost = routeIsFree(projection ?? { providerId: provider, providerModel: model });
             const free = cost === true;

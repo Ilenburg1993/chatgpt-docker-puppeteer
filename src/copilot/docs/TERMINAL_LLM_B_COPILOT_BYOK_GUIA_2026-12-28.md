@@ -84,6 +84,13 @@ resultado positivo no passado não garante a próxima resposta, especialmente em
   disponíveis para operadores e não exigem a mesma sonda prévia. Sem BYOK ativo, `/byok model`
   orienta sobre os comandos corretos.
 
+## Quando uma troca ou chamada não termina
+
+- Se o provedor limitar a conta, confira `/byok status` e `/byok plan`. Use `/byok find` para testar alternativas ou `/byok copilot` para escolher o Copilot. Antes de reenviar uma tarefa, confira se alguma ferramenta já teve efeito.
+- Se a falha ocorreu antes do envio ao provedor, veja `/sdk doctor` e `/errors 5`.
+- Para uma troca presa na preparação, consulte `/byok auto handoffs 20`. Confira a sessão e o destino. Se a linha ainda estiver em `planned` e exibir `/byok cancel-planned <operação> <revisão>`, copie o comando completo para desistir da preparação. Confira `/byok status` antes de escolher novamente.
+- Se o SDK já recebeu a solicitação de troca, o cancelamento da preparação será recusado. Aguarde a recuperação e confira a sessão viva. Um timeout não confirma que a operação remota parou.
+
 ## Precedência e validação
 
 A task define `LLM_B_PROFILE=resume` e `COPILOT_MODEL=auto`. O primeiro indica retomada. O segundo é

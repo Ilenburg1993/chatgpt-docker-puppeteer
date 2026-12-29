@@ -15,6 +15,7 @@ import { rankTerminalProfiles } from '../../model-gateway/profiles/index.js';
 import { getApplicationWorkspaceInfra } from '#copilot/boot/application-infra';
 import { createConfiguredFsGrant, createConfiguredFsIo } from '#copilot/infra/public/composition/filesystem/configured';
 import { join, resolve } from 'node:path';
+import { isCapabilityOnlyProbeFailure } from '../../model-gateway/probes/attribution.js';
 import { executeModelGatewayProbe } from '../../model-gateway/control-plane/probe-execution.js';
 
 const BYOK_ENV_LOCAL_PATH = resolve('.env.local');
@@ -86,8 +87,6 @@ import {
     readModelGatewayRuntimeAutomationPolicy,
     readModelGatewayRuntimeAutomationPolicyFile,
     recommendCatalogDiffProbes,
-    recordByokProviderModelAgentProbeFailure,
-    recordByokProviderModelAgentProbeSuccess,
     recordByokProviderModelCallFailure,
     recordByokProviderModelCallSuccess,
     recordByokProviderModelProbeResult,
@@ -5723,6 +5722,14 @@ async function renderByokGatewayAutoHandoffs(println, rest) {
                 { role: status === 'completed' || status === 'confirmed' ? 'success' : 'muted', columns: 112 },
             ),
         );
+        if (status === 'planned' && operation['claimId'] && operation['operationId']) {
+            println(
+                'Se precisar cancelar antes do reattach, use /byok cancel-planned ' +
+                    operation['operationId'] +
+                    ' ' +
+                    operation['claimId'],
+            );
+        }
     });
     println('');
 }
@@ -7257,31 +7264,23 @@ async function recordByokProbeHealth(mode, probe) {
         status: probe.status,
         ok: probe.ok,
         providerAttempted,
-        message: probe.errors[0] ?? null,
+        message: probe.errors[0] ?? (!probe.ok && mode === 'agent' ? 'agent probe ' + probe.status : null),
         errorContext: probe.providerFailure?.errorContext ?? `byok_${mode}_probe`,
         failureKind: probe.providerFailure?.kind ?? null,
         failureStatusCode: probe.providerFailure?.statusCode ?? null,
         retryAfterSeconds: probe.providerFailure?.retryAfterSeconds ?? null,
         resetAt: probe.providerFailure?.resetAt ?? null,
     });
-    if (mode !== 'chat' && mode !== 'agent') {
+    if (mode === 'agent' || (mode !== 'chat' && probe.ok) || !providerAttempted) {
         await flushByokProviderHealth();
         return providerAttempted;
     }
-    if (mode === 'agent' && probe.ok) {
-        recordByokProviderModelAgentProbeSuccess(healthIdentity);
-    } else if (mode === 'agent' && providerAttempted) {
-        recordByokProviderModelAgentProbeFailure({
-            ...healthIdentity,
-            message: probe.errors[0] ?? `agent probe ${probe.status}`,
-            errorContext: probe.providerFailure?.errorContext ?? 'byok_agent_probe',
-        });
-    } else if (probe.ok) {
+    if (probe.ok) {
         recordByokProviderModelCallSuccess({
             ...healthIdentity,
             successContext: 'byok_probe',
         });
-    } else if (providerAttempted) {
+    } else if (providerAttempted && !isCapabilityOnlyProbeFailure(mode, probe)) {
         recordByokProviderModelCallFailure({
             ...healthIdentity,
             message: probe.errors[0] ?? `probe ${probe.status}`,
@@ -7626,6 +7625,30 @@ export async function cmdByok({ println, eventBus = null }, arg) {
         }
         println(terminalThemeHeadline('tool', 'Copilot e BYOK'));
         for (const line of terminalByokGuide(example)) println(line);
+        return;
+    }
+    if (alias === 'cancel-planned') {
+        const [operationId, claimId] = rest;
+        if (rest.length !== 2 || !operationId || !claimId) {
+            println('Confira /byok auto handoffs 20 e use /byok cancel-planned <operação> <revisão>.');
+            return;
+        }
+        const inventory = await listTerminalSdkSessionInventory().catch(() => null);
+        const sessionId = inventory?.currentSessionId;
+        if (!sessionId || sessionId !== inventory?.persistedSessionId) {
+            println('Sessão ativa sem confirmação local. Confira /byok status.');
+            return;
+        }
+        const cancelled = new SqliteModelGatewayCatalogStore().cancelPlannedRouteSwitch({
+            sessionId,
+            operationId,
+            claimId,
+        });
+        println(
+            cancelled
+                ? 'Preparação cancelada antes da chamada ao SDK. Confira /byok status.'
+                : 'Operação não cancelada. Confira sessão, revisão e fase em /byok auto handoffs 20.',
+        );
         return;
     }
     if (alias === 'copilot' || alias === 'sdk') return cmdByok({ println, eventBus }, 'use sdk');

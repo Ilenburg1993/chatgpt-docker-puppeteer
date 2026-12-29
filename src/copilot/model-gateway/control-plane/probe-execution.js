@@ -29,8 +29,6 @@ import { createHash } from 'node:crypto';
 import {
     classifyByokProviderFailure,
     flushByokProviderHealth,
-    recordByokProviderModelAgentProbeFailure,
-    recordByokProviderModelAgentProbeSuccess,
     recordByokProviderModelCallFailure,
     recordByokProviderModelCallSuccess,
     recordByokProviderModelProbeResult,
@@ -40,6 +38,7 @@ import { buildProbeCompletedEvent } from '../observability/events.js';
 import {
     classifyConfiguredByokProbeFailureScope,
     didConfiguredByokProbeAttemptProvider,
+    isCapabilityOnlyProbeFailure,
     runConfiguredByokAgentProbe,
     runConfiguredByokChatProbe,
     runConfiguredByokJsonProbe,
@@ -192,17 +191,9 @@ async function recordProbeHealth(kind, probe, identityOverride = null) {
         retryAfterSeconds,
         resetAt,
     });
-    if (kind === 'agent' && probe['ok'] === true) {
-        recordByokProviderModelAgentProbeSuccess(identity);
-    } else if (kind === 'agent' && providerAttempted) {
-        recordByokProviderModelAgentProbeFailure({
-            ...identity,
-            message: message ?? `agent probe ${probe['status'] ?? 'unknown'}`,
-            errorContext: errorContext ?? 'model_gateway_agent_probe',
-        });
-    } else if (CALL_SLOT_PROBE_KINDS.has(kind) && probe['ok'] === true) {
+    if (CALL_SLOT_PROBE_KINDS.has(kind) && probe['ok'] === true) {
         recordByokProviderModelCallSuccess({ ...identity, successContext: 'model_gateway_probe' });
-    } else if (CALL_SLOT_PROBE_KINDS.has(kind) && providerAttempted) {
+    } else if (CALL_SLOT_PROBE_KINDS.has(kind) && providerAttempted && !isCapabilityOnlyProbeFailure(kind, probe)) {
         recordByokProviderModelCallFailure({
             ...identity,
             message: message ?? `probe ${probe['status'] ?? 'unknown'}`,

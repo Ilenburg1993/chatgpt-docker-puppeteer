@@ -153,7 +153,7 @@ export function resolveModelGatewayAccountResetWindow(input, options = {}) {
     const retryAfterSeconds = Math.max(0, optionalNumber(input.retryAfterSeconds) ?? 0) || null;
     const observedMs = dateMs(input.observedAt) ?? nowMs;
     const explicitResetMs = dateMs(input.resetAt);
-    const retryResetMs = retryAfterSeconds !== null ? nowMs + retryAfterSeconds * 1000 : null;
+    const retryResetMs = retryAfterSeconds !== null ? dateMs(observedMs + retryAfterSeconds * 1000) : null;
     const resetMs = explicitResetMs ?? retryResetMs;
     const expiresMs = dateMs(input.expiresAt);
     const nextRefreshMs = resetMs ?? observedMs + policy.refreshSeconds * 1000;

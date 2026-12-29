@@ -16,10 +16,12 @@ import {
     recordByokProviderModelCallSuccess,
 } from '../health/provider-health.js';
 import { buildRouteDecisionEvent } from '../observability/events.js';
+import { canonicalGatewayProviderId } from '../providers/endpoints/index.js';
 import { recordModelGatewayRouteDecision } from '../observability/route-decision-ledger.js';
 import {
     classifyConfiguredByokProbeFailureScope,
     didConfiguredByokProbeAttemptProvider,
+    isCapabilityOnlyProbeFailure,
     runConfiguredByokChatProbe,
 } from '../probes/index.js';
 import { resolveProviderEndpointInventory } from '../providers/endpoints/index.js';
@@ -1765,7 +1767,14 @@ export async function executeModelGatewayRuntimeSelectorPlan(plan, options = {})
             });
             await flushHealth();
             healthRecorded = true;
-        } else if (recordHealth && providerAttempted) {
+        } else if (
+            recordHealth &&
+            providerAttempted &&
+            !isCapabilityOnlyProbeFailure(
+                optionalString(Reflect.get(probe, 'probeKind')) ?? optionalString(Reflect.get(probe, 'kind')) ?? 'chat',
+                probe,
+            )
+        ) {
             recordFailure({
                 ...identity,
                 message: probe.errors[0] ?? `runtime selector chat ${probe.status}`,
@@ -2057,6 +2066,7 @@ export async function executeModelGatewayRuntimeSelectorPlanWithFallbacks(plan, 
             ? Math.floor(options.maxAttemptsPerProvider)
             : 4;
     const providerAttemptCounts = new Map();
+    const impairedProviders = new Set();
     const recordRouteDecision = options.deps?.recordRouteDecision ?? recordModelGatewayRouteDecision;
     /** @type {Array<Awaited<ReturnType<typeof executeModelGatewayRuntimeSelectorPlan>>>} */
     const attempts = [];
@@ -2068,7 +2078,8 @@ export async function executeModelGatewayRuntimeSelectorPlanWithFallbacks(plan, 
     routeLoop: for (const [position, { profileId, route }] of routeAttempts.entries()) {
         if (attempts.length >= maxAttempts) break;
         const providerId = optionalString(route.selected?.['providerId']) ?? 'unknown-provider';
-        if ((providerAttemptCounts.get(providerId) ?? 0) >= maxAttemptsPerProvider) {
+        const account = canonicalGatewayProviderId(providerId);
+        if ((providerAttemptCounts.get(account) ?? 0) >= maxAttemptsPerProvider) {
             const failure = 'runtime_selector_skipped:provider_attempt_cap';
             skippedAttempts.push({
                 profileId,
@@ -2089,8 +2100,8 @@ export async function executeModelGatewayRuntimeSelectorPlanWithFallbacks(plan, 
         }
         for (let routeAttempt = 0; routeAttempt < attemptsPerRoute; routeAttempt += 1) {
             if (attempts.length >= maxAttempts) break routeLoop;
-            if ((providerAttemptCounts.get(providerId) ?? 0) >= maxAttemptsPerProvider) break;
-            providerAttemptCounts.set(providerId, (providerAttemptCounts.get(providerId) ?? 0) + 1);
+            if ((providerAttemptCounts.get(account) ?? 0) >= maxAttemptsPerProvider) break;
+            providerAttemptCounts.set(account, (providerAttemptCounts.get(account) ?? 0) + 1);
             const attempt = await executeModelGatewayRuntimeSelectorPlan(
                 runtimeSelectorPlanForRouteAttempt(plan, route),
                 {
@@ -2132,14 +2143,15 @@ export async function executeModelGatewayRuntimeSelectorPlanWithFallbacks(plan, 
             if (
                 retryDecision.fallbackRoute &&
                 retryDecision.failureKind &&
-                ['timeout', 'upstream', 'rate-limit', 'credits', 'auth'].includes(retryDecision.failureKind)
+                ['timeout', 'network', 'upstream', 'rate-limit', 'credits', 'auth'].includes(retryDecision.failureKind)
             ) {
+                impairedProviders.add(account);
                 const next = routeAttempts.findIndex((candidate, index) => {
-                    const id = optionalString(candidate.route.selected?.['providerId']);
+                    const id = canonicalGatewayProviderId(candidate.route.selected?.['providerId']);
                     return (
                         index > position &&
                         id &&
-                        id !== providerId &&
+                        !impairedProviders.has(id) &&
                         (providerAttemptCounts.get(id) ?? 0) < maxAttemptsPerProvider
                     );
                 });

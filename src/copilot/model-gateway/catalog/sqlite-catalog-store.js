@@ -2908,6 +2908,25 @@ export class SqliteModelGatewayCatalogStore {
                       ? deferDetails['promotionAuthorization']
                       : {};
                 const sessionId = optionalString(handoff['sessionId']) ?? optionalString(operation['sessionId']);
+                // Fencing is checked inside the same transaction as the upsert. A cancelled
+                // writer must not start the SDK call or overwrite a subsequent claim on error.
+                if (
+                    operation['schemaVersion'] === 'model-gateway.same-session-route-switch.v1' &&
+                    operation['state'] !== 'planned' &&
+                    operation['claimId']
+                ) {
+                    const owner = this.#db
+                        .prepare(
+                            `
+                        SELECT 1 FROM copilot_model_gateway_sdk_session_handoffs
+                        WHERE handoff_id = ? AND session_id = ? AND status IN
+                        ('planned','reattach_requested','reattached','verified','outcome_unknown','recovering')
+                        AND json_extract(payload_json,'$.operation.claimId') = ?
+                    `,
+                        )
+                        .get(handoffId, sessionId, operation['claimId']);
+                    if (!owner) throw new Error('SAME_SESSION_ROUTE_SWITCH_CLAIM_LOST');
+                }
                 // Claim and insert share a transaction. Never steal ownership on a wall-clock timeout.
                 if (
                     operation['state'] === 'planned' &&
@@ -3121,6 +3140,80 @@ export class SqliteModelGatewayCatalogStore {
             )
             .all(handoffId, limit)
             .map((row) => parsePayload(/** @type {{ payload_json: string }} */ (row).payload_json));
+    }
+
+    /**
+     * Cancel only an explicitly reviewed pre-SDK claim. A legacy writer without
+     * fencing or an operation past reattach_requested cannot be released here.
+     * @param {{sessionId:string, operationId:string, claimId:string}} input
+     */
+    cancelPlannedRouteSwitch(input) {
+        const { sessionId, operationId, claimId } = input;
+        if (!optionalString(sessionId) || !optionalString(operationId) || !optionalString(claimId)) return false;
+        const cancel = this.#db.transaction(() => {
+            const row = this.#db
+                .prepare(
+                    `SELECT payload_json FROM copilot_model_gateway_sdk_session_handoffs
+             WHERE handoff_id=? AND session_id=? AND status='planned'
+             AND operation_kind='model-gateway.same-session-route-switch.v1'
+             AND json_extract(payload_json,'$.operation.claimId')=?`,
+                )
+                .get(operationId, sessionId, claimId);
+            if (!isRecord(row)) return false;
+            const payload = parsePayload(row['payload_json']);
+            const op = payload['operation'];
+            if (
+                !isRecord(op) ||
+                op['state'] !== 'planned' ||
+                op['sessionId'] !== sessionId ||
+                op['operationId'] !== operationId ||
+                op['claimId'] !== claimId ||
+                !Array.isArray(op['transitions']) ||
+                op['transitions'].length !== 1 ||
+                op['transitions'][0]?.state !== 'planned'
+            )
+                return false;
+            const now = Date.now();
+            const transition = {
+                state: 'cancelled',
+                timestamp: new Date(now).toISOString(),
+                reason: 'operator_cancelled_before_reattach',
+            };
+            const next = {
+                ...payload,
+                status: 'cancelled',
+                operation: {
+                    ...op,
+                    state: 'cancelled',
+                    retryable: false,
+                    updatedAt: transition.timestamp,
+                    transitions: [...op['transitions'], transition],
+                },
+            };
+            const update = this.#db
+                .prepare(
+                    `UPDATE copilot_model_gateway_sdk_session_handoffs
+                SET status='cancelled', payload_json=? WHERE handoff_id=? AND session_id=? AND status='planned'
+                AND json_extract(payload_json,'$.operation.claimId')=?`,
+                )
+                .run(operationalPayloadJson(next), operationId, sessionId, claimId);
+            if (update.changes !== 1) return false;
+            this.#db
+                .prepare(
+                    `INSERT INTO copilot_model_gateway_sdk_session_handoff_transitions
+                (transition_id,handoff_id,session_id,state,occurred_at_ms,payload_json)
+                VALUES (?,?,?,'cancelled',?,?)`,
+                )
+                .run(
+                    operationId + ':cancelled:' + claimId,
+                    operationId,
+                    sessionId,
+                    now,
+                    operationalPayloadJson(transition),
+                );
+            return true;
+        });
+        return cancel();
     }
 
     /**

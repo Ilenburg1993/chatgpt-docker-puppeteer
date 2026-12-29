@@ -8,6 +8,7 @@
  * @module copilot/model-gateway/routing/health-routing
  */
 
+import { isCapabilityOnlyProbeFailure } from '../probes/attribution.js';
 import {
     byokProviderHealthRecordLastObservedAt,
     listByokProviderModelHealth,
@@ -191,8 +192,18 @@ function latestProviderFailure(record) {
             kind: optionalString(record['runtimeClassifiedFailure']),
         },
     ];
-    for (const probe of Object.values(probes)) {
-        if (!isRecord(probe)) continue;
+    for (const [kind, probe] of Object.entries(probes)) {
+        if (!isRecord(probe) || probe['ok'] === true || probe['providerAttempted'] === false) continue;
+        if (
+            isCapabilityOnlyProbeFailure(kind, {
+                status: String(probe['status'] ?? ''),
+                providerFailure: {
+                    kind: optionalString(probe['lastFailureKind']) ?? 'unknown',
+                    statusCode: optionalNumber(probe['lastFailureStatusCode']),
+                },
+            })
+        )
+            continue;
         candidates.push({
             at: optionalNumber(probe['lastAt']) ?? 0,
             kind: optionalString(probe['lastFailureKind']) ?? optionalString(probe['lastErrorContext']),

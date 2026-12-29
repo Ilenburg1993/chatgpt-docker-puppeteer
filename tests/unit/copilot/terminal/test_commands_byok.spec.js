@@ -2965,6 +2965,22 @@ function mockProjection(overrides = {}) {
 }
 
 describe('ordem dos perfis BYOK', () => {
+    it('a pré-seleção respeita o prazo real de uma sonda 429', async () => {
+        const { rankTerminalProfiles } = await import('../../../../src/copilot/model-gateway/profiles/selection.js');
+        const profile = byokProfileFixture({
+            name: 'kilo',
+            preset: 'kilo-code',
+            model: 'kilo-auto/free',
+            ready: true,
+            profileFreeTier: true,
+        });
+        const health = () => ({
+            lastAgentProbeFailureAt: 1000,
+            probes: { agent: { lastAt: 1000, lastRetryAfterSeconds: 30 } },
+        });
+        expect(rankTerminalProfiles([profile], health, 30999)[0]?.automatic).toBe(false);
+        expect(rankTerminalProfiles([profile], health, 31000)[0]?.automatic).toBe(true);
+    });
     it('prioriza uma prova recente, respeita a pausa após falha e não inclui modelos pagos', async () => {
         const { rankTerminalProfiles } = await import('../../../../src/copilot/model-gateway/profiles/selection.js');
         const now = 10000000;
@@ -3044,6 +3060,53 @@ describe('terminal /byok command', () => {
         expect(ctx.output()).toContain('kilo-auto/balanced');
         expect(ctx.output()).toContain('/byok connect kilo kilo-auto/free');
         expect(runConfiguredByokAgentProbe).not.toHaveBeenCalled();
+    });
+    it.each([true, false])('find adapta a fila após falha com providerAttempted=%s', async (attempted) => {
+        const profiles = ['kilo-a', 'kilo-b', 'openrouter-free'].map((name) =>
+            byokProfileFixture({
+                name,
+                preset: name.startsWith('kilo') ? 'kilo-code' : 'openrouter',
+                model: name.startsWith('kilo') ? 'kilo-auto/free' : 'openrouter/free',
+                ready: true,
+                profileFreeTier: true,
+            }),
+        );
+        mockProjection({ profiles });
+        const probe = {
+            ok: false,
+            status: 'failed',
+            elapsedMs: 1,
+            model: 'kilo-auto/free',
+            profile: 'kilo-a',
+            preset: 'kilo-code',
+            providerType: 'openai',
+            deltaCount: 0,
+            deltaChars: 0,
+            finalChars: 0,
+            observedFinalEvent: false,
+            sessionId: null,
+            errors: ['failure'],
+            warnings: [],
+            providerAttempted: attempted,
+        };
+        runConfiguredByokAgentProbe.mockResolvedValueOnce({
+            ...probe,
+            providerFailure: attempted ? { statusCode: 429, kind: 'rate-limit' } : null,
+        });
+        if (attempted)
+            runConfiguredByokAgentProbe.mockResolvedValueOnce({
+                ...probe,
+                ok: true,
+                status: 'ok',
+                model: 'openrouter/free',
+                profile: 'openrouter-free',
+                preset: 'openrouter',
+                errors: [],
+            });
+        const ctx = mockCtx();
+        await cmdByok(ctx, 'find');
+        expect(runConfiguredByokAgentProbe).toHaveBeenCalledTimes(attempted ? 2 : 1);
+        expect(ctx.output()).toContain(attempted ? 'Teste aprovado · openrouter-free' : '/sdk doctor');
     });
     it('sync não adota vínculo de outra sessão', async () => {
         mockProjection({ profiles: [] });
@@ -4025,11 +4088,15 @@ describe('terminal /byok command', () => {
                 timeoutMs: 20000,
             }),
         );
-        expect(recordByokProviderModelAgentProbeSuccess).toHaveBeenCalledWith({
-            routeProfile: null,
-            providerId: 'zai',
-            providerModel: 'glm-4.5-flash',
-        });
+        expect(recordByokProviderModelProbeResult).toHaveBeenCalledWith(
+            expect.objectContaining({
+                probeKind: 'agent',
+                ok: true,
+                routeProfile: null,
+                providerId: 'zai',
+                providerModel: 'glm-4.5-flash',
+            }),
+        );
         expect(ctx.output()).toContain('provedor zai');
         expect(ctx.output()).toContain('modelo glm-4.5-flash');
     });
@@ -4067,8 +4134,10 @@ describe('terminal /byok command', () => {
                 timeoutMs: 12000,
             }),
         );
-        expect(recordByokProviderModelAgentProbeFailure).toHaveBeenCalledWith(
+        expect(recordByokProviderModelProbeResult).toHaveBeenCalledWith(
             expect.objectContaining({
+                probeKind: 'agent',
+                ok: false,
                 routeProfile: 'kilo',
                 providerId: 'kilo-code',
                 providerModel: 'chat-only-model',
@@ -4120,8 +4189,10 @@ describe('terminal /byok command', () => {
 
         await cmdByok({ println: ctx.println }, 'probe agent profile:chutes-ai model:metered-model');
 
-        expect(recordByokProviderModelAgentProbeFailure).toHaveBeenCalledWith(
+        expect(recordByokProviderModelProbeResult).toHaveBeenCalledWith(
             expect.objectContaining({
+                probeKind: 'agent',
+                ok: false,
                 routeProfile: 'chutes-ai',
                 providerId: 'chutes',
                 providerModel: 'metered-model',
@@ -4235,7 +4306,7 @@ describe('terminal /byok command', () => {
                 timeoutMs: 15000,
             }),
         );
-        expect(recordByokProviderModelAgentProbeSuccess).toHaveBeenCalledTimes(2);
+        expect(recordByokProviderModelProbeResult).toHaveBeenCalledTimes(2);
         expect(ctx.output()).toContain('BYOK shortlist com sonda agente');
         expect(ctx.output()).toContain('kilo/model-a');
         expect(ctx.output()).toContain('openrouter/model-b');
@@ -4309,8 +4380,10 @@ describe('terminal /byok command', () => {
         const env = runConfiguredByokAgentProbe.mock.calls[0]?.[0]?.env;
         expect(env).toEqual(expect.objectContaining({ COPILOT_BYOK_PROVIDER_PRESET: 'kilo-code' }));
         expect(env?.COPILOT_BYOK_PROFILE).toBeUndefined();
-        expect(recordByokProviderModelAgentProbeSuccess).toHaveBeenCalledWith(
+        expect(recordByokProviderModelProbeResult).toHaveBeenCalledWith(
             expect.objectContaining({
+                probeKind: 'agent',
+                ok: true,
                 routeProfile: null,
                 providerId: 'kilo-code',
                 providerModel: 'kilo-auto/free',

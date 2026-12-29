@@ -234,12 +234,14 @@ function createAgentSessionLifecycleHooks(input) {
             recoverable: errorInput.recoverable,
             sessionId,
             byokEnabled: byokSummary.enabled === true,
+            byokPreset: byokSummary.preset ?? null,
+            ...(errorContext === 'rate_limit' ? { status: 429 } : {}),
             byokProviderType: byokSummary.providerType ?? null,
             byokProfile: byokSummary.profile ?? null,
             byokModel,
         });
 
-        if (errorContext === 'model_call' && byokSummary.enabled === true) {
+        if (byokSummary.enabled === true && ['model_call', 'rate_limit', 'quota'].includes(errorContext)) {
             await abortCurrentByokProviderTurn(input, sessionId);
         }
 

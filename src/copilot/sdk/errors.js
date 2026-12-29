@@ -123,7 +123,7 @@ export function decideModelCallErrorHandling(input) {
     if (input.modelRecoveryApplied === true) {
         return { errorHandling: 'abort', reason: 'fallback_applied_requires_abort' };
     }
-    if (input.errorContext === 'model_call' && input.byokEnabled === true) {
+    if (input.byokEnabled === true && ['model_call', 'rate_limit', 'quota'].includes(input.errorContext)) {
         return { errorHandling: 'abort', reason: 'byok_provider_error_no_retry_without_operator_choice' };
     }
     if (input.recoverable === true) {

@@ -6,6 +6,7 @@ import { executeModelGatewayProbe } from '../../../../src/copilot/model-gateway/
 import { classifyByokProviderFailure } from '../../../../src/copilot/model-gateway/health/provider-failure.js';
 import {
     readByokProviderModelHealth,
+    recordByokProviderModelCallFailure,
     resetByokProviderHealthForTests,
 } from '../../../../src/copilot/model-gateway/health/index.js';
 import {
@@ -387,6 +388,112 @@ describe('configured BYOK probe failure attribution', () => {
 describe('model-gateway probe health attribution', () => {
     afterEach(() => resetByokProviderHealthForTests());
 
+    it('não herda a janela de um 429 ao registrar nova falha', () => {
+        const identity = { providerId: 'fixture', providerModel: 'model', routeProfile: 'test' };
+        recordByokProviderModelCallFailure({
+            ...identity,
+            message: 'rate limit',
+            failureKind: 'rate-limit',
+            failureStatusCode: 429,
+            retryAfterSeconds: 120,
+            resetAt: '2026-12-28T22:00:00Z',
+        });
+        recordByokProviderModelCallFailure({ ...identity, message: 'offline', failureKind: 'network' });
+        expect(readByokProviderModelHealth(identity)).toMatchObject({
+            lastFailureKind: 'network',
+            lastFailureStatusCode: null,
+            lastResetAt: null,
+            lastRetryAfterSeconds: null,
+        });
+    });
+    it.each([
+        ['json', 'json-invalid'],
+        ['vision', 'vision-mismatch'],
+        ['vision', 'failed'],
+        ['streaming', 'no-delta'],
+        ['streaming', 'canary-missing'],
+    ])('isola %s %s de chat', async (kind, status) => {
+        const identity = { providerId: 'fixture', providerModel: 'unit/' + kind, routeProfile: 'test' };
+        await executeModelGatewayProbe({
+            kind,
+            identity,
+            idempotencyKey: kind + status,
+            deps: {
+                sqliteStore: createProbeStore(),
+                runProbe: async () => ({
+                    ok: false,
+                    status,
+                    providerAttempted: true,
+                    elapsedMs: 1,
+                    model: identity.providerModel,
+                    profile: 'test',
+                    preset: 'fixture',
+                    providerType: 'openai',
+                    deltaCount: 0,
+                    deltaChars: 0,
+                    finalChars: 1,
+                    observedFinalEvent: true,
+                    sessionId: 'session-a',
+                    errors: ['capability failure'],
+                    warnings: [],
+                    providerFailure:
+                        status === 'failed'
+                            ? classifyByokProviderFailure(
+                                  Object.assign(new Error('unsupported image'), { status: 400 }),
+                              )
+                            : null,
+                }),
+            },
+        });
+        expect(readByokProviderModelHealth(identity)).toMatchObject({
+            lastStatus: null,
+            failureCount: 0,
+            probes: { [kind]: { status, ok: false, failureCount: 1 } },
+        });
+    });
+    it('conta uma única tentativa agent e conserva limite e perfil de conta', async () => {
+        const identity = { providerId: 'fixture', providerModel: 'model', routeProfile: 'test' };
+        await executeModelGatewayProbe({
+            kind: 'agent',
+            identity,
+            idempotencyKey: 'agent-rate-limit',
+            deps: {
+                sqliteStore: createProbeStore(),
+                runProbe: async () => ({
+                    ok: false,
+                    status: 'failed',
+                    providerAttempted: true,
+                    elapsedMs: 1,
+                    model: 'model',
+                    profile: 'profile-a',
+                    preset: 'fixture',
+                    providerType: 'openai',
+                    deltaCount: 0,
+                    deltaChars: 0,
+                    finalChars: 0,
+                    observedFinalEvent: false,
+                    sessionId: 'session-a',
+                    errors: ['429'],
+                    warnings: [],
+                    providerFailure: classifyByokProviderFailure(
+                        Object.assign(new Error('rate limit'), { status: 429 }),
+                    ),
+                }),
+            },
+        });
+        expect(readByokProviderModelHealth(identity)).toMatchObject({
+            lastStatus: null,
+            agentProbeFailureCount: 1,
+            probes: {
+                agent: {
+                    count: 1,
+                    accountProfile: 'profile-a',
+                    lastFailureKind: 'rate-limit',
+                    lastFailureStatusCode: 429,
+                },
+            },
+        });
+    });
     it('feeds json, streaming and vision probe outcomes into call health and per-kind health', async () => {
         for (const kind of ['json', 'streaming', 'vision']) {
             const providerModel = `unit/${kind}-health`;

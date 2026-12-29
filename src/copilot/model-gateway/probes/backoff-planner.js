@@ -8,6 +8,7 @@
  * @module copilot/model-gateway/probes/backoff-planner
  */
 
+import { canonicalGatewayProviderId } from '../providers/endpoints/index.js';
 import { normalizeModelGatewayAccountLimitState } from '../account-access/limits.js';
 
 const DEFAULT_RUNTIME_PROBE_FAILURE_COOLDOWN_SECONDS = 15 * 60;
@@ -75,7 +76,7 @@ function recommendationIdentity(row) {
  * @returns {boolean}
  */
 function overlayMatchesProvider(overlay, providerId) {
-    return optionalString(overlay['providerId']) === providerId;
+    return canonicalGatewayProviderId(overlay['providerId']) === canonicalGatewayProviderId(providerId);
 }
 
 /**
@@ -88,7 +89,7 @@ function healthMatchesRecommendation(health, identity) {
     const providerModel = optionalString(health['providerModel']) ?? optionalString(health['model']);
     const routeProfile = optionalString(health['routeProfile']) ?? optionalString(health['profile']) ?? 'default';
     return (
-        providerId === identity.providerId &&
+        canonicalGatewayProviderId(providerId) === canonicalGatewayProviderId(identity.providerId) &&
         providerModel === identity.providerModel &&
         routeProfile === identity.routeProfile
     );
@@ -102,18 +103,24 @@ function healthMatchesRecommendation(health, identity) {
 function runtimeRateLimitState(health, nowMs) {
     const kind = optionalString(health['lastFailureKind']);
     const context = [health['lastErrorContext'], health['lastMessage']].map(optionalString).filter(Boolean).join(' ');
-    const rateLimited = kind === 'rate-limit' || /rate[_ -]?limit|too many requests/iu.test(context);
+    const rateLimited =
+        health['lastStatus'] !== 'ok' &&
+        (kind === 'rate-limit' ||
+            health['lastFailureStatusCode'] === 429 ||
+            (!kind && /rate[_ -]?limit|too many requests/iu.test(context)));
     if (!rateLimited) return { active: false, retryAfterSeconds: null, resetAt: null };
     const resetAt = optionalString(health['lastResetAt']);
     const resetMs = dateMs(resetAt);
-    if (resetMs !== null) return { active: resetMs > nowMs, retryAfterSeconds: null, resetAt };
-    const retryAfterSeconds = finiteNumber(health['lastRetryAfterSeconds']);
-    const lastFailureAtMs = dateMs(health['lastFailureAt']);
-    if (retryAfterSeconds !== null && retryAfterSeconds > 0 && lastFailureAtMs !== null) {
-        const reset = new Date(lastFailureAtMs + retryAfterSeconds * 1000).toISOString();
-        return { active: lastFailureAtMs + retryAfterSeconds * 1000 > nowMs, retryAfterSeconds, resetAt: reset };
-    }
-    return { active: true, retryAfterSeconds: null, resetAt: null };
+    const failureAt = dateMs(health['lastFailureAt']);
+    const retry = finiteNumber(health['lastRetryAfterSeconds']);
+    const wait = retry !== null && retry >= 0 ? retry : DEFAULT_RUNTIME_PROBE_FAILURE_COOLDOWN_SECONDS;
+    const deadline = resetMs ?? (failureAt === null ? null : dateMs(failureAt + wait * 1000));
+    if (deadline === null) return { active: false, retryAfterSeconds: null, resetAt: null };
+    return {
+        active: deadline > nowMs,
+        retryAfterSeconds: Math.max(0, Math.ceil((deadline - nowMs) / 1000)),
+        resetAt: new Date(deadline).toISOString(),
+    };
 }
 
 /**
@@ -140,9 +147,9 @@ function runtimeProbeFailureState(health, kind, nowMs, cooldownSeconds) {
         dateMs(probe?.['lastAt']) ??
         (kind === 'agent' ? dateMs(health['lastAgentProbeFailureAt']) : null) ??
         dateMs(health['lastFailureAt']);
-    if (observedMs === null) return { active: true, probeKind: kind, retryAfterSeconds: null, resetAt: null };
-    const waitSeconds = retryAfterSeconds !== null && retryAfterSeconds > 0 ? retryAfterSeconds : cooldownSeconds;
-    const retryMs = observedMs + waitSeconds * 1000;
+    if (observedMs === null) return { active: false, probeKind: kind, retryAfterSeconds: null, resetAt: null };
+    const waitSeconds = retryAfterSeconds !== null && retryAfterSeconds >= 0 ? retryAfterSeconds : cooldownSeconds;
+    const retryMs = dateMs(observedMs + waitSeconds * 1000) ?? observedMs;
     return {
         active: retryMs > nowMs,
         probeKind: kind,

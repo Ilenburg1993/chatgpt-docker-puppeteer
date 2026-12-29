@@ -6436,6 +6436,42 @@ describe('model-gateway foundation', () => {
         );
     });
 
+    it('não prolonga a janela relativa de um registro ao reler a conta', () => {
+        const observedAt = '2026-12-28T15:00:00Z';
+        const overlay = { observedAt, rateLimits: { retryAfterSeconds: 120, remainingRequests: 0 } };
+        const during = normalizeModelGatewayAccountLimitState(overlay, { now: '2026-12-28T15:01:00Z' });
+        assert.equal(during.retryAfterSeconds, 60);
+        assert.equal(during.resetAt, '2026-12-28T15:02:00.000Z');
+        const after = { now: '2026-12-28T15:02:00Z' };
+        assert.equal(normalizeModelGatewayAccountLimitState(overlay, after).rateLimited, false);
+        assert.equal(
+            resolveModelGatewayAccountResetWindow({ status: 'rate_limited', observedAt, retryAfterSeconds: 120 }, after)
+                .resetExpired,
+            true,
+        );
+    });
+    it('limita 429 sem prazo, respeita zero e informa tempo restante entre aliases', () => {
+        const now = Date.parse('2026-12-28T12:00:00Z');
+        const route = { providerId: 'kilo', providerModel: 'free', routeProfile: 'test' };
+        const plan = (seconds = NaN) =>
+            planModelGatewayProbeBackoff({
+                now,
+                recommendations: [route],
+                healthRecords: [
+                    {
+                        ...route,
+                        providerId: 'kilo-code',
+                        lastFailureAt: now - 60000,
+                        lastFailureStatusCode: 429,
+                        lastRetryAfterSeconds: seconds,
+                    },
+                ],
+            });
+        assert.equal(plan().deferred[0]?.retryAfterSeconds, 840);
+        assert.equal(plan(70).deferred[0]?.retryAfterSeconds, 10);
+        assert.equal(plan(0).ready.length, 1);
+        assert.equal(plan(60).ready.length, 1);
+    });
     it('matches probe-failure backoff against the requested functional routeProfile, not a generic runtime profile', () => {
         const recommendation = {
             key: 'gemini:gemini-3.6-flash:default',

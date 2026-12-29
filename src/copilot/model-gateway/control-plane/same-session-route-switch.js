@@ -115,6 +115,7 @@ export async function executeModelGatewaySameSessionRouteSwitch(input) {
     const operation = {
         schemaVersion: 'model-gateway.same-session-route-switch.v1',
         operationId,
+        claimId: randomUUID(),
         idempotencyKey,
         sessionId: input.sessionId,
         previousRoute: input.previousRoute,
@@ -248,6 +249,7 @@ export async function executeModelGatewaySameSessionRouteSwitch(input) {
             return { ...operation, transitions: [...transitions] };
         }
         if (error instanceof PhaseTimeout) {
+            // The durable pre-effect claim still excludes competitors if this checkpoint fails.
             await transition('outcome_unknown', {
                 verified: false,
                 error: failure,
@@ -256,6 +258,9 @@ export async function executeModelGatewaySameSessionRouteSwitch(input) {
                 rollback: { attempted: false, reason: 'awaiting_adapter_settlement' },
                 reconciliationRequired: true,
                 retryable: false,
+            }).catch(() => {
+                operation['checkpointFailed'] = true;
+                process.emitWarning(`Route timeout checkpoint failed for ${operationId}. Recovery remains scheduled.`);
             });
             const pending = snapshot();
             // A late resolution is never permission to commit the target. Wait for the adapter
@@ -266,7 +271,10 @@ export async function executeModelGatewaySameSessionRouteSwitch(input) {
             );
             void settled
                 .then(async (lateOutcome) => {
-                    await transition('recovering', { lateOutcome, reconciliationRequired: true });
+                    await transition('recovering', { lateOutcome, reconciliationRequired: true }).catch(() => {
+                        operation['checkpointFailed'] = true;
+                        process.emitWarning(`Route recovery checkpoint failed for ${operationId}.`);
+                    });
                     await recover();
                 })
                 .catch((cause) => {

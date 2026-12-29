@@ -1,4 +1,5 @@
 // @ts-check
+import { canonicalGatewayProviderId } from '../../model-gateway/providers/endpoints/index.js';
 import { freeSelectionOnly, routeIsFree } from '../../model-gateway/routing/cost.js';
 import {
     SqliteModelGatewayCatalogStore,
@@ -24,6 +25,7 @@ export function terminalByokGuide(example) {
         '/byok connect ' + choice + '   Testar e usar o perfil escolhido.',
         '/byok models   Consultar modelos. Para escolher outro, use /byok connect <perfil> <modelo>.',
         '/byok sync   Adotar a rota viva após troca pela LLM-B, sem reiniciar nem chamar o provedor.',
+        '/byok auto handoffs 20   Inspecionar trocas. Só uma preparação ainda sem chamada ao SDK admite /byok cancel-planned.',
         '/byok status   Comparar a seleção preparada com a sessão ativa.',
         'Os testes usam a API e podem consumir cota. O rótulo gratuito não garante saldo.',
         'Sem resposta? Use /byok copilot e /sdk doctor. Sem perfis? Veja /byok env.',
@@ -48,7 +50,7 @@ export function probeAdvice(code, status) {
  * @param {(model?:string)=>ReturnType<typeof import('../../model-gateway/profiles/index.js').rankTerminalProfiles>} rank
  * @param {{
  * println:(line:string)=>void,selectors:readonly string[],clearRuntimeSelectors:()=>void,
- * probe:(selection:{env:Record<string,string|undefined>,profile:string,provider:string,model:string,baseUrl:string|null,wireApi:string|null,timeoutMs:number})=>Promise<{ok:boolean,model:string|null,status:string,providerFailure?:{statusCode?:number|null,operatorAction?:string|null,operatorLabel?:string|null}|null}>
+ * probe:(selection:{env:Record<string,string|undefined>,profile:string,provider:string,model:string,baseUrl:string|null,wireApi:string|null,timeoutMs:number})=>Promise<{ok:boolean,model:string|null,status:string,providerAttempted?:boolean,providerFailure?:{kind?:string,statusCode?:number|null,operatorAction?:string|null,operatorLabel?:string|null}|null}>
  * }} context
  */
 export async function guideSelection(sub, rest, rank, { println, selectors, clearRuntimeSelectors, probe: test }) {
@@ -175,9 +177,13 @@ export async function guideSelection(sub, rest, rank, { println, selectors, clea
         return;
     }
     const attempted = new Set();
+    const impairedProviders = new Set();
     for (let attempt = 0; attempt < (name ? 1 : 3); attempt++) {
+        const available =
+            attempt === 0 ? candidates : rank().filter((row) => row.automatic && !attempted.has(row.profile.name));
         const next =
-            attempt === 0 ? candidates[0] : rank().find((row) => row.automatic && !attempted.has(row.profile.name));
+            available.find((row) => !impairedProviders.has(canonicalGatewayProviderId(row.profile.preset))) ??
+            available[0];
         if (!next) break;
         const p = next.profile;
         attempted.add(p.name);
@@ -216,6 +222,17 @@ export async function guideSelection(sub, rest, rank, { println, selectors, clea
                     : failure?.operatorLabel || probeAdvice(failure?.statusCode, probe.status);
                 println(p.name + ' · ' + reason);
                 if (failure?.operatorAction) println(failure.operatorAction);
+                if (probe.providerAttempted === false && probe.status === 'failed') {
+                    println('O SDK falhou antes de chamar o provedor. Confira /sdk doctor e /errors 5.');
+                    return;
+                }
+                if (
+                    ['timeout', 'network', 'upstream', 'rate-limit', 'credits', 'auth'].includes(failure?.kind ?? '') ||
+                    [401, 402, 403, 429].includes(failure?.statusCode ?? 0) ||
+                    (failure?.statusCode ?? 0) >= 500
+                ) {
+                    impairedProviders.add(canonicalGatewayProviderId(p.preset));
+                }
                 continue;
             }
         } catch {

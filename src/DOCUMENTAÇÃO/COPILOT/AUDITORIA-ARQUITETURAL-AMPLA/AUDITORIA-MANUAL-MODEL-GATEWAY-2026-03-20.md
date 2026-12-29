@@ -58,6 +58,25 @@ Guia operacional atualizado em `src/copilot/docs/TERMINAL_LLM_B_COPILOT_BYOK_GUI
 
 **Riscos remanescentes.** A paginação não mantém uma transação aberta durante a operação remota. O executor revalida a autorização antes da promoção. Ainda é preciso testar interrupção entre a substituição de intenções e o reattach, e recuperação de posse órfã. Ver R1, R3 a R5 e a investigação de latência acima.
 
+### Revisão de 29/12/2026 — interrupções e limites de provedor
+
+Base 036b265d2. Esta seção atualiza os resultados de 003, 007, 014 e 036. A ordem de preferência continua sendo a escolha explícita, a retomada confirmada e, para uma sessão nova, Copilot Auto.
+
+| Achado | Efeito observado na implementação | Correção e evidência |
+| --- | --- | --- |
+| BUG-045 | Uma interrupção após gravar `planned` deixava a sessão bloqueada indefinidamente. Apagar a linha permitiria que o escritor atrasado ainda chamasse o SDK. | Cada nova tentativa tem uma revisão aleatória. O cancelamento verifica sessão, operação, revisão e transição inicial no SQLite. O escritor precisa confirmar a revisão no mesmo contexto transacional antes de avançar. Um teste suspende a escrita inicial, cancela e libera o escritor. Nenhuma chamada remota ocorre e uma nova operação pode avançar. |
+| BUG-046 | Falhar ao gravar `outcome_unknown` ou `recovering` interrompia o agendamento da restauração. | Mantida a exclusão prévia e emitido aviso de falha de persistência. O teste perde as duas gravações e confirma uma única restauração da rota anterior após a conclusão tardia. Timeout na restauração mantém bloqueio e exige reconciliação. |
+| BUG-047 | Cada sonda agent escrevia duas vezes a mesma evidência. A segunda escrita perdia perfil, falha e HTTP reais. | Um único registro atualiza os contadores geral do agente e por tipo. O teste confirma uma tentativa, um erro e preservação de 429 e do perfil de conta. A alteração não recalcula contagens antigas. |
+| BUG-048 | Falhas de JSON, visão e streaming contaminavam a saúde do chat. Um erro novo também herdava metadados do anterior. | Classificação compartilhada entre executor, seletor e terminal. JSON inválido, visão incompatível, payload de visão rejeitado e ausência de segmentos ficam no tipo correspondente. Falhas transversais como autenticação, limite e rede mantêm efeito na rota. |
+| BUG-049 | Os hooks BYOK podiam pedir retry após `rate_limit` ou `quota`. O planejador admitia bloqueio sem prazo e a leitura repetida de Retry-After deslocava o vencimento. | O hook interrompe o turno BYOK e não agenda Copilot. A janela relativa usa o horário de observação quando disponível. O planejador usa 15 minutos se falta o prazo do 429 e há data de falha. A pré-seleção considera a indicação do provedor. Ao reler após 60 segundos uma janela de 120, restam 60. Aos 120 a conta volta a ser elegível quanto a esse limite. |
+| BUG-050 | Perfis diferentes do mesmo provedor podiam consumir as tentativas seguintes da fila. | O terminal recalcula os elegíveis e prefere outro provedor após falha geral. No cenário controlado com dois perfis Kilo e um OpenRouter, após 429 a segunda chamada vai ao OpenRouter. Uma falha do SDK antes do envio encerra a busca com uma tentativa. O Gateway conta o orçamento por provedor canônico. |
+
+**Procedimento de recuperação.** Consulte `/byok status` e `/byok auto handoffs 20`. Se uma preparação estiver presa em `planned`, confira o destino e use o comando `/byok cancel-planned <operação> <revisão>` exibido. O terminal confere se o ID ativo coincide com o persistido. A operação só é cancelável antes de o escritor gravar a solicitação de reattach. Uma revisão antiga, outra sessão ou um estado posterior são recusados. Confira a rota antes de iniciar nova troca. Nunca edite a tabela para liberar o bloqueio.
+
+**Validação da rodada.** Passaram 551 testes em 26 arquivos do Gateway, comandos BYOK, hooks e eventos de terminal. ESLint dos arquivos JavaScript alterados e TypeScript estrito de src/copilot passaram. Na execução real de `npm --silent run terminal:llm-b` com variáveis da task e estado isolado, foram conferidos retomada, `/byok help`, `/byok auto handoffs 5`, a orientação de `/byok cancel-planned` sem argumentos, `/byok plan` e saída normal com `/quit`. A execução preservou o ID da sessão. Cancelamentos e falhas de provedor foram testados em condições controladas.
+
+**Limites.** A recuperação manual cobre novas preparações com revisão. Uma operação antiga sem revisão e qualquer operação que talvez já tenha alterado o SDK continuam protegidas. Não há prova de que a espera histórica de 80 segundos tenha uma causa única. Não foi induzido um 429 real, nem repetido automaticamente um turno com possíveis efeitos externos. Evidências sem horário de observação não permitem calcular o tempo já decorrido com precisão.
+
 ### Resultado da revisão dos 36 achados
 
 As seções numeradas preservam o diagnóstico de origem para comparação. A tabela abaixo é o estado corrente. “Corrigido” delimita o comportamento descrito, sem inferir aprovação de todas as propostas associadas.
@@ -119,11 +138,14 @@ As seções numeradas preservam o diagnóstico de origem para comparação. A ta
 
 ### Próximas etapas por risco
 
-- [ ] R1. Recuperar posse órfã com evidência do runtime e revisão explícita. Exercitar queda entre planned e reattach, perda do recorder, timeout na recuperação e reconciliação de ingress.
+- [x] R1.1 Cancelar preparação sem efeito remoto por revisão e sessão. Testar perda do registro de timeout e atraso de rollback.
+- [ ] R1.2 Reconciliar operações interrompidas após o início do reattach com evidência do SDK e revisão de ingress. Exercitar queda de processo entre duas conexões reais.
 - [x] R2. Verificar empate de timestamps, chegada posterior e paginação em SQLite. Ver BUG-042. Ainda cabe ensaio concorrente entre processos com escrita durante a busca.
-- [ ] R3. Separar falha de capacidade de indisponibilidade geral. Verificar visão 400, JSON inválido e streaming sem segmentos sem contaminar chat. Revalidar os canários estritos em amostra live gratuita.
+- [x] R3.1 Isolar as falhas específicas de visão, JSON e streaming e validar contagem das tentativas agent.
+- [ ] R3.2 Revalidar canários estritos em amostra live gratuita e distinguir latência do SDK e do aborto do turno.
 - [ ] R4. Medir concorrência de traces e colisões reais de identidade antes de alterar o contrato de armazenamento.
-- [ ] R5. Medir a adaptação da fila do terminal após falha do primeiro provedor e comparar com o executor do Gateway.
+- [x] R5.1 Validar a ordem de tentativas em cenário controlado e separar falha local de falha de provedor.
+- [ ] R5.2 Comparar latência e proporção de respostas úteis em provedores reais, mantendo o orçamento gratuito.
 
 ## Histórico da primeira retomada — status das correções
 

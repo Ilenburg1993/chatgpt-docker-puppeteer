@@ -342,7 +342,13 @@ function renderRecoverableByokModelCallErrorForOperator(evt, message) {
     return [
         '',
         terminalThemeRow('BYOK', `falha do provedor · ${operatorMessage}`, { role: 'warn' }),
-        terminalThemeRow('Ação', 'troque provedor/modelo com /byok use ou /byok model', { role: 'command' }),
+        terminalThemeRow(
+            'Ação',
+            evt['errorContext'] === 'rate_limit' || evt['errorContext'] === 'quota'
+                ? 'aguarde a renovação do limite ou use /byok list e /byok connect <perfil> <modelo>. Confira /byok status antes de reenviar.'
+                : 'troque provedor/modelo com /byok use ou /byok model',
+            { role: 'command' },
+        ),
         terminalThemeRow('Recuperação', 'Copilot auto bloqueado por contrato · sem uso do GitHub Copilot/AI Credits', {
             role: 'muted',
         }),
@@ -512,7 +518,9 @@ function resolveByokSessionErrorDescriptor({ errorType, message }) {
         return { enabled: false, profile: null, provider: null, model: null, operatorDetail: null, failure: null };
     }
     const normalizedType = errorType.trim().toLowerCase();
-    const failure = classifyByokProviderFailure(message);
+    const failure = classifyByokProviderFailure(
+        normalizedType === 'rate_limit' ? Object.assign(new Error(message), { status: 429 }) : message,
+    );
     const providerLikeError =
         ['query', 'model_call', 'rate_limit', 'quota', 'provider', 'network', 'fetch'].includes(normalizedType) ||
         failure.kind !== 'unknown' ||
@@ -885,7 +893,10 @@ export function setupTerminalAgentRuntimeEventListeners({ agent, rl = null, regi
         const msg = typeof evt?.['errorMessage'] === 'string' ? evt['errorMessage'] : 'unknown error';
         const operatorMessage = renderProviderFailureMessageForOperator(msg);
         const recoverable = evt?.['recoverable'] === true;
-        const isRecoverableModelCall = hookType === 'errorOccurred' && errorContext === 'model_call' && recoverable;
+        const byokLimit =
+            (errorContext === 'rate_limit' || errorContext === 'quota') && isByokRecoverableModelCall(evt);
+        const isRecoverableModelCall =
+            hookType === 'errorOccurred' && ((errorContext === 'model_call' && recoverable) || byokLimit);
         const isByokModelCall = isRecoverableModelCall && isByokRecoverableModelCall(evt);
         const operatorDetail = isRecoverableModelCall ? resolveRecoverableModelCallOperatorDetail(evt) : null;
         const label = isByokModelCall
@@ -907,14 +918,18 @@ export function setupTerminalAgentRuntimeEventListeners({ agent, rl = null, regi
         }
 
         if (isByokModelCall) {
-            const failure = classifyByokProviderFailure(Object.assign(new Error(msg), { status: evt?.['status'] }));
+            const failure = classifyByokProviderFailure(
+                Object.assign(new Error(msg), {
+                    status: evt?.['status'] ?? (errorContext === 'rate_limit' ? 429 : undefined),
+                }),
+            );
             recordByokProviderModelCallFailure({
                 routeProfile: typeof evt?.['byokProfile'] === 'string' ? evt['byokProfile'] : null,
                 providerId:
-                    typeof evt?.['byokProviderType'] === 'string'
-                        ? evt['byokProviderType']
-                        : typeof evt?.['byokPreset'] === 'string'
-                          ? evt['byokPreset']
+                    typeof evt?.['byokPreset'] === 'string'
+                        ? evt['byokPreset']
+                        : typeof evt?.['byokProviderType'] === 'string'
+                          ? evt['byokProviderType']
                           : null,
                 providerModel: typeof evt?.['byokModel'] === 'string' ? evt['byokModel'] : null,
                 message: msg,

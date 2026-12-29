@@ -118,6 +118,7 @@ function firstBoolean(record, keys) {
 /**
  * @param {Record<string, unknown>} rateLimits
  * @param {number} nowMs
+ * @param {number} observedMs
  * @returns {{
  *     limited: boolean;
  *     retryAfterSeconds: number | null;
@@ -128,13 +129,11 @@ function firstBoolean(record, keys) {
  *     limitTokens: number | null;
  * }}
  */
-function normalizeRateLimitState(rateLimits, nowMs) {
+function normalizeRateLimitState(rateLimits, nowMs, observedMs) {
     const retryAfterSeconds = firstNumber(rateLimits, ['retryAfterSeconds', 'retry_after_seconds', 'retryAfter']);
     const resetAt =
         isoDate(firstString(rateLimits, ['resetAt', 'reset_at', 'requestsResetAt', 'tokensResetAt'])) ??
-        (retryAfterSeconds !== null && retryAfterSeconds > 0
-            ? new Date(nowMs + retryAfterSeconds * 1000).toISOString()
-            : null);
+        (retryAfterSeconds !== null && retryAfterSeconds >= 0 ? isoDate(observedMs + retryAfterSeconds * 1000) : null);
     const remainingRequests = firstNumber(rateLimits, [
         'remainingRequests',
         'requestsRemaining',
@@ -155,8 +154,11 @@ function normalizeRateLimitState(rateLimits, nowMs) {
     const remainingZero = remainingRequests === 0 || remainingTokens === 0;
     const retryActive = retryAfterSeconds !== null && retryAfterSeconds > 0;
     return {
-        limited: (explicitLimited || retryActive || remainingZero) && (resetMs === null || activeReset || retryActive),
-        retryAfterSeconds,
+        limited: (explicitLimited || retryActive || remainingZero) && (resetMs === null || activeReset),
+        retryAfterSeconds:
+            retryAfterSeconds !== null && resetMs !== null
+                ? Math.max(0, Math.ceil((resetMs - nowMs) / 1000))
+                : retryAfterSeconds,
         resetAt,
         remainingRequests,
         remainingTokens,
@@ -224,7 +226,7 @@ export function normalizeModelGatewayAccountLimitState(overlay, options = {}) {
     };
     const quotaWindow = quotaResetWindow(quotaState, nowMs);
     const quotaResetNoLongerBlocks = quotaWindow.resetExpired;
-    const rateLimit = normalizeRateLimitState(rateLimits, nowMs);
+    const rateLimit = normalizeRateLimitState(rateLimits, nowMs, dateMs(overlay['observedAt']) ?? nowMs);
     const keyDisabled =
         firstBoolean(providerMetadata, ['disabled', 'keyDisabled', 'apiKeyDisabled']) === true ||
         firstBoolean(overlay, ['disabled', 'keyDisabled']) === true;

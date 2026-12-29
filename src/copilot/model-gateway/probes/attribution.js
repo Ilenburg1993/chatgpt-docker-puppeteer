@@ -43,3 +43,25 @@ export function classifyConfiguredByokProbeFailureScope(probe) {
     if (status === 'failed') return 'controller_substrate';
     return 'preflight';
 }
+
+/**
+ * A rejected optional payload or a missing canary says nothing about plain chat availability.
+ * A transport error or a provider limit still affects the route across probe kinds.
+ * @param {string} kind
+ * @param {{status:string,providerFailure?:{kind:string,statusCode:number|null}|null}} probe
+ */
+export function isCapabilityOnlyProbeFailure(kind, probe) {
+    if (!['vision', 'json', 'streaming'].includes(kind)) return false;
+    const failure = probe.providerFailure;
+    if (
+        failure &&
+        ['auth', 'credits', 'rate-limit', 'network', 'upstream', 'timeout', 'model-or-route'].includes(failure.kind)
+    )
+        return false;
+    return (
+        failure?.kind === 'capability-unsupported' ||
+        failure?.kind === 'invalid-request' ||
+        failure?.statusCode === 400 ||
+        ['json-invalid', 'invalid-json', 'vision-mismatch', 'no-delta', 'canary-missing'].includes(probe.status)
+    );
+}

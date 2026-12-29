@@ -21,6 +21,37 @@ function requireStoredOperation(stored) {
 }
 
 describe('model gateway same-session route switch', () => {
+    it('restaura a rota após perda dos checkpoints de timeout e recuperação', async () => {
+        const { executeModelGatewaySameSessionRouteSwitch } =
+            await import('../../../../src/copilot/model-gateway/control-plane/same-session-route-switch.js');
+        const pending = Promise.withResolvers();
+        const previousRoute = { providerModel: 'old' };
+        const commit = vi.fn(async () => {});
+        const warn = vi.spyOn(process, 'emitWarning').mockImplementation(() => {});
+        try {
+            const initial = await executeModelGatewaySameSessionRouteSwitch({
+                sessionId: 's',
+                previousRoute,
+                targetRoute: { providerModel: 'new' },
+                timeoutMs: 15,
+                record: async (op) => {
+                    if (['outcome_unknown', 'recovering'].includes(String(op['state']))) throw new Error('storage');
+                },
+                reattach: async (route) => {
+                    if (route !== previousRoute) await pending.promise;
+                    return { sessionId: 's', session: {} };
+                },
+                verify: async () => true,
+                commit,
+            });
+            expect(initial).toMatchObject({ state: 'outcome_unknown', checkpointFailed: true });
+            pending.resolve(undefined);
+            await vi.waitFor(() => expect(commit).toHaveBeenCalledExactlyOnceWith({}, previousRoute));
+            expect(warn).toHaveBeenCalledTimes(2);
+        } finally {
+            warn.mockRestore();
+        }
+    });
     it.each(['reattach', 'verify'])('isola timeout tardio em %s e recupera apenas a rota anterior', async (phase) => {
         const { default: Database } = await import('better-sqlite3');
         const db = new Database(':memory:');
@@ -61,6 +92,13 @@ describe('model gateway same-session route switch', () => {
             const initial = await executeModelGatewayRuntimeRouteSwitch(input);
             expect(initial).toMatchObject({ state: 'outcome_unknown', reconciliationRequired: true, verified: false });
             expect(aborted).toBe(true);
+            expect(
+                store.cancelPlannedRouteSwitch({
+                    sessionId,
+                    operationId: initial.operationId,
+                    claimId: String(initial['claimId']),
+                }),
+            ).toBe(false);
             expect(await executeModelGatewayRuntimeRouteSwitch(input)).toMatchObject({
                 state: 'outcome_unknown',
                 replayed: true,
@@ -86,6 +124,82 @@ describe('model gateway same-session route switch', () => {
         }
     });
 
+    it('cancela somente planned na revisão atual e impede o escritor atrasado de chamar o SDK', async () => {
+        const { default: Database } = await import('better-sqlite3');
+        const db = new Database(':memory:');
+        try {
+            const store = new SqliteModelGatewayCatalogStore({ db: adaptBetterSqliteDatabase(db) });
+            const write = store.writeSdkSessionHandoffRecords.bind(store);
+            const sessionId = 'session-interrupted';
+            const reattach = vi.fn(async () => ({ sessionId }));
+            const input = {
+                sessionId,
+                store,
+                previousRoute: { providerId: 'old', providerModel: 'a' },
+                targetRoute: { providerId: 'new', providerModel: 'b' },
+                idempotencyKey: 'fenced',
+                reattach,
+                verify: async () => true,
+                commit: async () => {},
+            };
+            const operationId = createModelGatewaySameSessionRouteSwitchOperationId('fenced');
+            vi.spyOn(store, 'writeSdkSessionHandoffRecords').mockImplementationOnce(async (rows) => {
+                const written = await write(rows);
+                const op = requireStoredOperation(await store.readSdkSessionHandoffRecord(operationId));
+                const claimId = String(op['claimId']);
+                const reviewed = { sessionId, operationId, claimId };
+                expect(store.cancelPlannedRouteSwitch({ ...reviewed, claimId: 'stale' })).toBe(false);
+                expect(store.cancelPlannedRouteSwitch({ ...reviewed, sessionId: 'other' })).toBe(false);
+                expect(store.cancelPlannedRouteSwitch(reviewed)).toBe(true);
+                expect(store.cancelPlannedRouteSwitch(reviewed)).toBe(false);
+                return written;
+            });
+            await expect(executeModelGatewayRuntimeRouteSwitch(input)).rejects.toThrow(/CLAIM_LOST/u);
+            expect(reattach).not.toHaveBeenCalled();
+            expect(requireStoredOperation(await store.readSdkSessionHandoffRecord(operationId))['state']).toBe(
+                'cancelled',
+            );
+            await expect(
+                executeModelGatewayRuntimeRouteSwitch({ ...input, idempotencyKey: 'new-request' }),
+            ).resolves.toMatchObject({ state: 'committed' });
+        } finally {
+            db.close();
+        }
+    });
+    it('mantém bloqueio se a recuperação também exceder o prazo', async () => {
+        const { default: Database } = await import('better-sqlite3');
+        const db = new Database(':memory:');
+        try {
+            const store = new SqliteModelGatewayCatalogStore({ db: adaptBetterSqliteDatabase(db) });
+            const pending = Promise.withResolvers();
+            const commit = vi.fn(async () => {});
+            const previousRoute = { providerModel: 'old' };
+            const input = {
+                sessionId: 's',
+                previousRoute,
+                targetRoute: { providerModel: 'new' },
+                timeoutMs: 15,
+                store,
+                commit,
+                reattach: async (/** @type {Record<string,unknown>} */ route) => {
+                    if (route === previousRoute) await pending.promise;
+                    return { sessionId: 's' };
+                },
+                verify: async () => false,
+            };
+            const result = await executeModelGatewayRuntimeRouteSwitch(input);
+            expect(result).toMatchObject({
+                state: 'outcome_unknown',
+                timeoutPhase: 'reattach_previous',
+                reconciliationRequired: true,
+            });
+            pending.resolve(undefined);
+            await expect(executeModelGatewayRuntimeRouteSwitch(input)).rejects.toThrow(/BUSY_OR_RECONCILIATION/u);
+            expect(commit).not.toHaveBeenCalled();
+        } finally {
+            db.close();
+        }
+    });
     it('adia reattach durante turno ativo sem chamar a camada de reconnect', async () => {
         const { default: Database } = await import('better-sqlite3');
         const db = new Database(':memory:');

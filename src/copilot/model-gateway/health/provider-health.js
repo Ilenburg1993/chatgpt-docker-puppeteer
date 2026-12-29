@@ -390,8 +390,8 @@ function createUpdatedProbeRecord(previousProbe, input, now) {
         successCount: (previousProbe?.successCount ?? 0) + (input.ok ? 1 : 0),
         failureCount: (previousProbe?.failureCount ?? 0) + (input.ok ? 0 : 1),
         lastAt: now,
-        lastMessage: sanitizeHealthText(input.message) ?? previousProbe?.lastMessage ?? null,
-        lastErrorContext: sanitizeHealthText(input.errorContext) ?? previousProbe?.lastErrorContext ?? null,
+        lastMessage: sanitizeHealthText(input.message),
+        lastErrorContext: sanitizeHealthText(input.errorContext),
         lastFailureKind: input.ok ? null : sanitizeHealthText(input.failureKind),
         lastFailureStatusCode: input.ok ? null : normalizeOptionalNumber(input.failureStatusCode),
         lastRetryAfterSeconds: input.ok ? null : normalizeOptionalNumber(input.retryAfterSeconds),
@@ -810,14 +810,12 @@ export function recordByokProviderModelCallFailure(input) {
         successCount: previous?.successCount ?? 0,
         lastFailureAt: now,
         lastSuccessAt: previous?.lastSuccessAt ?? null,
-        lastMessage: sanitizeHealthText(input.message) ?? previous?.lastMessage ?? null,
-        lastErrorContext: sanitizeHealthText(input.errorContext) ?? previous?.lastErrorContext ?? null,
-        lastFailureKind: sanitizeHealthText(input.failureKind) ?? previous?.lastFailureKind ?? null,
-        lastFailureStatusCode:
-            normalizeOptionalNumber(input.failureStatusCode) ?? previous?.lastFailureStatusCode ?? null,
-        lastRetryAfterSeconds:
-            normalizeOptionalNumber(input.retryAfterSeconds) ?? previous?.lastRetryAfterSeconds ?? null,
-        lastResetAt: normalizeIsoTimestamp(input.resetAt) ?? previous?.lastResetAt ?? null,
+        lastMessage: sanitizeHealthText(input.message),
+        lastErrorContext: sanitizeHealthText(input.errorContext),
+        lastFailureKind: sanitizeHealthText(input.failureKind),
+        lastFailureStatusCode: normalizeOptionalNumber(input.failureStatusCode),
+        lastRetryAfterSeconds: normalizeOptionalNumber(input.retryAfterSeconds),
+        lastResetAt: normalizeIsoTimestamp(input.resetAt),
         lastSuccessContext: previous?.lastSuccessContext ?? null,
         agentProbeStatus: previous?.agentProbeStatus ?? null,
         agentProbeFailureCount: previous?.agentProbeFailureCount ?? 0,
@@ -896,55 +894,14 @@ export function recordByokProviderModelCallSuccess(input) {
  * @returns {void}
  */
 export function recordByokProviderModelAgentProbeFailure(input) {
-    const identity = normalizeHealthIdentity(input);
-    if (!identity.routeProfile && !identity.providerId && !identity.providerModel) return;
-    const key = healthKey(identity);
-    const now = typeof input.timestamp === 'number' && Number.isFinite(input.timestamp) ? input.timestamp : Date.now();
-    const previous = _byokProviderHealthByKey.get(key);
-    const agentProbe = createUpdatedProbeRecord(
-        previous?.probes?.['agent'],
-        {
-            kind: 'agent',
-            status: 'failed',
-            ok: false,
-            providerAttempted: true,
-            message: input.message,
-            errorContext: input.errorContext,
-            failureKind: 'agent_probe_failed',
-        },
-        now,
-    );
-    _byokProviderHealthByKey.set(key, {
-        key,
-        ...identity,
-        lastStatus: previous?.lastStatus ?? null,
-        failureCount: previous?.failureCount ?? 0,
-        successCount: previous?.successCount ?? 0,
-        lastFailureAt: previous?.lastFailureAt ?? null,
-        lastSuccessAt: previous?.lastSuccessAt ?? null,
-        lastMessage: previous?.lastMessage ?? null,
-        lastErrorContext: previous?.lastErrorContext ?? null,
-        lastFailureKind: previous?.lastFailureKind ?? null,
-        lastFailureStatusCode: previous?.lastFailureStatusCode ?? null,
-        lastRetryAfterSeconds: previous?.lastRetryAfterSeconds ?? null,
-        lastResetAt: previous?.lastResetAt ?? null,
-        lastSuccessContext: previous?.lastSuccessContext ?? null,
-        agentProbeStatus: 'failed',
-        agentProbeFailureCount: (previous?.agentProbeFailureCount ?? 0) + 1,
-        agentProbeSuccessCount: previous?.agentProbeSuccessCount ?? 0,
-        lastAgentProbeFailureAt: now,
-        lastAgentProbeSuccessAt: previous?.lastAgentProbeSuccessAt ?? null,
-        lastAgentProbeMessage: sanitizeHealthText(input.message) ?? previous?.lastAgentProbeMessage ?? null,
-        lastAgentProbeErrorContext:
-            sanitizeHealthText(input.errorContext) ?? previous?.lastAgentProbeErrorContext ?? null,
-        probes: {
-            ...(previous?.probes ?? {}),
-            agent: agentProbe,
-        },
+    recordByokProviderModelProbeResult({
+        ...input,
+        probeKind: 'agent',
+        ok: false,
+        status: 'failed',
+        providerAttempted: true,
+        failureKind: 'agent_probe_failed',
     });
-    pruneByokProviderHealth();
-    scheduleByokProviderHealthFlush(key);
-    notifyByokProviderHealthChange('agent_probe_failure', _byokProviderHealthByKey.get(key) ?? null);
 }
 
 /**
@@ -960,51 +917,13 @@ export function recordByokProviderModelAgentProbeFailure(input) {
  * @returns {void}
  */
 export function recordByokProviderModelAgentProbeSuccess(input) {
-    const identity = normalizeHealthIdentity(input);
-    if (!identity.routeProfile && !identity.providerId && !identity.providerModel) return;
-    const key = healthKey(identity);
-    const now = typeof input.timestamp === 'number' && Number.isFinite(input.timestamp) ? input.timestamp : Date.now();
-    const previous = _byokProviderHealthByKey.get(key);
-    const agentProbe = createUpdatedProbeRecord(
-        previous?.probes?.['agent'],
-        {
-            kind: 'agent',
-            status: 'ok',
-            ok: true,
-            providerAttempted: true,
-        },
-        now,
-    );
-    _byokProviderHealthByKey.set(key, {
-        key,
-        ...identity,
-        lastStatus: previous?.lastStatus ?? null,
-        failureCount: previous?.failureCount ?? 0,
-        successCount: previous?.successCount ?? 0,
-        lastFailureAt: previous?.lastFailureAt ?? null,
-        lastSuccessAt: previous?.lastSuccessAt ?? null,
-        lastMessage: previous?.lastMessage ?? null,
-        lastErrorContext: previous?.lastErrorContext ?? null,
-        lastFailureKind: previous?.lastFailureKind ?? null,
-        lastFailureStatusCode: previous?.lastFailureStatusCode ?? null,
-        lastRetryAfterSeconds: previous?.lastRetryAfterSeconds ?? null,
-        lastResetAt: previous?.lastResetAt ?? null,
-        lastSuccessContext: previous?.lastSuccessContext ?? null,
-        agentProbeStatus: 'ok',
-        agentProbeFailureCount: previous?.agentProbeFailureCount ?? 0,
-        agentProbeSuccessCount: (previous?.agentProbeSuccessCount ?? 0) + 1,
-        lastAgentProbeFailureAt: previous?.lastAgentProbeFailureAt ?? null,
-        lastAgentProbeSuccessAt: now,
-        lastAgentProbeMessage: null,
-        lastAgentProbeErrorContext: null,
-        probes: {
-            ...(previous?.probes ?? {}),
-            agent: agentProbe,
-        },
+    recordByokProviderModelProbeResult({
+        ...input,
+        probeKind: 'agent',
+        ok: true,
+        status: 'ok',
+        providerAttempted: true,
     });
-    pruneByokProviderHealth();
-    scheduleByokProviderHealthFlush(key);
-    notifyByokProviderHealthChange('agent_probe_success', _byokProviderHealthByKey.get(key) ?? null);
 }
 
 /**
@@ -1039,6 +958,7 @@ export function recordByokProviderModelProbeResult(input) {
     const now = typeof input.timestamp === 'number' && Number.isFinite(input.timestamp) ? input.timestamp : Date.now();
     const previous = _byokProviderHealthByKey.get(key);
     const ok = input.ok === true;
+    const agent = probeKind === 'agent' && input.providerAttempted !== false;
     const probe = createUpdatedProbeRecord(
         previous?.probes?.[probeKind],
         {
@@ -1071,13 +991,17 @@ export function recordByokProviderModelProbeResult(input) {
         lastRetryAfterSeconds: previous?.lastRetryAfterSeconds ?? null,
         lastResetAt: previous?.lastResetAt ?? null,
         lastSuccessContext: previous?.lastSuccessContext ?? null,
-        agentProbeStatus: previous?.agentProbeStatus ?? null,
-        agentProbeFailureCount: previous?.agentProbeFailureCount ?? 0,
-        agentProbeSuccessCount: previous?.agentProbeSuccessCount ?? 0,
-        lastAgentProbeFailureAt: previous?.lastAgentProbeFailureAt ?? null,
-        lastAgentProbeSuccessAt: previous?.lastAgentProbeSuccessAt ?? null,
-        lastAgentProbeMessage: previous?.lastAgentProbeMessage ?? null,
-        lastAgentProbeErrorContext: previous?.lastAgentProbeErrorContext ?? null,
+        agentProbeStatus: agent ? (ok ? 'ok' : 'failed') : (previous?.agentProbeStatus ?? null),
+        agentProbeFailureCount: (previous?.agentProbeFailureCount ?? 0) + Number(agent && !ok),
+        agentProbeSuccessCount: (previous?.agentProbeSuccessCount ?? 0) + Number(agent && ok),
+        lastAgentProbeFailureAt: agent && !ok ? now : (previous?.lastAgentProbeFailureAt ?? null),
+        lastAgentProbeSuccessAt: agent && ok ? now : (previous?.lastAgentProbeSuccessAt ?? null),
+        lastAgentProbeMessage: agent ? (ok ? null : probe.lastMessage) : (previous?.lastAgentProbeMessage ?? null),
+        lastAgentProbeErrorContext: agent
+            ? ok
+                ? null
+                : probe.lastErrorContext
+            : (previous?.lastAgentProbeErrorContext ?? null),
         probes: {
             ...(previous?.probes ?? {}),
             [probeKind]: probe,
@@ -1085,7 +1009,10 @@ export function recordByokProviderModelProbeResult(input) {
     });
     pruneByokProviderHealth();
     scheduleByokProviderHealthFlush(key);
-    notifyByokProviderHealthChange('probe_result', _byokProviderHealthByKey.get(key) ?? null);
+    notifyByokProviderHealthChange(
+        agent ? (ok ? 'agent_probe_success' : 'agent_probe_failure') : 'probe_result',
+        _byokProviderHealthByKey.get(key) ?? null,
+    );
 }
 
 /**

@@ -22,7 +22,11 @@ export {
     BYOK_AGENT_PROBE_TOOL,
     runConfiguredByokAgentProbe,
 } from './agent-probe.js';
-export { classifyConfiguredByokProbeFailureScope, didConfiguredByokProbeAttemptProvider } from './attribution.js';
+export {
+    classifyConfiguredByokProbeFailureScope,
+    didConfiguredByokProbeAttemptProvider,
+    isCapabilityOnlyProbeFailure,
+} from './attribution.js';
 export { planModelGatewayProbeBackoff } from './backoff-planner.js';
 export { runConfiguredByokChatProbe } from './chat-probe.js';
 export { runConfiguredByokJsonProbe } from './json-probe.js';
