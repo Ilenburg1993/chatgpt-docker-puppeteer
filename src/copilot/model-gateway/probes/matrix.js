@@ -1,4 +1,5 @@
 // @ts-check
+import { canonicalGatewayProviderId } from '../providers/endpoints/index.js';
 /**
  * Provider/wire-API probe matrix.
  *
@@ -78,7 +79,7 @@ function normalizeWireApi(runtimeKind) {
  * @returns {boolean}
  */
 function isChatLike(runtimeKind) {
-    return /(?:chat|responses|messages|generate_content|google_model|workers_ai_run|ai_gateway_universal|generate)$/u.test(
+    return /(?:chat|chat_completions|responses|messages|generate_content|google_model|workers_ai_run|ai_gateway_universal|generate)$/u.test(
         runtimeKind,
     );
 }
@@ -145,14 +146,33 @@ export function listProviderWireProbeMatrix(options = {}) {
     const providerFilter = optionalString(options.providerId)?.toLowerCase() ?? null;
     const traits = Array.isArray(options.traits) ? options.traits : listProviderGatewayTraits();
     return traits
-        .filter((item) => !providerFilter || optionalString(item['providerId']) === providerFilter)
+        .filter(
+            (item) =>
+                !providerFilter ||
+                canonicalGatewayProviderId(item['providerId']) === canonicalGatewayProviderId(providerFilter),
+        )
         .flatMap((item) => {
             const providerId = optionalString(item['providerId']) ?? 'unknown-provider';
             const topology = optionalString(item['topology']) ?? 'unknown';
             const runtimeKinds = stringList(item['runtimeKinds']);
             const routing = asRecord(item['routing']);
             return runtimeKinds.map((runtimeKind) => {
-                const probeKinds = inferProbeKinds(runtimeKind, routing);
+                const capabilities = asRecord(item['capabilities']);
+                const modalities = asRecord(item['modalities']);
+                const inferred = inferProbeKinds(runtimeKind, routing);
+                if (
+                    isChatLike(runtimeKind) &&
+                    (capabilities['vision'] === true ||
+                        modalities['image_input'] === true ||
+                        stringList(modalities['input']).includes('image'))
+                )
+                    inferred.push('vision');
+                const probeKinds = [...new Set(inferred)].filter((kind) => {
+                    if (['agent', 'forced_tool_choice', 'parallel_tool_calls'].includes(kind))
+                        return capabilities['tools'] !== false;
+                    if (kind === 'reasoning') return capabilities['reasoningEffort'] !== false;
+                    return capabilities[kind] !== false;
+                });
                 const implementedProbeKinds = probeKinds.filter((kind) =>
                     MODEL_GATEWAY_IMPLEMENTED_PROBE_KINDS.includes(kind),
                 );
@@ -173,6 +193,7 @@ export function listProviderWireProbeMatrix(options = {}) {
                     gatewaySpecific,
                     providerNative,
                     notes: [
+                        'surface_inferred_from_runtime_kind',
                         gatewaySpecific ? 'gateway_or_fallback_surface' : null,
                         providerNative ? 'provider_native_wire_api' : null,
                         pendingProbeKinds.length > 0 ? 'runtime_probe_gap' : null,

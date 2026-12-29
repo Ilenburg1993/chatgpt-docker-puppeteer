@@ -304,6 +304,21 @@ function isExpectedResumeMiss(operation, error) {
 }
 
 /**
+ * Only an absent session permits replacing its persisted identity. A provider 404,
+ * invalid session configuration or transport failure is insufficient evidence.
+ * @param {unknown} error
+ */
+export function isSdkSessionMissing(error) {
+    const cause = error instanceof Error && error.cause !== undefined ? error.cause : error;
+    const fp = getSdkErrorFingerprint(cause);
+    if (fp.status === 401 || fp.status === 403 || fp.status === 429 || (fp.status && fp.status >= 500)) return false;
+    const evidence = [fp.code, fp.errorType, fp.message].join(' ').replace(/[_-]/gu, ' ');
+    return /\b(?:session (?:not found|expired|does not exist|is not active)|no such session|no session with id|unknown session|invalid session id|sess[aã]o n[aã]o encontrada)\b/iu.test(
+        evidence,
+    );
+}
+
+/**
  * Copia campos oficiais do domínio ainda não modelados na API fluent local.
  *
  * @param {Record<string, unknown>} source
@@ -774,7 +789,7 @@ export async function resumeSession(client, sessionId, opts) {
 }
 
 /**
- * Tenta retomar uma sessao; se falhar, cria uma nova. Padrao usado pelo session-manager para persistencia entre
+ * Tenta retomar uma sessao; se a sessão não existir mais, cria uma nova. Padrao usado pelo session-manager para persistencia entre
  * reinicializacoes.
  *
  * @template {SessionIdentityPort} TSession
@@ -789,10 +804,10 @@ export async function resumeOrCreate(client, existingSessionId, opts) {
             const result = await resumeSession(client, existingSessionId, opts);
             return result;
         } catch (e) {
-            const isMiss = isExpectedResumeMiss('session.resume', e);
+            if (!isSdkSessionMissing(e)) throw e;
             log(
                 'WARN',
-                `[lib/session] Falha ao retomar '${existingSessionId}': ${toError(e).message}. Criando nova sessao.${isMiss ? ' (miss esperado — CLI reiniciado ou sessao expirada)' : ''}`,
+                `[lib/session] Falha ao retomar '${existingSessionId}': ${toError(e).message}. Criando nova sessao.`,
             );
         }
     }

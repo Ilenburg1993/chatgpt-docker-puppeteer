@@ -1,4 +1,5 @@
 // @ts-check
+import { canonicalGatewayProviderId } from '../providers/endpoints/index.js';
 /**
  * Metadata-only catalog search.
  *
@@ -94,7 +95,7 @@ function countSameModelRows(projection, rows) {
  */
 function findEligibility(projection, decisions) {
     return (
-        decisions.find(
+        decisions.findLast(
             (decision) =>
                 optionalString(decision['providerId']) === optionalString(projection['providerId']) &&
                 optionalString(decision['providerModel']) === optionalString(projection['providerModel']) &&
@@ -151,13 +152,16 @@ function scoreProjectionText(projection, terms) {
 export function searchModelGatewayCatalogEntries(snapshot, options = {}) {
     const catalog = normalizeStoredCatalogSnapshot(snapshot);
     const terms = (optionalString(options.query) ?? '').toLowerCase().split(/\s+/u).filter(Boolean);
-    const providerFilter = optionalString(options.providerId)?.toLowerCase() ?? null;
+    const providerFilter = canonicalGatewayProviderId(options.providerId);
     const limit = Math.min(Math.max(Math.floor(options.limit ?? 20), 1), 200);
     const decisions = catalog.modelEligibilityDecisions.filter(isRecord);
     const routeOptions = catalog.routeOptions.filter(isRecord);
     const accountOverlays = catalog.accountOverlays.filter(isRecord);
     return catalog.projections
         .filter(isRecord)
+        .filter(
+            (projection) => !providerFilter || canonicalGatewayProviderId(projection['providerId']) === providerFilter,
+        )
         .map((projection) => {
             const textScore = scoreProjectionText(projection, terms);
             const capabilities = isRecord(projection['capabilities']) ? projection['capabilities'] : {};
@@ -202,7 +206,6 @@ export function searchModelGatewayCatalogEntries(snapshot, options = {}) {
             };
         })
         .filter((item) => item.matched)
-        .filter((item) => !providerFilter || item.providerId.toLowerCase() === providerFilter)
         .filter((item) => !options.onlyEligible || item.eligibilityStatus === 'eligible')
         .filter((item) => !options.requireTools || item.runtimeAgentic['tools'] === true)
         .filter((item) => !options.requireStreaming || item.runtimeAgentic['streaming'] === true)

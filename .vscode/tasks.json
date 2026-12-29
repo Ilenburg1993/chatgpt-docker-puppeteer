@@ -433,12 +433,12 @@
       "command": "npm --silent run terminal:llm-b",
       "options": {
         "env": {
-          "LLM_B_PROFILE": "sdk",
+          "LLM_B_PROFILE": "resume",
           "COPILOT_MODEL": "auto"
         }
       },
       "group": "none",
-      "detail": "LLM-B com Copilot Auto · /byok help para escolher outro modelo",
+      "detail": "LLM-B · retoma sessão e modelo · Copilot Auto em sessão nova · /byok help",
       "presentation": {
         "panel": "dedicated",
         "reveal": "always",

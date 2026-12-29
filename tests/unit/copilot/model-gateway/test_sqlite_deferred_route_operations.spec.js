@@ -2,6 +2,7 @@
 
 import { adaptBetterSqliteDatabase } from '#copilot/infra/public/testing/database/sqlite';
 
+import { promoteModelGatewayDeferredRouteSwitchAtTurnBoundary } from '../../../../src/copilot/model-gateway/control-plane/deferred-route-promotion.js';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SqliteModelGatewayCatalogStore } from '../../../../src/copilot/model-gateway/catalog/sqlite-catalog-store.js';
@@ -56,6 +57,54 @@ function deferredHandoff() {
 }
 
 describe('SqliteModelGatewayCatalogStore deferred route operations', () => {
+    it('supersede só handoffs anteriores ao promovido, preservando empates e novas chegadas', async () => {
+        const db = new Database(':memory:');
+        databases.push(db);
+        const store = new SqliteModelGatewayCatalogStore({ db: adaptBetterSqliteDatabase(db) });
+        await store.writeSdkSessionHandoffRecords(
+            ['a', 'b', 'c', 'd'].map((id, i) => ({
+                ...deferredHandoff(),
+                handoffId: id,
+                requestedAt: new Date(100000 + (i === 2 ? 1 : i) * 1000).toISOString(),
+            })),
+        );
+        expect(
+            await store.supersedeDeferredSdkSessionHandoffRecords({
+                sessionId: 'session-a',
+                exceptHandoffId: 'b',
+                supersededBy: 'b',
+            }),
+        ).toEqual({ superseded: 1 });
+        const remaining = await store.readDeferredSdkSessionHandoffRecords({ sessionId: 'session-a' });
+        expect(remaining.map((r) => r['handoffId']).sort()).toEqual(['b', 'c', 'd']);
+    });
+    it('percorre páginas, desempata por inserção e preserva intenções posteriores', async () => {
+        const db = new Database(':memory:');
+        databases.push(db);
+        const store = new SqliteModelGatewayCatalogStore({ db: adaptBetterSqliteDatabase(db) });
+        const rows = Array.from({ length: 55 }, (_, i) => {
+            const row = deferredHandoff();
+            row.handoffId = row.operation.operationId = 'op-' + i;
+            row.operation.idempotencyKey = 'key-' + i;
+            row.operation.promotionAuthorization.authorized = i < 2;
+            return row;
+        });
+        await store.writeSdkSessionHandoffRecords(rows);
+        const result = await promoteModelGatewayDeferredRouteSwitchAtTurnBoundary({
+            store,
+            sessionId: 'session-a',
+            now: Date.parse('2026-06-16T12:01:00Z'),
+            limit: 10,
+            switchRoute: async (_route, _runtime, options) => {
+                expect(options.idempotencyKey).toBe('key-1');
+                return { operationId: 'op-1', sessionId: 'session-a', state: 'committed' };
+            },
+        });
+        expect(result).toMatchObject({ promoted: 1, scanned: 55, superseded: 1 });
+        const remaining = await store.readDeferredSdkSessionHandoffRecords({ sessionId: 'session-a', limit: 100 });
+        expect(remaining).toHaveLength(54);
+        expect(remaining.at(-1)?.['handoffId']).toBe('op-1');
+    });
     it('consulta operação diferida por sessão e materializa ledger relacional de transições', async () => {
         const db = new Database(':memory:');
         databases.push(db);

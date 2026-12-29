@@ -256,10 +256,10 @@ export function explainGatewayRouteDecision(route) {
             : [],
     );
     const counts = reasonCounts(reasons);
-    const topRejectedReasons = Object.entries(counts)
+    const rankedReasons = Object.entries(counts)
         .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
-        .slice(0, 8)
         .map(([reason]) => reason);
+    const topRejectedReasons = rankedReasons.slice(0, 8);
     const selectedId = selected ? candidateId(selected) : null;
     const allCandidates = [...candidates, ...rejected];
     return {
@@ -274,7 +274,7 @@ export function explainGatewayRouteDecision(route) {
         candidateSummaries: candidates.map(candidateSummary),
         rejectedSummaries: rejected.map(candidateSummary),
         decisionLayers: decisionLayers(allCandidates),
-        nextActions: nextActions(topRejectedReasons),
+        nextActions: nextActions(rankedReasons),
         summary: selectedId ? `selected:${selectedId}` : `unselected:${topRejectedReasons[0] ?? 'no_candidate'}`,
     };
 }

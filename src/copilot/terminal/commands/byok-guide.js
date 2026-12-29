@@ -12,7 +12,7 @@ import { terminalThemeRow } from '../state/theme/index.js';
 export function terminalByokGuide(example) {
     const choice = example ?? '<perfil>';
     return [
-        'Copilot é o padrão. Estes comandos funcionam sem resposta do modelo.',
+        'A task retoma o último modelo. Sessões novas começam em Copilot Auto. Estes comandos funcionam sem resposta do modelo.',
         '/byok copilot   Voltar ao Copilot na mesma sessão. Use /model auto ou /model <id> no Copilot.',
         '/byok list   Ver perfis, modelos, custo indicado e saúde.',
         '/byok plan [perfil]   Inspecionar a ordem e as alternativas locais sem chamar APIs.',

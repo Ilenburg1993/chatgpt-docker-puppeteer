@@ -42,8 +42,8 @@
 /**
  * @template {{ sessionId: string }} TSession
  * @typedef {{
- *     reattach: (route: Record<string, unknown>) => Promise<TSession>;
- *     verify: (session: TSession, route: Record<string, unknown>) => Promise<boolean>;
+ *     reattach: (route: Record<string, unknown>, signal: AbortSignal) => Promise<TSession>;
+ *     verify: (session: TSession, route: Record<string, unknown>, signal: AbortSignal) => Promise<boolean>;
  *     commit: (session: TSession, route: Record<string, unknown>) => Promise<void>;
  * }} ModelGatewaySessionRoutePort
  */

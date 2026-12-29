@@ -31,6 +31,17 @@ function operation(overrides = {}) {
 }
 
 describe('classifyModelGatewayDeferredRouteOperation', () => {
+    it.each([undefined, 'inválida'])('recusa intenção sem prazo comprovável (%s)', (expiresAt) => {
+        const input = operation({
+            createdAt: null,
+            promotionAuthorization: { ...operation().promotionAuthorization, expiresAt },
+        });
+        expect(classifyModelGatewayDeferredRouteOperation(input)).toMatchObject({
+            classification: 'invalid',
+            promotable: false,
+        });
+    });
+
     it('autoriza promoção apenas para a mesma sessão dentro da janela persistida', () => {
         expect(
             classifyModelGatewayDeferredRouteOperation(operation(), {

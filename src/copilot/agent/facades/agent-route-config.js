@@ -184,7 +184,7 @@ function ingressRegistryEntryMatchesRoute(entry, route) {
  *     idempotencyKey?: string;
  *     timeoutMs?: number;
  *     source?: string;
- *     reattach: (route: Record<string, unknown>) => Promise<import('#copilot/sdk/types').CopilotSession>;
+ *     reattach: (route: Record<string, unknown>, signal: AbortSignal) => Promise<import('#copilot/sdk/types').CopilotSession>;
  *     allowActiveDialogLoopReattach?: boolean;
  *     forceApplyDeferred?: boolean;
  * }} options
@@ -326,16 +326,19 @@ export async function switchAgentRouteTransactional(ctx, targetRoute, options) {
                   },
               }
             : {}),
-        reattach: async (route) => {
+        reattach: async (route, signal) => {
+            signal.throwIfAborted();
             const routeState = persistentRoute(route);
             const persistedRoute = await persistAgentRuntimeStatePartial(
                 { modelGatewayActiveRoute: routeState },
                 { label: 'runtime.model-gateway.route.prepare' },
             );
             if (!persistedRoute.ok) throw persistedRoute.error;
-            return options.reattach(route);
+            signal.throwIfAborted();
+            return options.reattach(route, signal);
         },
-        verify: async (candidate, route) => {
+        verify: async (candidate, route, signal) => {
+            signal.throwIfAborted();
             const live = /** @type {import('#copilot/sdk/types').CopilotSession} */ (candidate);
             const providerId = String(route['providerId'] ?? '');
             const providerModel = String(route['providerModel'] ?? route['selectorSyntax'] ?? '');
@@ -360,16 +363,17 @@ export async function switchAgentRouteTransactional(ctx, targetRoute, options) {
         },
         commit: async (candidate, route) => {
             const live = /** @type {import('#copilot/sdk/types').CopilotSession} */ (candidate);
-            ctx.setSession(live);
-            ctx.setModel(String(route['providerModel'] ?? route['selectorSyntax'] ?? ctx.getModelSnapshot()));
+            const model = String(route['providerModel'] ?? route['selectorSyntax'] ?? ctx.getModelSnapshot());
             const committed = await persistAgentRuntimeStatePartial(
                 {
-                    model: ctx.getModelSnapshot(),
+                    model,
                     modelGatewayActiveRoute: persistentRoute(route),
                 },
                 { label: 'runtime.model-gateway.route.commit' },
             );
             if (!committed.ok) throw committed.error;
+            ctx.setSession(live);
+            ctx.setModel(model);
         },
     });
     const operationRecord = record(operation);

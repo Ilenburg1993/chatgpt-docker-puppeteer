@@ -1,4 +1,5 @@
 // @ts-check
+import { canonicalGatewayProviderId } from '../providers/endpoints/index.js';
 import { freeSelectionOnly, routeIsFree } from '../routing/cost.js';
 import { accountAdmission, accountCooldown } from '../probes/admission.js';
 /**
@@ -125,7 +126,11 @@ function latestCatalogRefreshRun(importRuns) {
 function resolveRequestedProjectionKeys(projections, modelIds, providerId) {
     const requested = new Set(modelIds.map((item) => item.toLowerCase()));
     return projections
-        .filter((projection) => !providerId || optionalString(projection['providerId']) === providerId)
+        .filter(
+            (projection) =>
+                !providerId ||
+                canonicalGatewayProviderId(projection['providerId']) === canonicalGatewayProviderId(providerId),
+        )
         .filter((projection) => {
             if (requested.size === 0) return true;
             const identities = [
@@ -684,9 +689,7 @@ export class ModelGatewayReadControlPlane {
         const selectedProjections = snapshot.projections.filter((p) => {
             if (
                 input.providerId &&
-                p['providerId'] !== input.providerId &&
-                !requested.has(String(p['id'])) &&
-                !requested.has(String(p['providerId']) + ':' + String(p['providerModel']))
+                canonicalGatewayProviderId(p['providerId']) !== canonicalGatewayProviderId(input.providerId)
             )
                 return false;
             const key = String(p['providerId']) + ':' + String(p['providerModel']);
@@ -840,7 +843,7 @@ export class ModelGatewayReadControlPlane {
     }
 
     /**
-     * @param {{ modelIds: string[]; taskProfile: string; maxResults: number }} input
+     * @param {{ modelIds: string[]; providerId?: string | null; taskProfile: string; maxResults: number }} input
      */
     async evaluateModels(input) {
         const snapshot = await this.#readRoutingSnapshot();
@@ -852,6 +855,11 @@ export class ModelGatewayReadControlPlane {
             routeOptions: snapshot.routeOptions,
             includeProjectionOnly: true,
         }).filter((candidate) => {
+            if (
+                input.providerId &&
+                canonicalGatewayProviderId(candidate['providerId']) !== canonicalGatewayProviderId(input.providerId)
+            )
+                return false;
             const identities = [
                 candidate['id'],
                 candidate['canonicalModelId'],
@@ -888,7 +896,7 @@ export class ModelGatewayReadControlPlane {
                     eligibilityDecisions: snapshot.modelEligibilityDecisions,
                 }),
             )
-            .sort((left, right) => right.score - left.score)
+            .sort((left, right) => Number(right.include) - Number(left.include) || right.score - left.score)
             .slice(0, input.maxResults)
             .map((item) => ({
                 id: item.model['id'],
@@ -926,10 +934,11 @@ export class ModelGatewayReadControlPlane {
         const unresolvedModelIds = input.modelIds.filter(
             (modelId) => ![...resolvedIds].some((resolved) => resolved.toLowerCase() === modelId.toLowerCase()),
         );
+        const includedCount = evaluated.filter((item) => item.included).length;
         return createModelGatewayControlPlaneResult({
             operation: 'model.evaluate',
-            ok: evaluated.length > 0,
-            status: evaluated.length > 0 ? 'completed' : 'not_found',
+            ok: includedCount > 0,
+            status: includedCount ? 'completed' : evaluated.length ? 'evaluated_but_rejected' : 'not_found',
             data: {
                 snapshotId: snapshot.snapshotId,
                 snapshotGeneratedAt: snapshot.generatedAt,
@@ -937,10 +946,15 @@ export class ModelGatewayReadControlPlane {
                 requestedModelIds: input.modelIds,
                 unresolvedModelIds,
                 resultCount: evaluated.length,
+                includedCount,
                 results: evaluated,
             },
             warnings: unresolvedModelIds.map((modelId) => `model_not_found:${modelId}`),
-            nextActions: evaluated.length > 0 ? ['review_route_plan'] : ['search_catalog'],
+            nextActions: includedCount
+                ? ['review_route_plan']
+                : evaluated.length
+                  ? ['review_route_rejections']
+                  : ['search_catalog'],
         });
     }
 
@@ -1056,7 +1070,12 @@ export class ModelGatewayReadControlPlane {
                 input.allowedProbeKinds[0] === 'streaming',
             limit: input.recommendationLimit,
         })
-            .filter((recommendation) => !input.providerId || recommendation.providerId === input.providerId)
+            .filter(
+                (recommendation) =>
+                    !input.providerId ||
+                    canonicalGatewayProviderId(recommendation.providerId) ===
+                        canonicalGatewayProviderId(input.providerId),
+            )
             .map((recommendation) =>
                 requestedRouteProfile ? { ...recommendation, routeProfile: requestedRouteProfile } : recommendation,
             );
@@ -1165,11 +1184,14 @@ export class ModelGatewayReadControlPlane {
      */
     async inspectOperation(input) {
         const readLimit = Math.min(Math.max(input.limit * 5, input.limit), 100);
-        const [routeDecisions, handoffs, confirmations, runtimeProbeRun] = await Promise.all([
+        const [routeDecisions, handoffs, confirmations, runtimeProbeRun, exactHandoff] = await Promise.all([
             this.#sqliteStore.readRouteDecisionEvents({ limit: readLimit }),
             this.#sqliteStore.readSdkSessionHandoffRecords({ limit: readLimit }),
             this.#sqliteStore.readSdkSessionConfirmationRecords({ limit: readLimit }),
             input.operationId ? this.#sqliteStore.readRuntimeProbeRunRecord(input.operationId) : Promise.resolve(null),
+            input.operationId
+                ? this.#sqliteStore.readSdkSessionHandoffRecord(input.operationId)
+                : Promise.resolve(null),
         ]);
         /**
          * @param {Record<string, unknown>[]} rows
@@ -1180,7 +1202,7 @@ export class ModelGatewayReadControlPlane {
                 .filter(isRecord)
                 .filter((row) => !input.operationId || hasOperationId(row, input.operationId))
                 .slice(0, input.limit);
-        const matchedHandoffs = filter(handoffs);
+        const matchedHandoffs = exactHandoff ? [exactHandoff] : filter(handoffs);
         const deferredOperations = matchedHandoffs.flatMap((handoff) => {
             const operation = isRecord(handoff['operation']) ? handoff['operation'] : null;
             if (!operation || operation['state'] !== 'deferred_until_turn_boundary') return [];

@@ -159,6 +159,17 @@ describe('lib/session › resumeOrCreate', () => {
         assert.strictEqual(result.sessionId, 'existing-001');
     });
 
+    it('não substitui uma sessão por falha de configuração ou autenticação', async () => {
+        const { resumeOrCreate, isSdkSessionMissing } = await import('#copilot/sdk/session');
+        const client = makeMockClient();
+        client.resumeSession = async () => {
+            throw new Error('invalid session configuration');
+        };
+        await assert.rejects(resumeOrCreate(client, 'existing-001'), /invalid session configuration/u);
+        assert.equal(isSdkSessionMissing({ status: 404, message: 'model not found' }), false);
+        assert.equal(isSdkSessionMissing({ status: 403, message: 'session not found' }), false);
+        assert.equal(isSdkSessionMissing({ code: 'SESSION_NOT_FOUND' }), true);
+    });
     it('cria sessao nova quando resume falha (fallback)', async () => {
         const { resumeOrCreate } = await import('#copilot/sdk/session');
         const client = makeMockClient({ sessionId: 'fallback-new', shouldFailResume: true });

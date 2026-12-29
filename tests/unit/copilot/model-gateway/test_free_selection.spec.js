@@ -10,9 +10,75 @@ import { readModelGatewayByokProfileSummaries } from '../../../../src/copilot/mo
 import { planCostBoundedCatalogProbes } from '../../../../src/copilot/model-gateway/probes/planner.js';
 import { scoreGatewayModelCandidate } from '../../../../src/copilot/model-gateway/routing/policy-engine.js';
 import { buildWorkflowProbeCandidateChain } from '../../../../src/copilot/tools/model-gateway/workflow-planning.js';
+import { recommendCatalogDiffProbes } from '../../../../src/copilot/model-gateway/probes/recommendations.js';
+import { listProviderWireProbeMatrix } from '../../../../src/copilot/model-gateway/probes/matrix.js';
+import { MODEL_GATEWAY_CATALOG_SCHEMA_VERSION } from '../../../../src/copilot/model-gateway/catalog/contracts.js';
+import { searchModelGatewayCatalogEntries } from '../../../../src/copilot/model-gateway/catalog/search.js';
 const zero = { inputUsdPerMillion: 0, outputUsdPerMillion: 0 };
 const route = { providerId: 'kilo', providerModel: 'kilo-auto/free' };
 describe('seleção gratuita antes de sondas', () => {
+    it('reconhece os aliases no catálogo e no cooldown sem vazar para outros provedores', () => {
+        const snapshot = {
+            schemaVersion: MODEL_GATEWAY_CATALOG_SCHEMA_VERSION,
+            projections: [route, { ...route, providerId: 'other' }],
+        };
+        for (const providerId of ['kilo', 'kilo-code', 'kilo-gateway']) {
+            expect(
+                searchModelGatewayCatalogEntries(snapshot, { providerId, query: 'free' }).map((x) => x.providerId),
+            ).toEqual(['kilo']);
+            expect(
+                accountCooldown(
+                    [
+                        {
+                            providerId: 'kilo',
+                            probes: {
+                                chat: {
+                                    lastAt: 10,
+                                    accountProfile: 'demo',
+                                    providerAttempted: true,
+                                    lastFailureStatusCode: 401,
+                                },
+                            },
+                        },
+                    ],
+                    providerId,
+                    'demo',
+                    11,
+                ),
+            ).toBe('account_auth_cooldown');
+        }
+    });
+    it('não recomenda conversa para embeddings e respeita negativas explícitas', () => {
+        const capabilities = { tools: false, streaming: false, vision: true };
+        const projection = { ...route, capabilities, supportedParameters: ['tools', 'stream'] };
+        const diff = { added: ['kilo:kilo-auto/free:default'] };
+        expect(
+            recommendCatalogDiffProbes({ diff, projections: [{ ...projection, runtimeKind: 'openai_embeddings' }] }),
+        ).toEqual([]);
+        expect(recommendCatalogDiffProbes({ diff, projections: [projection] })[0]?.probeKinds).toEqual([
+            'chat',
+            'vision',
+        ]);
+        const kinds = listProviderWireProbeMatrix({
+            traits: [{ providerId: 'kilo', runtimeKinds: ['chat_completions'], capabilities }],
+        })[0]?.probeKinds;
+        expect(kinds).toContain('vision');
+        expect(kinds).not.toContain('agent');
+        expect(kinds).not.toContain('streaming');
+    });
+    it('deduplica kinds sem deslocar o comando depois de uma lacuna', () => {
+        const plan = planCostBoundedCatalogProbes({
+            projections: [route],
+            recommendations: [
+                {
+                    ...route,
+                    probeKinds: ['chat', null, 'chat', 'agent'],
+                    commands: ['first', 'unused', 'duplicate', 'last'],
+                },
+            ],
+        });
+        expect(plan.selected.map((x) => x.command)).toEqual(['first', 'last']);
+    });
     it('não usa a chave nem o nome do perfil como prova', () => {
         for (const apiKeyConfigured of [true, false]) {
             const candidate = { providerId: 'example', providerModel: 'm', profile: 'provider-free', apiKeyConfigured };

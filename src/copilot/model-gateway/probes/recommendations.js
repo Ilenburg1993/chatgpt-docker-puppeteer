@@ -126,17 +126,29 @@ function inferProbeSurface(projection) {
     const supportedParameters = stringList(projection['supportedParameters']);
     const contextTokens = finiteNumber(limits['contextWindowTokens']) ?? 0;
     const outputTokens = finiteNumber(limits['maxOutputTokens']) ?? 0;
-    const streaming = truthy(capabilities['streaming']) || supportedParameters.includes('stream');
+    const outputs = stringList(modalities['output']);
+    const endpoint = String(projection['runtimeKind'] ?? projection['modelType'] ?? '').toLowerCase();
+    const chat =
+        capabilities['chat'] !== false &&
+        (!outputs.length || outputs.includes('text')) &&
+        !/(?:embedding|rerank|image_generation|text_to_image|audio_transcription|tts|text_to_speech)/u.test(endpoint);
+    const streaming =
+        capabilities['streaming'] !== false &&
+        (truthy(capabilities['streaming']) || supportedParameters.includes('stream'));
     const json =
         truthy(capabilities['jsonMode']) ||
         truthy(capabilities['structuredOutputs']) ||
         supportedParameters.includes('response_format');
     const agent =
-        truthy(capabilities['tools']) ||
-        truthy(capabilities['toolChoice']) ||
-        truthy(capabilities['forcedToolChoice']) ||
-        truthy(capabilities['parallelToolCalls']);
-    const vision = truthy(capabilities['vision']) || inputModalities.includes('image');
+        capabilities['tools'] !== false &&
+        (supportedParameters.includes('tools') ||
+            truthy(capabilities['tools']) ||
+            truthy(capabilities['toolChoice']) ||
+            truthy(capabilities['forcedToolChoice']) ||
+            truthy(capabilities['parallelToolCalls']));
+    const vision =
+        capabilities['vision'] !== false &&
+        (truthy(capabilities['vision']) || inputModalities.includes('image') || modalities['image_input'] === true);
     const reasoning = truthy(capabilities['reasoningEffort']);
     const highValue =
         agent ||
@@ -147,7 +159,7 @@ function inferProbeSurface(projection) {
         contextTokens >= HIGH_VALUE_CONTEXT_TOKENS ||
         outputTokens >= HIGH_VALUE_OUTPUT_TOKENS;
     return {
-        chat: true,
+        chat,
         streaming,
         json,
         agent,
@@ -217,7 +229,8 @@ export function recommendCatalogDiffProbes(input) {
         const key = optionalString(item.key);
         if (key) changedByKey.set(key, stringList(item.changedKinds));
     }
-    const candidateKeys = [...new Set([...stringList(input.diff.added), ...changedByKey.keys()])];
+    const addedKeys = new Set(stringList(input.diff.added));
+    const candidateKeys = [...new Set([...addedKeys, ...changedByKey.keys()])];
     /** @type {{
     key: string;
     providerId: string | null;
@@ -237,7 +250,7 @@ export function recommendCatalogDiffProbes(input) {
         const status = eligibilityStatus(eligibilityDecision);
         if (!canRecommendProbeForEligibility(status, eligibilityDecision, eligibilityOptions)) continue;
         const changedKinds = changedByKey.get(key) ?? [];
-        const isAdded = stringList(input.diff.added).includes(key);
+        const isAdded = addedKeys.has(key);
         const relevantChange =
             isAdded ||
             changedKinds.includes('capabilities_changed') ||
@@ -245,6 +258,7 @@ export function recommendCatalogDiffProbes(input) {
             changedKinds.includes('modalities_changed');
         if (!relevantChange) continue;
         const surface = inferProbeSurface(projection);
+        if (!surface.chat) continue;
         if (!surface.highValue && !changedKinds.includes('capabilities_changed')) continue;
         const probeKinds = [
             'chat',

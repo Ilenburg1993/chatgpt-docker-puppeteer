@@ -63,7 +63,7 @@ function optionalString(value) {
 /**
  * Promotes at most the newest deferred route intent for one exact SDK session.
  *
- * Older deferred intents are superseded before classification. This prevents a committed newer route from being
+ * Only intents older than the newest eligible operation are superseded after classification. This prevents a committed newer route from being
  * followed by an old deferred operation on the next turn, which would otherwise revert the provider unexpectedly.
  *
  * @param {DeferredRoutePromotionInput} input
@@ -88,7 +88,7 @@ export async function promoteModelGatewayDeferredRouteSwitchAtTurnBoundary(input
         Math.floor(input.maxAgeMs ?? MODEL_GATEWAY_DEFERRED_ROUTE_PROMOTION_DEFAULT_MAX_AGE_MS),
     );
     const limit = Math.max(1, Math.min(Math.floor(input.limit ?? DEFAULT_LIMIT), 500));
-    const handoffs = await store.readDeferredSdkSessionHandoffRecords({
+    let handoffs = await store.readDeferredSdkSessionHandoffRecords({
         sessionId,
         limit,
         now,
@@ -98,64 +98,119 @@ export async function promoteModelGatewayDeferredRouteSwitchAtTurnBoundary(input
         return { sessionId, scanned: 0, promoted: 0, superseded: 0, skipped: 0, errors: 0, records: [] };
     }
 
-    const newestHandoff = handoffs[0];
-    const newestOperation = isRecord(newestHandoff?.['operation']) ? newestHandoff['operation'] : null;
-    const newestOperationId =
-        optionalString(newestOperation?.['operationId']) ?? optionalString(newestHandoff?.['handoffId']);
-    let superseded = 0;
-    if (newestOperationId && handoffs.length > 1) {
-        const result = await store.supersedeDeferredSdkSessionHandoffRecords({
+    /**
+     * Escolhe a intenção mais nova que ainda é promotável; intenções mais novas inválidas/expiradas não
+     * podem descartar uma intenção antiga legítima.
+     *
+     * @type {{
+     *     operationId: string;
+     *     route: Record<string, unknown>;
+     *     idempotencyKey: string;
+     * } | null}
+     */
+    let selected = null;
+    /** @type {{ operationId: string | null; classification: Pick<ReturnType<typeof classifyModelGatewayDeferredRouteOperation>, 'classification' | 'reason' | 'promotionPolicy' | 'expiresAt' | 'nextActions'> } | null} */
+    let rejectedNewest = null;
+    let scanned = 0;
+    const cursors = new Set();
+    while (handoffs.length) {
+        scanned += handoffs.length;
+        for (const handoff of handoffs) {
+            const operation = isRecord(handoff?.['operation']) ? handoff['operation'] : null;
+            const handoffId = optionalString(operation?.['operationId']) ?? optionalString(handoff?.['handoffId']);
+            const recordId = optionalString(handoff?.['handoffId']);
+            if (!operation || (recordId && recordId !== handoffId)) {
+                rejectedNewest ??= {
+                    operationId: handoffId,
+                    classification: {
+                        classification: 'invalid',
+                        reason: operation ? 'operation_identity_mismatch' : 'operation_payload_missing',
+                        promotionPolicy: 'manual_review',
+                        expiresAt: null,
+                        nextActions: ['inspect_operation_status'],
+                    },
+                };
+                continue;
+            }
+            const classification = classifyModelGatewayDeferredRouteOperation(operation, {
+                now,
+                maxAgeMs,
+                expectedSessionId: sessionId,
+            });
+            const operationId = classification.operationId ?? handoffId;
+            if (classification.promotable && operationId && classification.route && classification.idempotencyKey) {
+                selected = {
+                    operationId,
+                    route: classification.route,
+                    idempotencyKey: classification.idempotencyKey,
+                };
+                break;
+            }
+            rejectedNewest ??= { operationId, classification };
+        }
+
+        if (selected || handoffs.length < limit) break;
+        const beforeHandoffId = optionalString(handoffs.at(-1)?.['handoffId']);
+        if (!beforeHandoffId || cursors.has(beforeHandoffId)) break;
+        cursors.add(beforeHandoffId);
+        handoffs = await store.readDeferredSdkSessionHandoffRecords({
             sessionId,
-            exceptHandoffId: newestOperationId,
-            supersededBy: newestOperationId,
-            observedAt: now,
+            limit,
+            now,
+            includeExpired: true,
+            beforeHandoffId,
         });
-        superseded = result.superseded;
     }
 
-    if (!newestOperation) {
+    if (!selected) {
+        const rejected = rejectedNewest;
+        if (!rejected) {
+            return {
+                sessionId,
+                scanned,
+                promoted: 0,
+                superseded: 0,
+                skipped: 1,
+                errors: 0,
+                records: [{ operationId: null, promoted: false, skippedReason: 'operation_payload_missing' }],
+            };
+        }
         return {
             sessionId,
-            scanned: handoffs.length,
+            scanned,
             promoted: 0,
-            superseded,
-            skipped: 1,
-            errors: 0,
-            records: [{ operationId: newestOperationId, promoted: false, skippedReason: 'operation_payload_missing' }],
-        };
-    }
-
-    const classification = classifyModelGatewayDeferredRouteOperation(newestOperation, {
-        now,
-        maxAgeMs,
-        expectedSessionId: sessionId,
-    });
-    const operationId = classification.operationId ?? newestOperationId;
-    if (!classification.promotable || !operationId || !classification.route || !classification.idempotencyKey) {
-        return {
-            sessionId,
-            scanned: handoffs.length,
-            promoted: 0,
-            superseded,
+            superseded: 0,
             skipped: 1,
             errors: 0,
             records: [
                 {
-                    operationId,
+                    operationId: rejected.operationId,
                     promoted: false,
-                    classification: classification.classification,
-                    skippedReason: classification.reason,
-                    promotionPolicy: classification.promotionPolicy,
-                    expiresAt: classification.expiresAt,
-                    nextActions: classification.nextActions,
+                    classification: rejected.classification.classification,
+                    skippedReason: rejected.classification.reason,
+                    promotionPolicy: rejected.classification.promotionPolicy,
+                    expiresAt: rejected.classification.expiresAt,
+                    nextActions: rejected.classification.nextActions,
                 },
             ],
         };
     }
+
+    const { operationId, route, idempotencyKey } = selected;
+    let superseded = 0;
+    if (scanned > 1 || limit === 1) {
+        const result = await store.supersedeDeferredSdkSessionHandoffRecords({
+            sessionId,
+            exceptHandoffId: operationId,
+            supersededBy: operationId,
+            observedAt: now,
+        });
+        superseded = result.superseded;
+    }
     if (inFlightOperationIds.has(operationId)) {
         return {
             sessionId,
-            scanned: handoffs.length,
+            scanned,
             promoted: 0,
             superseded,
             skipped: 1,
@@ -166,18 +221,20 @@ export async function promoteModelGatewayDeferredRouteSwitchAtTurnBoundary(input
 
     inFlightOperationIds.add(operationId);
     try {
-        const projection = await input.switchRoute(classification.route, optionalString(input.runtimeId), {
-            idempotencyKey: classification.idempotencyKey,
+        const projection = await input.switchRoute(route, optionalString(input.runtimeId), {
+            idempotencyKey,
             source,
             allowActiveDialogLoopReattach: true,
             forceApplyDeferred: true,
         });
         const operation = isRecord(projection['operation']) ? projection['operation'] : projection;
-        const committed = operation['state'] === 'committed';
+        const identityMatches = operation['sessionId'] === sessionId && operation['operationId'] === operationId;
+        const uncertain = operation['reconciliationRequired'] === true || projection['reconciliationRequired'] === true;
+        const committed = identityMatches && !uncertain && operation['state'] === 'committed';
         if (!committed) {
             return {
                 sessionId,
-                scanned: handoffs.length,
+                scanned,
                 promoted: 0,
                 superseded,
                 skipped: 0,
@@ -187,14 +244,18 @@ export async function promoteModelGatewayDeferredRouteSwitchAtTurnBoundary(input
                         operationId,
                         promoted: false,
                         state: optionalString(operation['state']) ?? 'unknown',
-                        error: optionalString(operation['error']) ?? 'route_switch_not_committed',
+                        error: !identityMatches
+                            ? 'route_switch_identity_mismatch'
+                            : uncertain
+                              ? 'route_switch_reconciliation_required'
+                              : (optionalString(operation['error']) ?? 'route_switch_not_committed'),
                     },
                 ],
             };
         }
         return {
             sessionId,
-            scanned: handoffs.length,
+            scanned,
             promoted: 1,
             superseded,
             skipped: 0,
@@ -211,7 +272,7 @@ export async function promoteModelGatewayDeferredRouteSwitchAtTurnBoundary(input
     } catch (error) {
         return {
             sessionId,
-            scanned: handoffs.length,
+            scanned,
             promoted: 0,
             superseded,
             skipped: 0,

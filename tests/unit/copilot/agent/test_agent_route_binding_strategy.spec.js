@@ -139,10 +139,36 @@ describe('agent route binding strategy authority', () => {
         expect(String(input.targetRoute.sdkRouteKey)).toContain('session-stable:repo_agent:model-gateway');
     });
 
+    it('não prepara após abort nem publica modelo quando a persistência falha', async () => {
+        const { switchAgentRouteTransactional } =
+            await import('../../../../src/copilot/agent/facades/agent-route-config.js');
+        const ctx = createContext();
+        const reattach = vi.fn();
+        await switchAgentRouteTransactional(
+            /** @type {any} */ (ctx),
+            {
+                providerId: 'openrouter',
+                providerModel: 'openrouter/free',
+                baseUrl: 'https://openrouter.ai/api/v1',
+                wireApi: 'completions',
+            },
+            { reattach },
+        );
+        const input = mocks.executeRouteSwitch.mock.calls[0]?.[0];
+        await expect(input.reattach(input.targetRoute, AbortSignal.abort())).rejects.toMatchObject({
+            name: 'AbortError',
+        });
+        expect(reattach).not.toHaveBeenCalled();
+        expect(mocks.persistState).not.toHaveBeenCalled();
+        mocks.persistState.mockRejectedValueOnce(new Error('write failed'));
+        await expect(input.commit({ sessionId: 'session-stable' }, input.targetRoute)).rejects.toThrow(/write failed/u);
+        expect(ctx.setSession).not.toHaveBeenCalled();
+        expect(ctx.setModel).not.toHaveBeenCalled();
+    });
     it('verifica rota ingress pelo modelo visível ao SDK sem confundir com o modelo upstream', async () => {
         mocks.executeRouteSwitch.mockImplementationOnce(async (input) => {
-            const candidate = await input.reattach(input.targetRoute);
-            const verified = await input.verify(candidate, input.targetRoute);
+            const candidate = await input.reattach(input.targetRoute, new AbortController().signal);
+            const verified = await input.verify(candidate, input.targetRoute, new AbortController().signal);
             if (!verified) {
                 return {
                     schemaVersion: 'model-gateway.same-session-route-switch.v1',
@@ -339,7 +365,7 @@ describe('agent route binding strategy authority', () => {
         mocks.readState.mockReturnValueOnce({ modelGatewayActiveRoute: previousRoute });
         const previousEntry = registerIngressRoute(previousRoute, { expectedRevision: null });
         mocks.executeRouteSwitch.mockImplementationOnce(async (input) => {
-            const candidate = await input.reattach(input.targetRoute);
+            const candidate = await input.reattach(input.targetRoute, new AbortController().signal);
             await input.commit(candidate, input.targetRoute);
             return {
                 schemaVersion: 'model-gateway.same-session-route-switch.v1',
@@ -386,8 +412,8 @@ describe('agent route binding strategy authority', () => {
 
     it('remove target ingress órfão quando a troca faz rollback para direct', async () => {
         mocks.executeRouteSwitch.mockImplementationOnce(async (input) => {
-            await input.reattach(input.targetRoute);
-            const previous = await input.reattach(input.previousRoute);
+            await input.reattach(input.targetRoute, new AbortController().signal);
+            const previous = await input.reattach(input.previousRoute, new AbortController().signal);
             await input.commit(previous, input.previousRoute);
             return {
                 schemaVersion: 'model-gateway.same-session-route-switch.v1',
@@ -452,8 +478,8 @@ describe('agent route binding strategy authority', () => {
         mocks.readState.mockReturnValueOnce({ modelGatewayActiveRoute: previousRoute });
         registerIngressRoute(previousRoute, { expectedRevision: null });
         mocks.executeRouteSwitch.mockImplementationOnce(async (input) => {
-            await input.reattach(input.targetRoute);
-            const previous = await input.reattach(input.previousRoute);
+            await input.reattach(input.targetRoute, new AbortController().signal);
+            const previous = await input.reattach(input.previousRoute, new AbortController().signal);
             await input.commit(previous, input.previousRoute);
             return {
                 schemaVersion: 'model-gateway.same-session-route-switch.v1',

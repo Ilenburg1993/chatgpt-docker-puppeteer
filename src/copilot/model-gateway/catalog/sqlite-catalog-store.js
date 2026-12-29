@@ -2908,6 +2908,24 @@ export class SqliteModelGatewayCatalogStore {
                       ? deferDetails['promotionAuthorization']
                       : {};
                 const sessionId = optionalString(handoff['sessionId']) ?? optionalString(operation['sessionId']);
+                // Claim and insert share a transaction. Never steal ownership on a wall-clock timeout.
+                if (
+                    operation['state'] === 'planned' &&
+                    operation['schemaVersion'] === 'model-gateway.same-session-route-switch.v1'
+                ) {
+                    const busy = this.#db
+                        .prepare(
+                            `SELECT handoff_id FROM copilot_model_gateway_sdk_session_handoffs
+                        WHERE operation_kind = 'model-gateway.same-session-route-switch.v1'
+                          AND (session_id = ? OR handoff_id = ?)
+                          AND (status IN ('planned','reattach_requested','reattached','verified','outcome_unknown','recovering')
+                            OR (status = 'failed' AND json_extract(payload_json,'$.operation.reconciliationRequired') = 1)
+                            OR (handoff_id = ? AND session_id = ? AND status IN ('committed','rolled_back','failed','superseded','cancelled')))
+                        LIMIT 1`,
+                        )
+                        .get(sessionId, handoffId, handoffId, sessionId);
+                    if (busy) throw new Error('SAME_SESSION_ROUTE_SWITCH_BUSY_OR_RECONCILIATION_REQUIRED');
+                }
                 insert.run(
                     handoffId,
                     optionalString(handoff['decisionId']),
@@ -2970,7 +2988,7 @@ export class SqliteModelGatewayCatalogStore {
     /**
      * Indexed lookup for deferred same-session route operations. Automatic callers should always provide sessionId.
      *
-     * @param {{ sessionId?: string | null; limit?: number; now?: number; includeExpired?: boolean }} [options]
+     * @param {{ sessionId?: string | null; limit?: number; now?: number; includeExpired?: boolean; beforeHandoffId?: string }} [options]
      * @returns {Promise<Record<string, unknown>[]>}
      */
     async readDeferredSdkSessionHandoffRecords(options = {}) {
@@ -2978,6 +2996,7 @@ export class SqliteModelGatewayCatalogStore {
         const sessionId = optionalString(options.sessionId);
         const now = optionalInteger(options.now) ?? Date.now();
         const includeExpired = options.includeExpired !== false;
+        const before = optionalString(options.beforeHandoffId);
         return this.#db
             .prepare(
                 `
@@ -2986,11 +3005,15 @@ export class SqliteModelGatewayCatalogStore {
                     WHERE status = 'deferred_until_turn_boundary'
                       AND (? IS NULL OR session_id = ?)
                       AND (? = 1 OR expires_at_ms IS NULL OR expires_at_ms > ?)
-                    ORDER BY requested_at_ms DESC
+                      AND (? IS NULL OR (requested_at_ms, rowid) < (
+                          SELECT requested_at_ms, rowid FROM copilot_model_gateway_sdk_session_handoffs
+                          WHERE handoff_id = ? AND (? IS NULL OR session_id = ?)
+                      ))
+                    ORDER BY requested_at_ms DESC, rowid DESC
                     LIMIT ?
                 `,
             )
-            .all(sessionId, sessionId, includeExpired ? 1 : 0, now, limit)
+            .all(sessionId, sessionId, includeExpired ? 1 : 0, now, before, before, sessionId, sessionId, limit)
             .map((row) => parsePayload(/** @type {{ payload_json: string }} */ (row).payload_json));
     }
 
@@ -3007,20 +3030,6 @@ export class SqliteModelGatewayCatalogStore {
         if (!sessionId || !exceptHandoffId || !supersededBy) return { superseded: 0 };
         const observedAt = optionalInteger(input.observedAt) ?? Date.now();
         const observedAtIso = new Date(observedAt).toISOString();
-        const rows = /** @type {{ handoff_id: string; payload_json: string }[]} */ (
-            this.#db
-                .prepare(
-                    `
-                        SELECT handoff_id, payload_json
-                        FROM copilot_model_gateway_sdk_session_handoffs
-                        WHERE session_id = ?
-                          AND status = 'deferred_until_turn_boundary'
-                          AND handoff_id <> ?
-                        ORDER BY requested_at_ms DESC
-                    `,
-                )
-                .all(sessionId, exceptHandoffId)
-        );
         const update = this.#db.prepare(`
             UPDATE copilot_model_gateway_sdk_session_handoffs
             SET status = 'superseded', payload_json = ?
@@ -3034,6 +3043,25 @@ export class SqliteModelGatewayCatalogStore {
         `);
         let superseded = 0;
         const tx = this.#db.transaction(() => {
+            // Read the cutoff and update its predecessors in the same SQLite snapshot.
+            const rows = /** @type {{ handoff_id: string; payload_json: string }[]} */ (
+                this.#db
+                    .prepare(
+                        `
+                        SELECT handoff_id, payload_json
+                        FROM copilot_model_gateway_sdk_session_handoffs
+                        WHERE session_id = ?
+                          AND status = 'deferred_until_turn_boundary'
+                          AND (requested_at_ms, rowid) < (
+                              SELECT requested_at_ms, rowid FROM copilot_model_gateway_sdk_session_handoffs
+                              WHERE handoff_id = ? AND status = 'deferred_until_turn_boundary'
+                                AND session_id = ?
+                          )
+                        ORDER BY requested_at_ms DESC, rowid DESC
+                    `,
+                    )
+                    .all(sessionId, exceptHandoffId, sessionId)
+            );
             for (const row of rows) {
                 const payload = parsePayload(row.payload_json);
                 const operation = isRecord(payload['operation']) ? payload['operation'] : {};

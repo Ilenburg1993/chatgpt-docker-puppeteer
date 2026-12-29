@@ -51,6 +51,12 @@ import { redactModelGatewayAuditedValue } from '../secrets/index.js';
 /** @typedef {import('../health/provider-failure.js').ByokProviderFailure} ByokProviderFailure */
 
 /**
+ * Kinds que exercitam chamada real de modelo e por isso também alimentam o slot de call health
+ * (`lastStatus`, `lastSuccessAt`), além do registro por-probe (`probes[kind]`).
+ */
+const CALL_SLOT_PROBE_KINDS = new Set(['chat', 'json', 'streaming', 'vision']);
+
+/**
  * Common result surface guaranteed by every executable Model Gateway BYOK probe. Capability-specific fields remain
  * extensible through the Record intersection and are intentionally consumed via Reflect by specialized renderers.
  *
@@ -194,9 +200,9 @@ async function recordProbeHealth(kind, probe, identityOverride = null) {
             message: message ?? `agent probe ${probe['status'] ?? 'unknown'}`,
             errorContext: errorContext ?? 'model_gateway_agent_probe',
         });
-    } else if (kind === 'chat' && probe['ok'] === true) {
+    } else if (CALL_SLOT_PROBE_KINDS.has(kind) && probe['ok'] === true) {
         recordByokProviderModelCallSuccess({ ...identity, successContext: 'model_gateway_probe' });
-    } else if (kind === 'chat' && providerAttempted) {
+    } else if (CALL_SLOT_PROBE_KINDS.has(kind) && providerAttempted) {
         recordByokProviderModelCallFailure({
             ...identity,
             message: message ?? `probe ${probe['status'] ?? 'unknown'}`,

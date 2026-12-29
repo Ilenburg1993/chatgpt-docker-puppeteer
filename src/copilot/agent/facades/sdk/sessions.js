@@ -7,6 +7,7 @@
  * @module copilot/agent/facades/sdk/sessions
  */
 
+export { isSdkSessionMissing } from '#copilot/sdk/session';
 import { toError } from '#copilot/infra/public/platform/error';
 import {
     createSession,

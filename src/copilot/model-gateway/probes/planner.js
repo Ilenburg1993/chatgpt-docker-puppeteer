@@ -130,11 +130,13 @@ export function planCostBoundedCatalogProbes(input) {
     for (const recommendation of Array.isArray(input.recommendations) ? input.recommendations.filter(isRecord) : []) {
         const key = optionalString(recommendation['key']) ?? recommendationKey(recommendation);
         const projection = projectionsByKey.get(key) ?? null;
-        const kinds = Array.isArray(recommendation['probeKinds'])
-            ? recommendation['probeKinds'].map(optionalString).filter((kind) => kind !== null)
-            : [];
+        const kinds = Array.isArray(recommendation['probeKinds']) ? recommendation['probeKinds'] : [];
         const commands = Array.isArray(recommendation['commands']) ? recommendation['commands'] : [];
-        for (const kind of kinds) {
+        const seen = new Set();
+        for (const [index, rawKind] of kinds.entries()) {
+            const kind = optionalString(rawKind);
+            if (!kind || seen.has(kind)) continue;
+            seen.add(kind);
             if (allowedKinds.size > 0 && !allowedKinds.has(kind)) {
                 skipped.push({ key, kind, reason: 'probe_kind_not_allowed' });
                 continue;
@@ -172,7 +174,7 @@ export function planCostBoundedCatalogProbes(input) {
             selected.push({
                 key,
                 kind,
-                command: optionalString(commands[kinds.indexOf(kind)]) ?? null,
+                command: optionalString(commands[index]) ?? null,
                 estimatedCostUsd,
                 reasons: Array.isArray(recommendation['reasons']) ? recommendation['reasons'].map(String) : [],
             });

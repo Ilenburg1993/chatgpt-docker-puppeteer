@@ -87,6 +87,7 @@ export {
     listAgentSdkSessionsByClient,
     listSdkSessions,
     readAgentConfiguredSessionFsState,
+    isSdkSessionMissing,
     resumeOrCreateAgentSdkSession,
     setForegroundSdkSessionId,
 } from './sdk/index.js';

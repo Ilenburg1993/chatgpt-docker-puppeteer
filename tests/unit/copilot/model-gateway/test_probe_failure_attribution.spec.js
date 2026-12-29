@@ -1,9 +1,13 @@
 // @ts-check
 
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { executeModelGatewayProbe } from '../../../../src/copilot/model-gateway/control-plane/probe-execution.js';
 import { classifyByokProviderFailure } from '../../../../src/copilot/model-gateway/health/provider-failure.js';
+import {
+    readByokProviderModelHealth,
+    resetByokProviderHealthForTests,
+} from '../../../../src/copilot/model-gateway/health/index.js';
 import {
     classifyConfiguredByokProbeFailureScope,
     didConfiguredByokProbeAttemptProvider,
@@ -11,11 +15,16 @@ import {
     runConfiguredByokChatProbe,
 } from '../../../../src/copilot/model-gateway/probes/index.js';
 import {
+    buildModelGatewayRuntimeSelectorProbeRun,
     executeModelGatewayRuntimeSelectorPlan,
     executeModelGatewayRuntimeSelectorPlanWithFallbacks,
     resolveModelGatewayRuntimeRetryDecision,
 } from '../../../../src/copilot/model-gateway/routing/runtime-selector.js';
-import { createProbeSessionRuntime, createReadyByokProbeFixture } from './helpers/probe-fixtures.js';
+import {
+    createProbeSessionRuntime,
+    createReadyByokProbeFixture,
+    createReplyProbeSessionRuntime,
+} from './helpers/probe-fixtures.js';
 
 const TEST_MODEL = 'unit/model';
 
@@ -23,6 +32,30 @@ const TEST_MODEL = 'unit/model';
 /** @typedef {NonNullable<NonNullable<Parameters<typeof executeModelGatewayProbe>[0]>['deps']>} ProbeExecutionDeps */
 /** @typedef {Parameters<typeof executeModelGatewayRuntimeSelectorPlan>[0]} RuntimeSelectorPlan */
 /** @typedef {RuntimeSelectorPlan['routes'][number]} RuntimeSelectorRoute */
+
+/** @returns {NonNullable<ProbeExecutionDeps['sqliteStore']>} */
+function createProbeStore() {
+    const records = new Map();
+    let sequence = 0;
+    return {
+        readRuntimeProbeRunRecord: async (runId) => records.get(runId) ?? null,
+        writeRuntimeProbeRun: async (input) => {
+            sequence += 1;
+            const runId = input.runId ?? `unit-probe-run-${sequence}`;
+            const results = input.results ?? [];
+            const successCount = results.filter((result) => result['ok'] === true).length;
+            const failureCount = results.length - successCount;
+            records.set(runId, { ...input, runId, results, successCount, failureCount });
+            return {
+                runId,
+                probeResults: results.length,
+                redactedCount: 0,
+                successCount,
+                failureCount,
+            };
+        },
+    };
+}
 
 function readyProbeFixture() {
     return createReadyByokProbeFixture({ model: TEST_MODEL, profile: 'repo_agent' });
@@ -101,6 +134,48 @@ describe('configured BYOK probe failure attribution', () => {
         expect(classifyConfiguredByokProbeFailureScope({ status: 'unavailable', ok: false })).toBe('preflight');
         expect(classifyConfiguredByokProbeFailureScope({ status: 'admission-blocked', ok: false })).toBe('preflight');
         expect(didConfiguredByokProbeAttemptProvider({ status: 'failed' })).toBe(true);
+    });
+
+    it.each(['planned', 'skipped', 'preflight', 'provider-unknown'])('não imputa %s ao provedor', (status) => {
+        expect(didConfiguredByokProbeAttemptProvider({ status })).toBe(false);
+    });
+    it('não confunde uma mensagem de erro que cita o canário com sucesso', async () => {
+        const result = await runConfiguredByokChatProbe({
+            deps: commonProbeDeps({
+                sessionRuntime: createReplyProbeSessionRuntime({ finalContent: 'Erro ao gerar BYOK_PROBE_OK' }),
+            }),
+        });
+        expect(result.status).toBe('canary-missing');
+    });
+
+    it('requires the default chat-probe canary but permits custom prompt output', async () => {
+        const defaultPromptResult = await runConfiguredByokChatProbe({
+            deps: commonProbeDeps({
+                sessionRuntime: createReplyProbeSessionRuntime({ finalContent: 'resposta sem o canario' }),
+            }),
+        });
+        expect(defaultPromptResult).toMatchObject({
+            ok: false,
+            status: 'canary-missing',
+            canaryExpected: true,
+            canaryObserved: false,
+        });
+        expect(defaultPromptResult.errors).toEqual(
+            expect.arrayContaining([expect.stringContaining('canário obrigatório')]),
+        );
+
+        const customPromptResult = await runConfiguredByokChatProbe({
+            prompt: 'Responda com uma frase curta.',
+            deps: commonProbeDeps({
+                sessionRuntime: createReplyProbeSessionRuntime({ finalContent: 'resposta customizada' }),
+            }),
+        });
+        expect(customPromptResult).toMatchObject({
+            ok: true,
+            status: 'ok',
+            canaryExpected: false,
+            canaryObserved: false,
+        });
     });
 
     it('does not classify an SDK/session bootstrap failure as a BYOK provider failure in chat probe', async () => {
@@ -309,7 +384,106 @@ describe('configured BYOK probe failure attribution', () => {
     });
 });
 
+describe('model-gateway probe health attribution', () => {
+    afterEach(() => resetByokProviderHealthForTests());
+
+    it('feeds json, streaming and vision probe outcomes into call health and per-kind health', async () => {
+        for (const kind of ['json', 'streaming', 'vision']) {
+            const providerModel = `unit/${kind}-health`;
+            const identity = { routeProfile: 'repo_agent', providerId: 'fixture', providerModel };
+            for (const ok of [true, false]) {
+                await executeModelGatewayProbe({
+                    kind,
+                    idempotencyKey: `health-${kind}-${ok}`,
+                    identity,
+                    deps: {
+                        sqliteStore: createProbeStore(),
+                        runProbe: async () => ({
+                            ok,
+                            status: ok ? 'ok' : 'failed',
+                            providerAttempted: true,
+                            elapsedMs: 1,
+                            model: providerModel,
+                            profile: 'repo_agent',
+                            preset: 'fixture',
+                            providerType: 'openai',
+                            deltaCount: 1,
+                            deltaChars: 4,
+                            finalChars: 4,
+                            observedFinalEvent: true,
+                            sessionId: 'unit-probe-session',
+                            errors: ok ? [] : ['synthetic provider failure'],
+                            warnings: [],
+                            providerFailure: null,
+                        }),
+                    },
+                });
+            }
+
+            const health = readByokProviderModelHealth(identity);
+            expect(health).toMatchObject({ lastStatus: 'failed', successCount: 1, failureCount: 1 });
+            expect(health?.probes?.[kind]).toMatchObject({
+                kind,
+                status: 'failed',
+                ok: false,
+                successCount: 1,
+                failureCount: 1,
+            });
+        }
+    });
+});
+
 describe('runtime selector substrate isolation', () => {
+    it('keeps the actual probe kind in runtime-selector result keys', async () => {
+        const jsonExecution = await executeModelGatewayRuntimeSelectorPlan(
+            selectorPlan([selectorRoute('repo_agent', 'fixture', 'json-model')]),
+            {
+                profileId: 'repo_agent',
+                recordHealth: false,
+                deps: {
+                    runChatProbe: async () => ({
+                        kind: 'json',
+                        ok: false,
+                        status: 'invalid-json',
+                        providerAttempted: true,
+                        errors: [],
+                    }),
+                },
+            },
+        );
+        const visionExecution = await executeModelGatewayRuntimeSelectorPlan(
+            selectorPlan([selectorRoute('repo_agent', 'fixture', 'vision-model')]),
+            {
+                profileId: 'repo_agent',
+                recordHealth: false,
+                deps: {
+                    runChatProbe: async () => ({
+                        probeKind: 'vision',
+                        ok: true,
+                        status: 'ok',
+                        providerAttempted: true,
+                        errors: [],
+                    }),
+                },
+            },
+        );
+        const results = [jsonExecution, visionExecution].flatMap(
+            (execution) =>
+                buildModelGatewayRuntimeSelectorProbeRun(execution, {
+                    observedAt: '2026-06-16T12:00:00.000Z',
+                }).results,
+        );
+
+        const project = () =>
+            buildModelGatewayRuntimeSelectorProbeRun(jsonExecution, { observedAt: 123 }).results[0]?.['resultKey'];
+        expect(project()).not.toBe(project());
+        expect(results.map((result) => result['probeKind'])).toEqual(['json', 'vision']);
+        expect(results.map((result) => result['resultKey'])).toEqual([
+            expect.stringContaining(':json'),
+            expect.stringContaining(':vision'),
+        ]);
+    });
+
     it('does not record provider health when the probe runner throws before returning provider-boundary evidence', async () => {
         const recordFailure = vi.fn();
         const flushHealth = vi.fn(async () => {});

@@ -2,7 +2,7 @@
 
 import { adaptBetterSqliteDatabase } from '#copilot/infra/public/testing/database/sqlite';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
     createModelGatewaySameSessionRouteSwitchOperationId,
@@ -21,6 +21,71 @@ function requireStoredOperation(stored) {
 }
 
 describe('model gateway same-session route switch', () => {
+    it.each(['reattach', 'verify'])('isola timeout tardio em %s e recupera apenas a rota anterior', async (phase) => {
+        const { default: Database } = await import('better-sqlite3');
+        const db = new Database(':memory:');
+        try {
+            const store = new SqliteModelGatewayCatalogStore({ db: adaptBetterSqliteDatabase(db) });
+            const pending = Promise.withResolvers();
+            const previousRoute = { providerId: 'a', providerModel: 'old' };
+            const targetRoute = { providerId: 'b', providerModel: 'new' };
+            const sessionId = 'same-session';
+            const commit = vi.fn(async () => {});
+            let aborted = false;
+            /** @param {AbortSignal} signal */
+            const delay = async (signal) => {
+                signal.addEventListener('abort', () => {
+                    aborted = true;
+                });
+                await pending.promise;
+            };
+            const input = {
+                sessionId,
+                previousRoute,
+                targetRoute,
+                store,
+                idempotencyKey: 'late-' + phase,
+                timeoutMs: 15,
+                commit,
+                /** @param {Record<string,unknown>} route @param {AbortSignal} signal */
+                reattach: async (route, signal) => {
+                    if (route === targetRoute && phase === 'reattach') await delay(signal);
+                    return { sessionId };
+                },
+                /** @param {{sessionId:string}} session @param {Record<string,unknown>} route @param {AbortSignal} signal */
+                verify: async (session, route, signal) => {
+                    if (route === targetRoute && phase === 'verify') await delay(signal);
+                    return session.sessionId === sessionId;
+                },
+            };
+            const initial = await executeModelGatewayRuntimeRouteSwitch(input);
+            expect(initial).toMatchObject({ state: 'outcome_unknown', reconciliationRequired: true, verified: false });
+            expect(aborted).toBe(true);
+            expect(await executeModelGatewayRuntimeRouteSwitch(input)).toMatchObject({
+                state: 'outcome_unknown',
+                replayed: true,
+            });
+            await expect(executeModelGatewayRuntimeRouteSwitch({ ...input, idempotencyKey: 'other' })).rejects.toThrow(
+                /BUSY_OR_RECONCILIATION/,
+            );
+            expect(commit).not.toHaveBeenCalled();
+            pending.resolve(undefined);
+            await vi.waitFor(async () => {
+                expect(
+                    requireStoredOperation(await store.readSdkSessionHandoffRecord(initial.operationId)),
+                ).toMatchObject({
+                    state: 'rolled_back',
+                    lateOutcome: 'resolved',
+                    reconciliationRequired: false,
+                });
+            });
+            expect(commit).toHaveBeenCalledExactlyOnceWith({ sessionId }, previousRoute);
+            expect(initial.state).toBe('outcome_unknown');
+        } finally {
+            db.close();
+        }
+    });
+
     it('adia reattach durante turno ativo sem chamar a camada de reconnect', async () => {
         const { default: Database } = await import('better-sqlite3');
         const db = new Database(':memory:');
@@ -147,12 +212,12 @@ describe('model gateway same-session route switch', () => {
         }
     });
 
-    it('promove operação diferida para committed quando a borda pede conclusão explícita', async () => {
+    it.each([true, false])('promove operação diferida com chave explícita = %s', async (explicit) => {
         const { default: Database } = await import('better-sqlite3');
         const db = new Database(':memory:');
         try {
             const store = new SqliteModelGatewayCatalogStore({ db: adaptBetterSqliteDatabase(db) });
-            const idempotencyKey = 'route-switch-force-deferred-20260616';
+            const suppliedKey = 'route-switch-force-deferred-20260616';
             const targetRoute = {
                 providerId: 'ollama-cloud',
                 providerModel: 'qwen3-coder-next',
@@ -164,12 +229,19 @@ describe('model gateway same-session route switch', () => {
                 sessionId: 'sdk-session-1',
                 previousRoute: { providerId: 'kilo-code', providerModel: 'kilo-auto/free' },
                 targetRoute,
-                idempotencyKey,
+                ...(explicit ? { idempotencyKey: suppliedKey } : {}),
                 timeoutMs: 5_000,
                 store,
                 source: 'test.same-session-route-switch',
                 deferReason: 'ACTIVE_DIALOG_LOOP_ROUTE_REATTACH_DEFERRED',
-                deferDetails: { dialogLoopActive: true },
+                deferDetails: {
+                    dialogLoopActive: true,
+                    promotionAuthorization: {
+                        authorized: true,
+                        policy: 'authorized_after_turn_boundary',
+                        expiresAt: new Date(Date.now() + 60000).toISOString(),
+                    },
+                },
                 reattach: async () => {
                     throw new Error('reattach should not be called while deferred');
                 },
@@ -177,6 +249,27 @@ describe('model gateway same-session route switch', () => {
                 commit: async () => {},
             });
             expect(deferred.state).toBe('deferred_until_turn_boundary');
+            const idempotencyKey = deferred.idempotencyKey;
+            const force = {
+                sessionId: 'sdk-session-1',
+                previousRoute: deferred.previousRoute,
+                targetRoute,
+                idempotencyKey,
+                store,
+                forceApplyDeferred: true,
+                reattach: async () => ({ sessionId: 'sdk-session-1' }),
+                verify: async () => true,
+                commit: async () => {},
+            };
+            await expect(
+                executeModelGatewayRuntimeRouteSwitch({
+                    ...force,
+                    targetRoute: { ...targetRoute, providerModel: 'other' },
+                }),
+            ).rejects.toThrow(/IDEMPOTENCY_CONFLICT/);
+            await expect(executeModelGatewayRuntimeRouteSwitch({ ...force, idempotencyKey: 'absent' })).rejects.toThrow(
+                /NOT_FOUND/,
+            );
 
             let reattachCalled = false;
             let committedRoute = null;

@@ -108,6 +108,7 @@ vi.mock('../../../src/copilot/agent/facades/agent-sdk-runtime.js', () => ({
     readAgentSdkSessionMessages: mocks.readAgentSdkSessionMessages,
 }));
 vi.mock('../../../src/copilot/agent/facades/sdk-access.js', () => ({
+    isSdkSessionMissing: (error) => error.message === 'Session expired',
     AGENT_SDK_DEFAULT_MODEL: 'auto',
     createAgentSdkSessionByClient: mocks.createAgentSdkSessionByClient,
     formatValidationResult: mocks.formatValidationResult,
@@ -312,6 +313,94 @@ describe('agent/session/initializer — sessionFs wiring', () => {
         expect(result).toEqual(expect.objectContaining({ model: 'kilo-auto/free' }));
     });
 
+    it.each([
+        ['retoma escolha nativa', 'gpt-5-mini', null, 'gpt-5-mini'],
+        ['respeita nova sessão', 'gpt-5-mini', { mode: 'new' }, 'auto'],
+        ['não transfere modelo para outro ID', 'gpt-5-mini', { mode: 'resume', sessionId: 'other-session' }, 'auto'],
+        ['ignora diretiva inválida', 'gpt-5-mini', { mode: 'resume', sessionId: '?' }, 'gpt-5-mini'],
+        ['respeita volta a Auto', 'auto', null, 'auto'],
+    ])('task %s', async (_label, model, nextSdkSessionBoot, expected) => {
+        const { initOrResumeSession } = await import('../../../src/copilot/agent/session/initializers/initializer.js');
+        vi.stubEnv('LLM_B_BOOT_PROFILE', 'resume');
+        vi.stubEnv('COPILOT_MODEL', 'auto');
+        try {
+            mocks.readState.mockResolvedValueOnce({
+                sessionId: 'saved-sess',
+                model,
+                startedAt: Date.now(),
+                nextSdkSessionBoot,
+                modelGatewayActiveRoute: { providerId: 'github-copilot-sdk', providerModel: 'auto' },
+            });
+            mocks.resumeOrCreateAgentSdkSession.mockImplementationOnce(async (_client, id) => ({
+                session: { sessionId: id ?? 'new-sess' },
+                isResumed: Boolean(id),
+                model: 'provider-billed-model',
+            }));
+            const result = await initOrResumeSession(/** @type {any} */ ({}), { model: 'auto' });
+            expect(result.model).toBe(expected);
+            if (nextSdkSessionBoot?.sessionId === 'other-session') {
+                expect(mocks.persistState).toHaveBeenCalledWith(
+                    expect.objectContaining({
+                        sessionId: 'other-session',
+                        sendCount: 0,
+                        resumeCount: 1,
+                        pendingQuestion: null,
+                    }),
+                    expect.anything(),
+                );
+            }
+            expect(mocks.resumeOrCreateAgentSdkSession.mock.calls[0]?.[2]).toMatchObject({ model: expected });
+            expect(process.env['LLM_B_BOOT_PROFILE']).toBeUndefined();
+        } finally {
+            vi.unstubAllEnvs();
+        }
+    });
+    it.each(['Session expired', 'Transport offline', 'health', 'wrong id'])(
+        'task trata %s sem herdar sessão indevida',
+        async (failure) => {
+            const { initOrResumeSession } =
+                await import('../../../src/copilot/agent/session/initializers/initializer.js');
+            vi.stubEnv('LLM_B_BOOT_PROFILE', 'resume');
+            try {
+                mocks.readState.mockResolvedValueOnce({
+                    sessionId: 'saved-sess',
+                    model: 'gpt-5-mini',
+                    startedAt: Date.now(),
+                });
+                if (failure === 'health' || failure === 'wrong id') {
+                    mocks.resumeOrCreateAgentSdkSession.mockResolvedValueOnce({
+                        session: { sessionId: failure === 'health' ? 'saved-sess' : 'wrong-sess' },
+                        isResumed: true,
+                    });
+                    if (failure === 'health')
+                        mocks.readAgentSdkSessionMessages.mockRejectedValueOnce(new Error('timeout'));
+                } else mocks.resumeOrCreateAgentSdkSession.mockRejectedValueOnce(new Error(failure));
+                const pending = initOrResumeSession(/** @type {any} */ ({}), { model: 'auto' });
+                if (failure === 'Session expired') {
+                    await expect(pending).resolves.toMatchObject({ model: 'auto', isResumed: false });
+                    const options = mocks.createAgentSdkSessionByClient.mock.calls[0]?.[1];
+                    expect(options).toMatchObject({ model: 'auto' });
+                    expect(options).not.toHaveProperty('provider');
+                    expect(options).not.toHaveProperty('modelCapabilities');
+                    expect(mocks.persistState).toHaveBeenCalledWith(
+                        expect.objectContaining({
+                            sessionId: 'new-sess',
+                            modelGatewayActiveRoute: null,
+                            pendingTurnMessage: null,
+                        }),
+                        expect.anything(),
+                    );
+                } else {
+                    await expect(pending).rejects.toThrow();
+                    expect(mocks.createAgentSdkSessionByClient).not.toHaveBeenCalled();
+                    expect(mocks.persistState).not.toHaveBeenCalled();
+                    expect(process.env['LLM_B_BOOT_PROFILE']).toBe('resume');
+                }
+            } finally {
+                vi.unstubAllEnvs();
+            }
+        },
+    );
     it('preserva model auto nativo ao retomar sessão com modelo concreto persistido', async () => {
         const { initOrResumeSession } = await import('../../../src/copilot/agent/session/initializers/initializer.js');
         mocks.readState.mockResolvedValueOnce({

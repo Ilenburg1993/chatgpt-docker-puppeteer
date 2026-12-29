@@ -1,5 +1,6 @@
 // @ts-check
 
+import { classifyModelGatewayDeferredRouteOperation } from './deferred-route-operation.js';
 import { SqliteModelGatewayCatalogStore } from '../catalog/sqlite-catalog-store.js';
 import { assertModelGatewayOperationStorePort, assertModelGatewaySessionRoutePort } from './ports.js';
 import {
@@ -48,6 +49,8 @@ function canReplayRouteSwitchOperation(operation, input) {
     if (!sameRouteIdentity(targetRoute, input.targetRoute)) return false;
     if (operation['state'] === 'deferred_until_turn_boundary' && input.forceApplyDeferred === true) return false;
     return (
+        operation['state'] === 'outcome_unknown' ||
+        operation['state'] === 'recovering' ||
         operation['state'] === 'committed' ||
         operation['state'] === 'rolled_back' ||
         operation['state'] === 'failed' ||
@@ -63,8 +66,8 @@ function canReplayRouteSwitchOperation(operation, input) {
  * @param {Record<string, unknown>} input.targetRoute
  * @param {string} [input.idempotencyKey]
  * @param {number} [input.timeoutMs]
- * @param {(route: Record<string, unknown>) => Promise<TSession>} input.reattach
- * @param {(session: TSession, route: Record<string, unknown>) => Promise<boolean>} input.verify
+ * @param {(route: Record<string, unknown>, signal: AbortSignal) => Promise<TSession>} input.reattach
+ * @param {(session: TSession, route: Record<string, unknown>, signal: AbortSignal) => Promise<boolean>} input.verify
  * @param {(session: TSession, route: Record<string, unknown>) => Promise<void>} input.commit
  * @param {SqliteModelGatewayCatalogStore} [input.store]
  * @param {string} [input.source]
@@ -81,14 +84,35 @@ export async function executeModelGatewayRuntimeRouteSwitch(input) {
     const operationId = input.idempotencyKey
         ? createModelGatewaySameSessionRouteSwitchOperationId(input.idempotencyKey)
         : null;
+    if (input.forceApplyDeferred && !operationId) throw new Error('DEFERRED_ROUTE_OPERATION_KEY_REQUIRED');
     if (operationId) {
         const existing = await store.readSdkSessionHandoffRecord(operationId);
         const existingOperation = isRecord(existing?.['operation']) ? existing['operation'] : null;
+        if (
+            existingOperation?.['sessionId'] === input.sessionId &&
+            (!isRecord(existingOperation['targetRoute']) ||
+                !sameRouteIdentity(existingOperation['targetRoute'], input.targetRoute))
+        ) {
+            throw new Error('SAME_SESSION_ROUTE_SWITCH_IDEMPOTENCY_CONFLICT');
+        }
         if (existingOperation && canReplayRouteSwitchOperation(existingOperation, input)) {
             return /** @type {import('./same-session-route-switch.js').ModelGatewaySameSessionRouteSwitchResult} */ ({
                 ...existingOperation,
                 replayed: true,
             });
+        }
+        if (input.forceApplyDeferred) {
+            if (
+                !existingOperation ||
+                existingOperation['operationId'] !== operationId ||
+                existingOperation['idempotencyKey'] !== input.idempotencyKey
+            ) {
+                throw new Error('DEFERRED_ROUTE_OPERATION_NOT_FOUND');
+            }
+            const decision = classifyModelGatewayDeferredRouteOperation(existingOperation, {
+                expectedSessionId: input.sessionId,
+            });
+            if (!decision.promotable) throw new Error('DEFERRED_ROUTE_NOT_PROMOTABLE: ' + decision.reason);
         }
     }
     return executeModelGatewaySameSessionRouteSwitch({
@@ -99,11 +123,11 @@ export async function executeModelGatewayRuntimeRouteSwitch(input) {
         ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
         ...(input.deferReason ? { deferReason: input.deferReason } : {}),
         ...(input.deferDetails ? { deferDetails: input.deferDetails } : {}),
-        reattach: async (route) => {
-            const session = await sessionPort.reattach(route);
+        reattach: async (route, _sessionId, signal) => {
+            const session = await sessionPort.reattach(route, signal);
             return { sessionId: session.sessionId, session };
         },
-        verify: async (session, route) => sessionPort.verify(session, route),
+        verify: async (session, route, signal) => sessionPort.verify(session, route, signal),
         commit: async (session, route) => sessionPort.commit(session, route),
         record: createSqliteSameSessionRouteSwitchRecorder({
             store,

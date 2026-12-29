@@ -1,4 +1,5 @@
 // @ts-check
+import { canonicalGatewayProviderId } from '../providers/endpoints/index.js';
 /**
  * Conservative admission policy for disposable Model Gateway probes.
  *
@@ -17,6 +18,7 @@ export function probeTokenLimit(limits = {}) {
     return values.length ? Math.min(...values) : null;
 }
 
+export const MODEL_GATEWAY_AUTH_COOLDOWN_MS = 15 * 60_000;
 export const MODEL_GATEWAY_PROBE_LOW_REQUEST_TOKEN_LIMIT = 8_000;
 export const MODEL_GATEWAY_PROBE_RESPONSE_RESERVE_TOKENS = 1_024;
 export const MODEL_GATEWAY_PROBE_REQUEST_FLOOR_TOKENS = 16_384;
@@ -48,7 +50,7 @@ export function evaluateModelGatewayProbeAdmission(byok, mode, prompt) {
             label: 'sem limite BYOK declarado',
             estimatedRequestTokens,
             limit,
-            utilization: null,
+            utilization: limit !== null && limit > 0 ? estimatedRequestTokens / limit : null,
         };
     }
     if (estimatedRequestTokens > limit || limit < MODEL_GATEWAY_PROBE_LOW_REQUEST_TOKEN_LIMIT) {
@@ -61,7 +63,7 @@ export function evaluateModelGatewayProbeAdmission(byok, mode, prompt) {
                 `o envelope SDK precisa de headroom >= ${MODEL_GATEWAY_PROBE_REQUEST_FLOOR_TOKENS} tokens`,
             estimatedRequestTokens,
             limit,
-            utilization: null,
+            utilization: limit !== null && limit > 0 ? estimatedRequestTokens / limit : null,
         };
     }
     if (estimatedRequestTokens > limit * 0.85) {
@@ -72,7 +74,7 @@ export function evaluateModelGatewayProbeAdmission(byok, mode, prompt) {
             label: `probe ${mode} estimado em ${estimatedRequestTokens}/${limit} tokens; margem BYOK estreita`,
             estimatedRequestTokens,
             limit,
-            utilization: null,
+            utilization: limit !== null && limit > 0 ? estimatedRequestTokens / limit : null,
         };
     }
     return {
@@ -82,7 +84,7 @@ export function evaluateModelGatewayProbeAdmission(byok, mode, prompt) {
         label: 'orçamento BYOK suficiente para o probe',
         estimatedRequestTokens,
         limit,
-        utilization: null,
+        utilization: limit !== null && limit > 0 ? estimatedRequestTokens / limit : null,
     };
 }
 
@@ -93,7 +95,9 @@ export function evaluateModelGatewayProbeAdmission(byok, mode, prompt) {
  * @param {string|null} [name]
  */
 export function accountAdmission(profiles, provider, name = null) {
-    const accounts = profiles.filter((p) => p.preset === provider || (provider === 'kilo' && p.preset === 'kilo-code'));
+    const accounts = profiles.filter(
+        (p) => canonicalGatewayProviderId(p.preset) === canonicalGatewayProviderId(provider),
+    );
     const profile = name ? accounts.find((p) => p.name === name) : accounts.length === 1 ? accounts[0] : null;
     const limit = profile ? probeTokenLimit(profile) : null;
     const reason =
@@ -121,13 +125,13 @@ export function accountAdmission(profiles, provider, name = null) {
  * @param {string|null} profile
  * @param {number} now
  */
-export function accountCooldown(records, provider, profile, now) {
+export function accountCooldown(records, provider, profile, now, cooldownMs = MODEL_GATEWAY_AUTH_COOLDOWN_MS) {
     if (!profile) return null;
     let success = 0,
         failure = 0;
     for (const record of records) {
         const id = record['providerId'];
-        if (id !== provider && !(provider === 'kilo' && id === 'kilo-code')) continue;
+        if (canonicalGatewayProviderId(id) !== canonicalGatewayProviderId(provider)) continue;
         const probes = record['probes'];
         if (!probes || typeof probes !== 'object') continue;
         for (const p of Object.values(probes)) {
@@ -148,5 +152,5 @@ export function accountCooldown(records, provider, profile, now) {
                 failure = Math.max(failure, p.lastAt);
         }
     }
-    return failure > success && now - failure < 900000 ? 'account_auth_cooldown' : null;
+    return failure > success && now - failure < cooldownMs ? 'account_auth_cooldown' : null;
 }

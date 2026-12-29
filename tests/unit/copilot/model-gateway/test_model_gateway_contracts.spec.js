@@ -2983,6 +2983,40 @@ describe('model-gateway foundation', () => {
         );
         assert.deepEqual(providerCapModels, ['openai/gpt-oss-120b', 'meta-llama/llama-4-scout-17b-16e-instruct']);
 
+        const diverted = await executeModelGatewayRuntimeSelectorPlanWithFallbacks(providerCapAlternativePlan, {
+            profileId: 'repo_agent',
+            maxAttempts: 2,
+            recordHealth: false,
+            deps: {
+                runChatProbe: async (options = {}) => {
+                    const ok = options.model === 'meta-llama/llama-4-scout-17b-16e-instruct';
+                    return {
+                        ok,
+                        status: ok ? 'ok' : 'failed',
+                        providerAttempted: true,
+                        elapsedMs: 1,
+                        model: options.model ?? null,
+                        profile: 'repo_agent',
+                        preset: ok ? 'groq' : 'openrouter',
+                        providerType: 'openai-compatible',
+                        deltaCount: 0,
+                        deltaChars: 0,
+                        finalChars: 0,
+                        finalContent: '',
+                        observedFinalEvent: ok,
+                        sessionId: null,
+                        errors: [],
+                        warnings: [],
+                        providerFailure: ok ? null : classifyByokProviderFailure('Request timed out'),
+                    };
+                },
+                recordRouteDecision: (event) => event,
+                flushHealth: async () => {},
+            },
+        });
+        assert.equal(diverted.retryDecisions[0]?.failureKind, 'timeout');
+        assert.equal(diverted.ok, true);
+        assert.equal(diverted.attemptedCount, 2);
         let boundedAttemptCalls = 0;
         const boundedAttemptExecution = await executeModelGatewayRuntimeSelectorPlanWithFallbacks(runtimeSelectorPlan, {
             profileId: 'repo_agent',
@@ -4297,6 +4331,12 @@ describe('model-gateway foundation', () => {
         const explanation = explainGatewayRouteDecision(route);
 
         assert.equal(route.snapshotContext['projectionCount'], 0);
+        const stale = routeModelGatewayCatalogSnapshot(
+            { projections: [], routeOptions: [], accountOverlays: [] },
+            'repo_agent',
+            { runtimeHealthRecords, now: 999999999, maxRuntimeProofAgeMs: 1000 },
+        );
+        assert.equal(stale.snapshotContext['runtimeOnlyCandidateCount'], 0);
         assert.equal(route.snapshotContext['runtimeOnlyCandidateCount'], 1);
         assert.equal(route.selected?.model['providerId'], 'zai');
         assert.equal(route.selected?.model['providerModel'], 'glm-runtime-only');
@@ -4716,6 +4756,53 @@ describe('model-gateway foundation', () => {
         assert.ok(
             requireFixtureIndex(decision.rejected, 0, 'decision.rejected[0]').rejectedReasons.includes(
                 'eligibility:account_model_not_visible',
+            ),
+        );
+    });
+
+    it('uses the last stored eligibility decision for a duplicate route key', () => {
+        const model = {
+            ...createModelRecord({
+                providerId: 'fixture',
+                providerModel: 'duplicate-route',
+                capabilities: { streaming: true, tools: true },
+                limits: { contextWindowTokens: 128_000 },
+                pricing: { inputUsdPerMillion: 1, outputUsdPerMillion: 4 },
+            }),
+            routeProfile: 'repo_agent',
+            selectorKind: 'exact_model',
+            selectorSyntax: 'duplicate-route',
+        };
+        const earlierEligible = createModelEligibilityDecision({
+            providerId: 'fixture',
+            providerModel: 'duplicate-route',
+            routeProfile: 'repo_agent',
+            selectorKind: 'exact_model',
+            selectorSyntax: 'duplicate-route',
+            include: true,
+            taskProfile: 'repo_agent',
+        });
+        const latestBlocked = createModelEligibilityDecision({
+            providerId: 'fixture',
+            providerModel: 'duplicate-route',
+            routeProfile: 'repo_agent',
+            selectorKind: 'exact_model',
+            selectorSyntax: 'duplicate-route',
+            include: false,
+            hardExclusions: ['account_spending_exhausted'],
+            taskProfile: 'repo_agent',
+        });
+
+        const decision = routeGatewayModels([model], 'repo_agent', {
+            eligibilityDecisions: [earlierEligible, latestBlocked],
+            requireKnownEligibility: true,
+            requireAgentProbeOk: false,
+        });
+
+        assert.equal(decision.selected, null);
+        assert.ok(
+            requireFixtureIndex(decision.rejected, 0, 'decision.rejected[0]').rejectedReasons.includes(
+                'eligibility:account_spending_exhausted',
             ),
         );
     });
@@ -15964,6 +16051,14 @@ describe('model-gateway foundation', () => {
             },
         });
 
+        const bad = await runConfiguredByokStreamingProbe({
+            deps: {
+                ...baseDeps,
+                sessionRuntime: createReplyProbeSessionRuntime({ finalContent: 'Error', deltas: ['Error'] }),
+            },
+        });
+        assert.equal(bad.streamingProved, false);
+        assert.equal(bad.status, 'canary-missing');
         assert.equal(withDelta.ok, true);
         assert.equal(withDelta.status, 'ok');
         assert.equal(withDelta.streamingProved, true);

@@ -17,6 +17,7 @@ import { buildModelGatewayRouteCandidates } from './candidate-builder.js';
 import {
     MODEL_GATEWAY_LIVE_PROTOCOL_PROBE_KINDS,
     createGatewayRuntimeHealthIndex,
+    summarizeGatewayRuntimeProofFreshness,
     evaluateGatewayModelHealthRoute,
     evaluateGatewayProviderHealthCooldown,
     isGatewayModelProbeActivelyFailed,
@@ -1128,18 +1129,6 @@ function runtimeProbeAttempted(health, kind) {
 
 /**
  * @param {Record<string, unknown>} health
- * @returns {boolean}
- */
-function runtimeHealthHasPositiveProof(health) {
-    if (health['lastStatus'] === 'ok' || health['runtimeHealthStatus'] === 'ok') return true;
-    if (health['agentProbeStatus'] === 'ok') return true;
-    return Object.values(runtimeHealthProbes(health)).some(
-        (probe) => isRecord(probe) && probe['ok'] === true && probe['providerAttempted'] !== false,
-    );
-}
-
-/**
- * @param {Record<string, unknown>} health
  * @returns {number}
  */
 function runtimeHealthObservedAt(health) {
@@ -1318,7 +1307,7 @@ function buildRuntimeOnlyRouteCandidates(baseCandidates, options = {}) {
     for (const health of records.filter(isRecord)) {
         const providerId = optionalString(health['providerId']) ?? optionalString(health['provider']);
         const providerModel = optionalString(health['providerModel']) ?? optionalString(health['model']);
-        if (!providerId || !providerModel || !runtimeHealthHasPositiveProof(health)) continue;
+        if (!providerId || !providerModel) continue;
         if (existingProviderModels.has(`${providerId}\u001f${providerModel}`)) continue;
         const routeProfile = runtimeHealthRouteProfile(health);
         const key = `${providerId}\u001f${providerModel}\u001f${routeProfile ?? ''}`;
@@ -1328,6 +1317,13 @@ function buildRuntimeOnlyRouteCandidates(baseCandidates, options = {}) {
     /** @type {Record<string, unknown>[]} */
     const runtimeCandidates = [];
     for (const health of newest.values()) {
+        if (
+            !summarizeGatewayRuntimeProofFreshness(health, {
+                ...(options.now !== undefined ? { now: options.now } : {}),
+                ...(options.maxRuntimeProofAgeMs !== undefined ? { maxAgeMs: options.maxRuntimeProofAgeMs } : {}),
+            }).hasFreshProof
+        )
+            continue;
         const providerId =
             optionalString(health['providerId']) ?? optionalString(health['provider']) ?? 'unknown-provider';
         const providerModel =
@@ -1498,17 +1494,17 @@ function findEligibilityDecisionForModel(model, profile, decisions, options = {}
         eligibilityDecisionMatchesSelectionScope(decision, profile, options),
     );
     return (
-        scopedDecisions.find(
+        scopedDecisions.findLast(
             (decision) =>
                 eligibilityDecisionMatchesRoute(decision, key) &&
                 isModelGatewayRuntimeEligibilityOverlayDecision(decision),
         ) ??
-        scopedDecisions.find(
+        scopedDecisions.findLast(
             (decision) =>
                 eligibilityDecisionMatchesProviderModel(model, decision) &&
                 isModelGatewayRuntimeEligibilityOverlayDecision(decision),
         ) ??
-        scopedDecisions.find((decision) => eligibilityDecisionMatchesRoute(decision, key)) ??
+        scopedDecisions.findLast((decision) => eligibilityDecisionMatchesRoute(decision, key)) ??
         null
     );
 }
@@ -1605,11 +1601,9 @@ function createEligibilityDecisionIndex(decisions, profile, options = {}) {
         const routeKey = routeEligibilityKey(decision);
         const providerModelKey = providerModelEligibilityKey(decision);
         const runtimeOverlay = isModelGatewayRuntimeEligibilityOverlayDecision(decision);
-        if (runtimeOverlay && !byRouteRuntimeOverlay.has(routeKey)) byRouteRuntimeOverlay.set(routeKey, decision);
-        if (runtimeOverlay && providerModelKey && !byProviderModelRuntimeOverlay.has(providerModelKey)) {
-            byProviderModelRuntimeOverlay.set(providerModelKey, decision);
-        }
-        if (!byRoute.has(routeKey)) byRoute.set(routeKey, decision);
+        if (runtimeOverlay) byRouteRuntimeOverlay.set(routeKey, decision);
+        if (runtimeOverlay && providerModelKey) byProviderModelRuntimeOverlay.set(providerModelKey, decision);
+        byRoute.set(routeKey, decision);
     }
 
     return {

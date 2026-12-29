@@ -98,6 +98,16 @@ export function resolveProviderEndpointInventory(providerId) {
     );
 }
 
+/**
+ * Account and catalog IDs share declared aliases. A transport adapter alone is not an account alias.
+ * @param {unknown} id
+ */
+export function canonicalGatewayProviderId(id) {
+    const name = typeof id === 'string' ? id.trim().toLowerCase() : '';
+    const inventory = resolveProviderEndpointInventory(name);
+    return inventory?.providerAliases?.includes(name) ? inventory.providerId : name;
+}
+
 export {
     ANTHROPIC_PROVIDER_ENDPOINTS,
     CEREBRAS_PROVIDER_ENDPOINTS,

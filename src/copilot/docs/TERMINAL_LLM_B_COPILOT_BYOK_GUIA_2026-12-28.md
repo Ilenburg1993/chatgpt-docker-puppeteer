@@ -4,10 +4,10 @@ Atualizado em 28 de dezembro de 2026.
 
 ## Começar pelo VS Code
 
-Em **Terminal → Executar tarefa**, escolha **terminal:llm-b**. A task abre o Copilot no
-DevContainer. Aguarde a indicação de prontidão. Para manter a escolha automática de modelo do
-Copilot, use `/model auto`. O comando `/model <id>` seleciona outro modelo do Copilot quando esse
-provedor está ativo.
+Em **Terminal → Executar tarefa**, escolha **terminal:llm-b**. A task retoma a sessão e o último
+modelo configurado no DevContainer. Uma sessão nova começa com Copilot Auto. Aguarde a indicação de
+prontidão. Para manter a escolha automática de modelo do Copilot, use `/model auto`. O comando
+`/model <id>` seleciona outro modelo do Copilot quando esse provedor está ativo.
 
 `/byok help` funciona localmente, inclusive quando o provedor não responde. Se o terminal nem chegar
 a abrir, confira a saída da task e a autenticação do Copilot dentro do DevContainer.
@@ -86,12 +86,30 @@ resultado positivo no passado não garante a próxima resposta, especialmente em
 
 ## Precedência e validação
 
-A task define `LLM_B_PROFILE=sdk`. O comando `npm run terminal:llm-b` também inicia com Copilot por
-padrão. Para escolher um perfil em uma execução avulsa, passe
-`LLM_B_PROFILE=openrouter-free npm run terminal:llm-b` no shell. Um seletor salvo em disco não
-substitui a escolha inicial da task. A preferência de abertura é consumida uma vez para permitir
-trocas na sessão. Os cenários controlados de teste reservam o valor vazio para administrar a própria
-rota.
+A task define `LLM_B_PROFILE=resume` e `COPILOT_MODEL=auto`. O primeiro indica retomada. O segundo é
+o padrão para uma sessão nova. Sem override, `npm run terminal:llm-b` também tenta retomar. Uma
+diretiva para outra sessão não herda a rota da sessão corrente.
+
+1. Escolha um modelo com `/byok connect kilo particle-ai/particle-1:free` ou, no Copilot,
+   `/model <id>`. Espere a confirmação.
+2. Confira `/byok status`, encerre com `/quit` e abra a task novamente. A sessão deve indicar
+   retomada. Compare a seleção preparada com a sessão viva. A retomada não dispara nova sonda.
+3. Para voltar voluntariamente ao padrão, use `/byok copilot`. Se já estiver no Copilot, use
+   `/model auto`. A preferência configurada prevalece sobre o último modelo concreto usado pelo
+   roteador.
+4. Se o perfil estiver ausente, incompleto ou divergente do endpoint salvo, confira o aviso de
+   retomada e use `/byok list`, `/byok reload --keep-selection` e `/byok connect`. Para forçar o SDK
+   na abertura execute `LLM_B_PROFILE=sdk COPILOT_MODEL=auto npm run terminal:llm-b`. Para escolher
+   outro perfil use `LLM_B_PROFILE=openrouter-free npm run terminal:llm-b`.
+
+Se o SDK confirmar que a sessão anterior não existe mais, a task abre outra em Copilot Auto.
+Use `/byok status` e reconecte o provedor desejado. Uma falha de rede, autenticação ou verificação
+da sessão não autoriza substituir o histórico. Resolva a falha indicada e reabra a task.
+Nas rotas via ingress, `model-gateway-live` é o nome local usado pelo SDK. A escolha do operador
+continua sendo o modelo do provedor. Não selecione o nome local no catálogo BYOK.
+
+O override de abertura é consumido após persistência. Os testes controlados podem passar valor vazio
+para administrar a própria rota.
 
 O teste
 `npm run terminal:llm-b:live-test -- --byok-real --live-scenario=model-gateway-tools-readonly` exige

@@ -18,8 +18,17 @@ import { DEFAULT_MODEL_GATEWAY_PROBE_SESSION_RUNTIME } from './session-runtime.j
 
 /** @typedef {import('../health/provider-failure.js').ByokProviderFailure} ByokProviderFailure */
 
+const CHAT_PROBE_CANARY = 'BYOK_PROBE_OK';
 const DEFAULT_CHAT_PROBE_PROMPT =
     'Responda somente com o texto BYOK_PROBE_OK. Nao use ferramentas, nao peca mais contexto e nao explique.';
+
+/**
+ * @param {string} value
+ * @returns {string}
+ */
+function normalizeProbeContent(value) {
+    return value.replace(/\s+/gu, ' ').trim();
+}
 
 /**
  * @param {unknown} value
@@ -76,7 +85,7 @@ function defaultAdmission(summary, mode, prompt) {
  * }} [options]
  * @returns {Promise<{
  *     ok: boolean;
- *     status: 'ok' | 'unavailable' | 'admission-blocked' | 'empty' | 'failed';
+ *     status: 'ok' | 'unavailable' | 'admission-blocked' | 'empty' | 'canary-missing' | 'failed';
  *     providerAttempted: boolean;
  *     elapsedMs: number;
  *     model: string | null;
@@ -87,6 +96,8 @@ function defaultAdmission(summary, mode, prompt) {
  *     deltaChars: number;
  *     finalChars: number;
  *     finalContent: string;
+ *     canaryExpected: boolean;
+ *     canaryObserved: boolean;
  *     observedFinalEvent: boolean;
  *     sessionId: string | null;
  *     errors: string[];
@@ -119,6 +130,8 @@ export async function runConfiguredByokChatProbe(options = {}) {
             deltaChars: 0,
             finalChars: 0,
             finalContent: '',
+            canaryExpected: false,
+            canaryObserved: false,
             observedFinalEvent: false,
             sessionId: null,
             errors: byokState.errors.length > 0 ? [...byokState.errors] : ['BYOK não está ativo/pronto para probe.'],
@@ -154,6 +167,8 @@ export async function runConfiguredByokChatProbe(options = {}) {
             deltaChars: 0,
             finalChars: 0,
             finalContent: '',
+            canaryExpected: false,
+            canaryObserved: false,
             observedFinalEvent: false,
             sessionId: null,
             errors: [admission.label],
@@ -250,6 +265,8 @@ export async function runConfiguredByokChatProbe(options = {}) {
             deltaChars,
             finalChars: finalContent.length,
             finalContent,
+            canaryExpected: options.prompt === undefined,
+            canaryObserved: false,
             observedFinalEvent,
             sessionId,
             errors,
@@ -258,10 +275,19 @@ export async function runConfiguredByokChatProbe(options = {}) {
     }
 
     const finalChars = finalContent.length;
-    const ok = finalChars > 0 || deltaChars > 0;
+    const canaryExpected = options.prompt === undefined;
+    const canaryObserved = canaryExpected && normalizeProbeContent(finalContent).toUpperCase() === CHAT_PROBE_CANARY;
+    const hasOutput = finalChars > 0 || deltaChars > 0;
+    const ok = canaryExpected ? hasOutput && canaryObserved : hasOutput;
+    /** @type {string[]} */
+    const resultErrors = [...errors];
+    if (!hasOutput) resultErrors.push('Probe concluiu sem delta nem mensagem final.');
+    if (canaryExpected && hasOutput && !canaryObserved) {
+        resultErrors.push(`Probe concluiu sem o canário obrigatório ${CHAT_PROBE_CANARY}.`);
+    }
     return {
         ok,
-        status: ok ? 'ok' : 'empty',
+        status: ok ? 'ok' : canaryExpected && hasOutput ? 'canary-missing' : 'empty',
         providerAttempted,
         elapsedMs: Date.now() - startedAt,
         ...baseResult,
@@ -269,9 +295,11 @@ export async function runConfiguredByokChatProbe(options = {}) {
         deltaChars,
         finalChars,
         finalContent,
+        canaryExpected,
+        canaryObserved,
         observedFinalEvent,
         sessionId,
-        errors: ok ? errors : [...errors, 'Probe concluiu sem delta nem mensagem final.'],
+        errors: ok ? errors : resultErrors,
         providerFailure,
     };
 }

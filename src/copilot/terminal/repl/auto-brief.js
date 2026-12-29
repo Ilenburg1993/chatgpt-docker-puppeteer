@@ -187,6 +187,8 @@ export function buildTerminalAutoBrief(input = {}) {
     });
     const model = typeof projection.snap['model'] === 'string' ? projection.snap['model'] : '-';
     const reasoning = typeof projection.snap['reasoningEffort'] === 'string' ? projection.snap['reasoningEffort'] : '-';
+    const restoring = phase === 'boot' && process.env['LLM_B_BOOT_PROFILE'] === 'resume';
+    const modelLabel = restoring ? 'verificando sessão e modelo salvos' : `${model}/${reasoning}`;
     const contextWindow = projection.snap['contextWindow'];
     const utilization =
         contextWindow && typeof contextWindow === 'object'
@@ -219,12 +221,7 @@ export function buildTerminalAutoBrief(input = {}) {
             lines.push(
                 briefLine(
                     'Boot',
-                    [
-                        `${model}/${reasoning}`,
-                        displayPreset,
-                        toolBits.join(' · ') || 'ferramentas subindo',
-                        ...byokBits,
-                    ].join(' · '),
+                    [modelLabel, displayPreset, toolBits.join(' · ') || 'ferramentas subindo', ...byokBits].join(' · '),
                 ),
             );
             lines.push(briefLine('Próximo', guidance.nextCommand ?? '/status'));
@@ -259,7 +256,7 @@ export function buildTerminalAutoBrief(input = {}) {
     lines.push(
         briefLine(
             'Ambiente',
-            `${renderAutoBriefEnvironmentLabel(projection.runtimeId)} · modelo ${model}/${reasoning} · sessão ${sessionTag} · tela ${displayPreset}`,
+            `${renderAutoBriefEnvironmentLabel(projection.runtimeId)} · ${restoring ? modelLabel : `modelo ${modelLabel} · sessão ${sessionTag}`} · tela ${displayPreset}`,
         ),
     );
     lines.push(

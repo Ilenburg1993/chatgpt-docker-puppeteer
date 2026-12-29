@@ -1,4 +1,5 @@
 // @ts-check
+import { randomUUID } from 'node:crypto';
 /**
  * Final runtime selector planning and bounded execution helpers.
  *
@@ -81,7 +82,7 @@ const DEFAULT_MAX_RUNTIME_RETRY_DELAY_MS = 30_000;
 /**
  * @typedef {object} RuntimeSelectorExecutionRoute
  * @property {string} profileId
- * @property {'selected' | 'blocked'} status
+ * @property {'selected' | 'blocked' | 'alternative'} status
  * @property {RuntimeSelectorExecutionSelected | null} selected
  * @property {string | null} selectedRouteKey
  * @property {boolean} hasRuntimeProof
@@ -1142,6 +1143,7 @@ export function buildModelGatewayRuntimeStandbyRoutes(runtimeSelectorPlan, optio
  * @returns {{
  *     schema: 'model-gateway-runtime-standby-plan';
  *     ok: boolean;
+ *     ready: boolean;
  *     generatedAt: string;
  *     profileId: string | null;
  *     selectorOk: boolean;
@@ -1179,7 +1181,8 @@ export function buildModelGatewayRuntimeStandbyPlan(runtimeSelectorPlan, options
     const nextCommands = [...new Set(nextCommandCandidates)];
     return {
         schema: 'model-gateway-runtime-standby-plan',
-        ok: routes.length > 0,
+        ok: routes.length > 0 && runtimeSelectorPlan.ready === true,
+        ready: routes.some((row) => row.hasRuntimeProof && !row.needsProbe),
         generatedAt: new Date().toISOString(),
         profileId: optionalString(options.profileId),
         selectorOk: runtimeSelectorPlan.ok === true,
@@ -1285,9 +1288,10 @@ function runtimeSelectorRouteWireApi(selected) {
  * @param {Awaited<ReturnType<typeof executeModelGatewayRuntimeSelectorPlan>>} attempt
  * @param {number} index
  * @param {number} observedAtMs
+ * @param {string} runId
  * @returns {Record<string, unknown> | null}
  */
-function runtimeSelectorAttemptProbeResult(attempt, index, observedAtMs) {
+function runtimeSelectorAttemptProbeResult(attempt, index, observedAtMs, runId) {
     const route = optionalRecord(attempt.route);
     const selected = optionalRecord(route?.['selected']);
     const probe = optionalRecord(attempt.probe);
@@ -1297,12 +1301,13 @@ function runtimeSelectorAttemptProbeResult(attempt, index, observedAtMs) {
     const providerFailure = optionalRecord(attempt.providerFailure) ?? optionalRecord(probe['providerFailure']);
     const routeProfile = optionalString(route?.['profileId']) ?? optionalString(selected['routeProfile']) ?? 'default';
     const ok = probe['ok'] === true;
+    const probeKind = optionalString(probe['probeKind']) ?? optionalString(probe['kind']) ?? 'chat';
     return {
-        resultKey: `runtime-selector:${observedAtMs}:${index}:${providerId}:${providerModel}:chat`,
+        resultKey: `runtime-selector:${runId}:${index}:${providerId}:${providerModel}:${probeKind}`,
         providerId,
         providerModel,
         routeProfile,
-        probeKind: 'chat',
+        probeKind,
         wireApi: runtimeSelectorRouteWireApi(selected),
         ok,
         status: optionalString(probe['status']) ?? (ok ? 'ok' : 'unknown'),
@@ -1342,7 +1347,9 @@ function runtimeSelectorRouteAttempts(route) {
 function runtimeSelectorPlanForRouteAttempt(plan, route) {
     const profileId = optionalString(route['profileId']);
     const routes = plan.routes.map((candidateRoute) =>
-        candidateRoute.profileId === profileId ? route : candidateRoute,
+        candidateRoute.profileId === profileId
+            ? { ...route, status: /** @type {const} */ ('selected') }
+            : candidateRoute,
     );
     return {
         ...plan,
@@ -1546,8 +1553,8 @@ export function buildModelGatewayRuntimeSelectorPlan(selectionPolicyOrTrace, opt
             source: optionalString(row['source']) ?? 'unknown',
             hasRuntimeProof,
         };
-        /** @type {'selected'} */
-        const selectedAlternativeStatus = 'selected';
+        /** @type {'alternative'} */
+        const selectedAlternativeStatus = 'alternative';
         const candidateAlternatives = candidateEvaluations
             .filter((candidate) => candidate !== chosen && candidate.blocked !== true && candidate.selected !== null)
             .map((candidate) => {
@@ -1608,7 +1615,9 @@ export function buildModelGatewayRuntimeSelectorPlan(selectionPolicyOrTrace, opt
                           ? ['choose_route_without_failed_runtime_health']
                           : []),
                       ...(providerCooldownBlocked ? ['wait_for_provider_cooldown_or_probe_different_provider'] : []),
-                      'run_runtime_probe_for_profile',
+                      ...(accountAccessBlocked || runtimeEnvBlocked || providerCooldownBlocked
+                          ? []
+                          : ['run_runtime_probe_for_profile']),
                       'relax_selection_policy_or_choose_fallback',
                   ]
                 : ['attempt_selected_route', 'record_runtime_result'],
@@ -1685,6 +1694,7 @@ export function selectModelGatewayRuntimeRoute(plan, profileId) {
  *     schema: 'model-gateway-runtime-selector-execution-result';
  *     ok: boolean;
  *     status: 'ok' | 'blocked' | 'failed';
+ *     blockedReason?: 'profile_not_found' | 'route_not_selected';
  *     profileId: string | null;
  *     route: ReturnType<typeof selectModelGatewayRuntimeRoute> | null;
  *     probe: RuntimeSelectorProbeResult | null;
@@ -1714,6 +1724,10 @@ export async function executeModelGatewayRuntimeSelectorPlan(plan, options = {})
             healthRecorded: false,
             routeDecisionRecordedCount: 0,
             error: 'runtime_selector_route_unavailable',
+            blockedReason:
+                requestedProfile && !plan.routes.some((row) => row.profileId === requestedProfile)
+                    ? 'profile_not_found'
+                    : 'route_not_selected',
         };
     }
     const selected = route.selected;
@@ -2051,7 +2065,7 @@ export async function executeModelGatewayRuntimeSelectorPlanWithFallbacks(plan, 
     /** @type {Record<string, unknown>[]} */
     const skippedAttempts = [];
     let skippedRouteDecisionRecordedCount = 0;
-    routeLoop: for (const { profileId, route } of routeAttempts) {
+    routeLoop: for (const [position, { profileId, route }] of routeAttempts.entries()) {
         if (attempts.length >= maxAttempts) break;
         const providerId = optionalString(route.selected?.['providerId']) ?? 'unknown-provider';
         if ((providerAttemptCounts.get(providerId) ?? 0) >= maxAttemptsPerProvider) {
@@ -2113,6 +2127,27 @@ export async function executeModelGatewayRuntimeSelectorPlanWithFallbacks(plan, 
                 ...(typeof options.maxRetryDelayMs === 'number' ? { maxRetryDelayMs: options.maxRetryDelayMs } : {}),
             });
             retryDecisions.push(retryDecision);
+            // Preserve the requested first choice and explicit retries. On failure, prefer another provider
+            // before consuming the remaining budget on additional models of the same unavailable endpoint.
+            if (
+                retryDecision.fallbackRoute &&
+                retryDecision.failureKind &&
+                ['timeout', 'upstream', 'rate-limit', 'credits', 'auth'].includes(retryDecision.failureKind)
+            ) {
+                const next = routeAttempts.findIndex((candidate, index) => {
+                    const id = optionalString(candidate.route.selected?.['providerId']);
+                    return (
+                        index > position &&
+                        id &&
+                        id !== providerId &&
+                        (providerAttemptCounts.get(id) ?? 0) < maxAttemptsPerProvider
+                    );
+                });
+                if (next > position + 1) {
+                    const [alternative] = routeAttempts.splice(next, 1);
+                    if (alternative) routeAttempts.splice(position + 1, 0, alternative);
+                }
+            }
             if (routeAttempt + 1 < attemptsPerRoute && retryDecision.retryRoute) {
                 await wait(retryDecision.waitMs);
                 continue;
@@ -2174,12 +2209,14 @@ export function buildModelGatewayRuntimeSelectorProbeRun(execution, options = {}
         : executionRecord
           ? [executionRecord]
           : [];
+    const runId = optionalString(options.runId) ?? randomUUID();
     const results = attempts
         .map((attempt, index) =>
             runtimeSelectorAttemptProbeResult(
                 /** @type {Awaited<ReturnType<typeof executeModelGatewayRuntimeSelectorPlan>>} */ (attempt),
                 index,
                 observedAtMs,
+                runId,
             ),
         )
         .filter((result) => result !== null);
@@ -2220,7 +2257,6 @@ export function buildModelGatewayRuntimeSelectorProbeRun(execution, options = {}
         },
         results,
     };
-    const runId = optionalString(options.runId);
-    if (runId) run.runId = runId;
+    run.runId = runId;
     return run;
 }

@@ -127,7 +127,14 @@ export async function switchModelTransactional(ctx, modelId, options = {}) {
             : {}),
         commit: async () => {
             const persisted = await persistAgentRuntimeStatePartial(
-                { model: modelId },
+                {
+                    model: modelId,
+                    // A previous /byok copilot handoff describes the old native model. A rollback
+                    // must pick up the confirmed /model selection instead of that stale route.
+                    ...(session && Reflect.get(session, '__copilotByokEnabled') === false
+                        ? { modelGatewayActiveRoute: null }
+                        : {}),
+                },
                 { label: 'runtime.config.model.transactional' },
             );
             if (!persisted.ok) throw persisted.error;

@@ -658,6 +658,7 @@ export const modelGatewayWorkflowPlanTool = buildTool({
             modelIds.length > 0
                 ? await readPlane.evaluateModels({
                       modelIds,
+                      providerId: preferredProviderId,
                       taskProfile: args.taskProfile,
                       maxResults: args.maxCandidates,
                   })
@@ -1790,7 +1791,10 @@ export const modelGatewayRouteSwitchTool = buildTool({
                               {
                                   code: 'SAME_SESSION_ROUTE_SWITCH_NOT_COMMITTED',
                                   message: String(operation?.['error'] ?? operation?.['state'] ?? 'unknown'),
-                                  retryable: operation?.['state'] !== 'rolled_back',
+                                  retryable:
+                                      operation?.['state'] !== 'rolled_back' &&
+                                      operation?.['reconciliationRequired'] !== true &&
+                                      operation?.['retryable'] !== false,
                               },
                           ],
                 nextActions: deferred

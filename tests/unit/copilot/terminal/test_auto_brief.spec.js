@@ -76,6 +76,18 @@ function createProjection(overrides = {}) {
 }
 
 describe('terminal/repl/auto-brief', () => {
+    it('não anuncia Auto antes de verificar o modelo salvo na task', async () => {
+        vi.stubEnv('LLM_B_BOOT_PROFILE', 'resume');
+        try {
+            readTerminalStatusProjection.mockReturnValue(createProjection());
+            const { buildTerminalAutoBrief } = await import('../../../../src/copilot/terminal/repl/auto-brief.js');
+            const text = buildTerminalAutoBrief({ phase: 'boot' }).lines.join(' ');
+            expect(text).toContain('verificando sessão e modelo salvos');
+            expect(text).not.toContain('auto/high');
+        } finally {
+            vi.unstubAllEnvs();
+        }
+    });
     it('não emite aviso transitório de file-tools no boot parcial', async () => {
         readTerminalStatusProjection.mockReturnValue(createProjection());
         const { buildTerminalAutoBrief } = await import('../../../../src/copilot/terminal/repl/auto-brief.js');

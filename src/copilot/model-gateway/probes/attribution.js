@@ -15,7 +15,17 @@ export function didConfiguredByokProbeAttemptProvider(probe) {
     const status = String(probe['status'] ?? '')
         .trim()
         .toLowerCase();
-    return status !== '' && status !== 'unavailable' && status !== 'admission-blocked';
+    return [
+        'ok',
+        'failed',
+        'empty',
+        'tool-missing',
+        'ask-missing',
+        'canary-missing',
+        'vision-mismatch',
+        'json-invalid',
+        'no-delta',
+    ].includes(status);
 }
 
 /**

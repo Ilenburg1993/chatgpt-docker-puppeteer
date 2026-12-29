@@ -136,6 +136,7 @@ export {
     deleteSession,
     disconnectSession,
     listSessions,
+    isSdkSessionMissing,
     resumeOrCreate,
     resumeSession,
 } from './lifecycle.js';

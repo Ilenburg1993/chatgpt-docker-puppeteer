@@ -244,6 +244,7 @@ export const MODEL_GATEWAY_MODEL_EVALUATE_INPUT_SCHEMA = Object.freeze({
     additionalProperties: false,
     required: ['modelIds', 'taskProfile', 'maxResults'],
     properties: {
+        providerId: nullableString('Restringe a avaliação ao provedor indicado e seus aliases.'),
         modelIds: {
             type: 'array',
             minItems: 1,

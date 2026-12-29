@@ -15,6 +15,7 @@
  * @see module:copilot/config/session-config
  */
 
+import { resolveTerminalResumeModel } from './resume-model.js';
 import { buildAuditingPermissionHandler } from '#copilot/audit';
 import { readCopilotBootConfig } from '#copilot/boot';
 import {
@@ -51,6 +52,7 @@ import {
     getAgentConfiguredSessionFsHandler,
     loadAgentSdkToolsConfigAsync,
     pickDefinedAgentSdkOptions,
+    isSdkSessionMissing,
     resumeOrCreateAgentSdkSession,
     validateAgentContracts,
 } from '../../facades/sdk-access.js';
@@ -615,7 +617,15 @@ function validatePersistedSessionForProviderResume(state, byok, model) {
     );
     if (bindingMismatch) return { ok: false, reason: bindingMismatch };
     if (!byok.enabled) return { ok: true };
-    if (state?.model && state.model !== model) {
+    if (
+        state?.model &&
+        state.model !== model &&
+        !(
+            state.modelGatewayActiveRoute?.bindingStrategy === 'ingress' &&
+            state.modelGatewayActiveRoute.sdkVisibleModel === model &&
+            state.modelGatewayActiveRoute.providerModel === state.model
+        )
+    ) {
         return { ok: false, reason: `modelo persistido '${state.model}' difere do BYOK ativo '${model}'` };
     }
     if (
@@ -743,7 +753,7 @@ function buildSdkSessionLocalMetadataMap(state, sessionId, input) {
  *
  * 1. Lê o sessionId em disco.
  * 2. Se existir → tenta `resumeSession()`.
- * 3. Se não existir ou der erro → cria nova sessão e persiste o ID.
+ * 3. Se não existir → cria nova sessão e persiste o ID.
  *
  * Sempre injeta o contexto do sistema de hooks (session-briefing.md + session.json) como
  * `systemMessage.sections.guidelines` para que o agente SDK herde o protocolo operacional da sessão principal do VS
@@ -775,13 +785,29 @@ export async function initOrResumeSession(client, sessionOptions) {
     const state = await readAgentRuntimePersistedStateAsync();
     // A one-shot terminal launch choice must not override subsequent live reattachments.
     const launchProfile = !sessionOptions.requiredSessionId && process.env['LLM_B_BOOT_PROFILE'];
-    const persistedGatewayRoute = launchProfile
-        ? null
-        : readPersistedModelGatewayActiveRoute(state ? Reflect.get(state, 'modelGatewayActiveRoute') : null);
+    const nextSdkSessionBoot = sessionOptions.requiredSessionId ? null : readNextSdkSessionBootSelection(state);
     const persistedResumeSessionId =
         sessionOptions.requiredSessionId ||
         _validateSessionForResume(state?.sessionId, state?.resumedAt ?? state?.startedAt);
-    const resolvedGatewayRoute = persistedGatewayRoute
+    const explicitSessionId =
+        nextSdkSessionBoot?.mode === 'resume'
+            ? _validateSessionForResume(nextSdkSessionBoot.sessionId, Date.now())
+            : null;
+    const storedRoute = readPersistedModelGatewayActiveRoute(state?.modelGatewayActiveRoute);
+    const restoring =
+        launchProfile === 'resume' &&
+        persistedResumeSessionId &&
+        nextSdkSessionBoot?.mode !== 'new' &&
+        (!explicitSessionId || explicitSessionId === persistedResumeSessionId);
+    const resumeChoice = restoring ? resolveTerminalResumeModel(state, storedRoute, process.env) : null;
+    if (resumeChoice?.unavailable) {
+        log(
+            'WARN',
+            '[PersistentSession] Perfil anterior indisponível ou vínculo divergente. Retomando com Copilot Auto. Confira /byok list e /byok connect.',
+        );
+    }
+    const persistedGatewayRoute = launchProfile ? (resumeChoice?.route ?? null) : storedRoute;
+    let resolvedGatewayRoute = persistedGatewayRoute
         ? applyModelGatewayBindingStrategy(persistedGatewayRoute, {
               currentRoute: persistedGatewayRoute,
               sessionId: persistedResumeSessionId,
@@ -793,7 +819,7 @@ export async function initOrResumeSession(client, sessionOptions) {
             `MODEL_GATEWAY_BINDING_STRATEGY_BLOCKED: ${Array.isArray(gatewayBindingDecision['reasons']) ? gatewayBindingDecision['reasons'].map(String).join(',') : 'no_safe_binding'}`,
         );
     }
-    const persistedResolvedGatewayRoute = buildPersistedModelGatewayActiveRoute(resolvedGatewayRoute);
+    let persistedResolvedGatewayRoute = buildPersistedModelGatewayActiveRoute(resolvedGatewayRoute);
     const sessionEnv = resolvedGatewayRoute
         ? buildModelGatewayRuntimeSelectorProbeEnv(resolvedGatewayRoute, process.env)
         : process.env;
@@ -801,7 +827,7 @@ export async function initOrResumeSession(client, sessionOptions) {
         (typeof resolvedGatewayRoute?.['providerModel'] === 'string'
             ? resolvedGatewayRoute['providerModel']
             : launchProfile
-              ? process.env['COPILOT_MODEL']
+              ? (resumeChoice?.model ?? process.env['COPILOT_MODEL'])
               : sessionOptions.model) ?? AGENT_SDK_DEFAULT_MODEL;
     const bootConfig = readCopilotBootConfig();
     const ingressBindingPreparation = applyModelGatewayIngressSessionBinding({
@@ -810,9 +836,9 @@ export async function initOrResumeSession(client, sessionOptions) {
         bootConfig,
         sessionId: persistedResumeSessionId,
     });
-    const byok = ingressBindingPreparation.byok;
-    const model = byok.enabled && byok.model ? byok.model : requestedModel;
-    const sdkReasoningEffort =
+    let byok = ingressBindingPreparation.byok;
+    let model = byok.enabled && byok.model ? byok.model : requestedModel;
+    let sdkReasoningEffort =
         byok.enabled && byok.supportsReasoning === false ? undefined : sessionOptions.reasoningEffort;
     const injectContext = sessionOptions.injectHookContext !== false;
     const bootSessionDefaults = bootConfig.sessionDefaults;
@@ -900,7 +926,6 @@ export async function initOrResumeSession(client, sessionOptions) {
     let sdkSessionBootReason = savedSessionId
         ? 'auto-resume-persisted-session'
         : 'auto-create-without-resume-candidate';
-    const nextSdkSessionBoot = sessionOptions.requiredSessionId ? null : readNextSdkSessionBootSelection(state);
     if (nextSdkSessionBoot?.mode === 'new') {
         log('INFO', '[PersistentSession] Diretiva do operador: criar nova sessão SDK neste boot.');
         requestedSdkSessionBootMode = 'new';
@@ -908,7 +933,6 @@ export async function initOrResumeSession(client, sessionOptions) {
         savedSessionId = null;
     } else if (nextSdkSessionBoot?.mode === 'resume') {
         requestedSdkSessionBootMode = 'resume';
-        const explicitSessionId = _validateSessionForResume(nextSdkSessionBoot.sessionId, Date.now());
         if (explicitSessionId) {
             log('INFO', `[PersistentSession] Diretiva do operador: retomar sessão SDK '${explicitSessionId}'.`);
             sdkSessionBootReason = 'operator-next-boot-resume-session';
@@ -949,13 +973,18 @@ export async function initOrResumeSession(client, sessionOptions) {
     }
     const resumeCandidateSessionId = savedSessionId;
     const preparedIngressBinding = ingressBindingPreparation.ingressPreparation;
+    const terminalResume = launchProfile === 'resume' && !sessionOptions.requiredSessionId && savedSessionId;
     let result;
+    let checkingHealth = false;
     try {
         result =
-            sameSessionReattachRequired && savedSessionId
+            (terminalResume || sameSessionReattachRequired) && savedSessionId
                 ? await resumeSameSessionWithConfigDiscoveryGuard(client, savedSessionId, opts)
                 : await resumeOrCreateWithConfigDiscoveryGuard(client, savedSessionId, opts);
+        checkingHealth = true;
         if (result.isResumed && !(await _validateResumedSession(result.session))) {
+            if (terminalResume)
+                throw new Error('TERMINAL_RESUME_HEALTH_CHECK_FAILED: estado preservado. Tente reabrir a sessão.');
             if (sameSessionReattachRequired) {
                 throw new Error(
                     'SAME_SESSION_PROVIDER_REBIND_HEALTH_CHECK_FAILED: reattach preservou o sessionId, mas a sessão não passou no health-check',
@@ -985,7 +1014,23 @@ export async function initOrResumeSession(client, sessionOptions) {
                 );
             }
         }
-        throw error;
+        if (!terminalResume || checkingHealth || !isSdkSessionMissing(error)) throw error;
+        // No remote session remains. Build a native create request without the old provider or ingress.
+        log('WARN', '[PersistentSession] Sessão ausente no SDK. Abrindo nova sessão com Copilot Auto.');
+        sdkSessionBootReason = 'terminal-session-missing';
+        model = 'auto';
+        resolvedGatewayRoute = null;
+        persistedResolvedGatewayRoute = null;
+        byok = resolveConfiguredByokSessionOverrides(
+            { ...process.env, COPILOT_BYOK_ENABLED: 'false', COPILOT_BYOK_PROFILE: '' },
+            model,
+        );
+        sdkReasoningEffort = sessionOptions.reasoningEffort;
+        const nativeOptions = { ...opts, model };
+        Reflect.deleteProperty(nativeOptions, 'provider');
+        Reflect.deleteProperty(nativeOptions, 'modelCapabilities');
+        if (sdkReasoningEffort) Reflect.set(nativeOptions, 'reasoningEffort', sdkReasoningEffort);
+        result = await createWithConfigDiscoveryGuard(client, nativeOptions);
     }
     const sdkSessionBootDecision = buildSdkSessionBootDecision(
         requestedSdkSessionBootMode,
@@ -1005,17 +1050,25 @@ export async function initOrResumeSession(client, sessionOptions) {
         Reflect.set(result.session, '__copilotByokEnabled', false);
     }
 
-    if (launchProfile) delete process.env['LLM_B_BOOT_PROFILE'];
-    const requestedNativeAutoModel = model === 'auto';
+    const requestedNativeAutoModel = !byok.enabled && model === 'auto';
     const persistedConcreteModel =
-        result.isResumed && !requestedNativeAutoModel && typeof state?.model === 'string' && state.model !== 'auto'
+        result.isResumed &&
+        state?.sessionId === result.session.sessionId &&
+        !requestedNativeAutoModel &&
+        typeof state?.model === 'string' &&
+        state.model !== 'auto'
             ? state.model
             : null;
-    const effectiveModel = requestedNativeAutoModel
-        ? 'auto'
-        : typeof result.model === 'string'
-          ? result.model
-          : (persistedConcreteModel ?? model);
+    const effectiveModel =
+        preparedIngressBinding && resolvedGatewayRoute && typeof resolvedGatewayRoute['providerModel'] === 'string'
+            ? resolvedGatewayRoute['providerModel']
+            : launchProfile || resolvedGatewayRoute
+              ? model
+              : requestedNativeAutoModel
+                ? 'auto'
+                : typeof result.model === 'string'
+                  ? result.model
+                  : (persistedConcreteModel ?? model);
     Reflect.set(result.session, '__copilotConfiguredModel', model);
     Reflect.set(result.session, '__copilotEffectiveModel', effectiveModel);
     Reflect.set(
@@ -1035,13 +1088,15 @@ export async function initOrResumeSession(client, sessionOptions) {
             `[PersistentSession] Retomada solicitada com model="auto" — ignorando modelo concreto persistido '${state.model}' para preservar roteamento nativo do SDK.`,
         );
     }
-    const persistedReasoningEffort =
-        state?.reasoningEffort === 'low' ||
-        state?.reasoningEffort === 'medium' ||
-        state?.reasoningEffort === 'high' ||
-        state?.reasoningEffort === 'xhigh'
-            ? state.reasoningEffort
-            : undefined;
+    const sameIdentity = result.isResumed && result.session.sessionId === state?.sessionId;
+    const persistedReasoningEffort = !sameIdentity
+        ? undefined
+        : state?.reasoningEffort === 'low' ||
+            state?.reasoningEffort === 'medium' ||
+            state?.reasoningEffort === 'high' ||
+            state?.reasoningEffort === 'xhigh'
+          ? state.reasoningEffort
+          : undefined;
     const effectiveReasoningEffort =
         byok.enabled && byok.supportsReasoning === false
             ? undefined
@@ -1057,8 +1112,12 @@ export async function initOrResumeSession(client, sessionOptions) {
     if (result.isResumed) {
         const persistedResume = await persistAgentRuntimeStatePartial(
             {
+                sessionId: result.session.sessionId,
+                ...(!sameIdentity
+                    ? { startedAt: Date.now(), sendCount: 0, pendingQuestion: null, pendingQuestionMeta: null }
+                    : {}),
                 resumedAt: Date.now(),
-                resumeCount: (state?.resumeCount ?? 0) + 1,
+                resumeCount: sameIdentity ? (state?.resumeCount ?? 0) + 1 : 1,
                 model: effectiveModel,
                 systemPromptBinding: buildSystemPromptBindingSnapshot(systemPromptStatus, result.session.sessionId),
                 reasoningEffort: effectiveReasoningEffort,
@@ -1079,7 +1138,10 @@ export async function initOrResumeSession(client, sessionOptions) {
         if (!persistedResume.ok) {
             throw persistedResume.error;
         }
-        log('INFO', `[PersistentSession] Sessão retomada com sucesso (retomada #${(state?.resumeCount ?? 0) + 1}).`);
+        log(
+            'INFO',
+            `[PersistentSession] Sessão retomada com sucesso (retomada #${sameIdentity ? (state?.resumeCount ?? 0) + 1 : 1}).`,
+        );
     } else {
         const persistedNewSession = await persistAgentRuntimeStatePartial(
             {
@@ -1097,6 +1159,10 @@ export async function initOrResumeSession(client, sessionOptions) {
                     : {}),
                 sdkSessionBootDecision,
                 sdkSessionLocalMetadata,
+                dialogPaused: false,
+                pendingTurnMessage: null,
+                pendingTurnTs: null,
+                pendingTurnConsumedPR: false,
                 pendingQuestion: null,
                 pendingQuestionMeta: null,
                 nextSdkSessionBoot: null,
@@ -1112,6 +1178,16 @@ export async function initOrResumeSession(client, sessionOptions) {
         );
     }
 
+    // Publish only the confirmed selector, after persistence. Runtime reattach owns its own overrides.
+    if (launchProfile) {
+        delete process.env['LLM_B_BOOT_PROFILE'];
+        if (resumeChoice?.route && byokSessionBinding?.profile) {
+            process.env['COPILOT_BYOK_ENABLED'] = 'true';
+            process.env['COPILOT_BYOK_PROFILE'] = byokSessionBinding.profile;
+            process.env['COPILOT_MODEL_GATEWAY_PROVIDER_ID'] = String(resumeChoice.route['providerId']);
+            process.env['COPILOT_BYOK_MODEL'] = resumeChoice.model;
+        }
+    }
     return {
         session: result.session,
         isResumed: result.isResumed,

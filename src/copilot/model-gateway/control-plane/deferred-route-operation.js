@@ -124,7 +124,18 @@ export function classifyModelGatewayDeferredRouteOperation(operation, options = 
             nextActions: ['inspect_operation_status'],
         };
     }
-    if (expiresAtMs !== null && now >= expiresAtMs) {
+    if (expiresAtMs === null || (authorization['expiresAt'] != null && explicitExpiresAtMs === null)) {
+        return {
+            ...base,
+            classification: 'invalid',
+            promotable: false,
+            expired: false,
+            requiresReview: true,
+            reason: authorization['expiresAt'] != null ? 'expiry_invalid' : 'expiry_absent',
+            nextActions: ['submit_new_confirmed_route_switch'],
+        };
+    }
+    if (now >= expiresAtMs) {
         return {
             ...base,
             classification: 'expired',

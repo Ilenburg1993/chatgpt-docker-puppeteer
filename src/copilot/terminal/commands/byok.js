@@ -230,8 +230,8 @@ const BYOK_RUNTIME_SELECTOR_ENV_KEYS = Object.freeze([
  */
 function printByokSdkSessionBoundaryHint(println, options = {}) {
     const prefix = options.persisted
-        ? 'A seleção persistida será reaplicada à identidade da sessão atual.'
-        : 'A seleção BYOK foi preparada no processo atual.';
+        ? 'A task retoma o último vínculo confirmado da sessão.'
+        : 'Use /byok connect para trocar ou /byok copilot para voltar.';
     println(terminalThemeRow('Próximo', `${prefix} Mudança de provedor usa reattach do mesmo sessionId.`));
     println(
         terminalThemeRow(
