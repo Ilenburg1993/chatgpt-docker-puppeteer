@@ -67,8 +67,8 @@ function optionalNumber(value) {
  * @returns {number | null}
  */
 function dateMs(value) {
-    if (value === null || value === undefined) return null;
-    const date = value instanceof Date ? value : new Date(/** @type {string | number} */ (value));
+    if (!(value instanceof Date) && typeof value !== 'number' && typeof value !== 'string') return null;
+    const date = value instanceof Date ? value : new Date(value);
     return Number.isFinite(date.getTime()) ? date.getTime() : null;
 }
 
@@ -129,16 +129,24 @@ export function evaluateModelGatewayAccountOverlayFreshness(overlay, options = {
     const nowMs = dateMs(options.now) ?? Date.now();
     const observedMs = dateMs(overlay['observedAt']);
     const explicitExpiresMs = dateMs(overlay['expiresAt']);
-    const effectiveExpiresMs =
-        explicitExpiresMs ?? (observedMs === null ? null : observedMs + policy.ttlSeconds * 1000);
+    const invalid =
+        (overlay['expiresAt'] != null && explicitExpiresMs === null) ||
+        (observedMs !== null && observedMs > nowMs) ||
+        (overlay['observedAt'] != null && observedMs === null);
+    const ttlEnd = observedMs === null ? null : observedMs + policy.ttlSeconds * 1000;
+    const effectiveExpiresMs = invalid
+        ? explicitExpiresMs
+        : ttlEnd === null
+          ? explicitExpiresMs
+          : Math.min(ttlEnd, explicitExpiresMs ?? ttlEnd);
     const ageSeconds = observedMs === null ? null : Math.max(0, Math.floor((nowMs - observedMs) / 1000));
     const expired = effectiveExpiresMs !== null && effectiveExpiresMs <= nowMs;
-    const stale = !expired && ageSeconds !== null && ageSeconds >= policy.staleAfterSeconds;
+    const stale = !invalid && !expired && ageSeconds !== null && ageSeconds >= policy.staleAfterSeconds;
     const status = expired
         ? MODEL_GATEWAY_ACCOUNT_OVERLAY_FRESHNESS_STATUS.EXPIRED
         : stale
           ? MODEL_GATEWAY_ACCOUNT_OVERLAY_FRESHNESS_STATUS.STALE
-          : observedMs === null
+          : invalid || observedMs === null
             ? MODEL_GATEWAY_ACCOUNT_OVERLAY_FRESHNESS_STATUS.UNKNOWN
             : MODEL_GATEWAY_ACCOUNT_OVERLAY_FRESHNESS_STATUS.FRESH;
     return {

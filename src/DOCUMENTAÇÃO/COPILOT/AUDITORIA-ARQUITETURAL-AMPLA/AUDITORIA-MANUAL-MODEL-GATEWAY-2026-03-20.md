@@ -148,6 +148,33 @@ Base 036b265d2. Esta seção atualiza os resultados de 003, 007, 014 e 036. A or
 
 **Validação e limites.** Passaram 512 testes em 24 arquivos do Gateway e terminal BYOK, ESLint dos arquivos alterados e TypeScript estrito de src/copilot. A task foi exercitada em pseudoterminal com sessão e saúde isoladas. A única alteração persistente fora do Git foi o modelo do perfil Groq em `.env.local`. Não houve mudança de limites nem habilitação de cobrança. Não se validou outro provedor gratuito de agente além dos gateways já conhecidos.
 
+### Rodada de 30 de dezembro de 2026 — franquia por conta e admissão de agente
+
+**Resultado.** O preço público continua separado da autorização da conta. O terminal passou a reconhecer o saldo diário real do OpenRouter. Há um contrato interno de reserva para sondas de agente cobertas integralmente por franquia, validado com provedor simulado. Nenhum adaptador das contas tarifadas disponíveis comprovou simultaneamente saldo, cobertura e bloqueio de excedente. Por isso, nenhuma delas foi liberada para inferência paga ou promovida para a conversa.
+
+#### Fluxo operacional
+
+1. Na task `terminal:llm-b`, use `/byok access openrouter-free`. O GET autenticado de `/api/v1/key` informa o contador diário quando presente. O comando não gera texto.
+2. Execute `/byok plan openrouter-free`. Essa leitura é local. Compare com `/byok plan openrouter-free openai/gpt-5.4`. A cota de modelos gratuitos não autoriza um modelo de tarifa positiva.
+3. Use `/byok find` para testar sem trocar de conversa. No fluxo guiado, a rota gratuita OpenRouter com chave API e base oficial consulta a conta quando não há observação recente. A sonda pode usar várias chamadas, inclusive repetições internas. A cota observada não é uma previsão do consumo.
+4. Para atualizar o estado após troca da chave ou recusa, repita `/byok access <perfil>`. O resultado local dura até 60 segundos no processo e não sobrevive à reinicialização. Uma resposta pública ou a falta de contador não comprova saldo.
+
+| ID | Problema | Alteração e limite |
+| --- | --- | --- |
+| BUG-062 | O saldo diário de modelos gratuitos era ignorado e o saldo monetário era sempre recalculado. | Ler `free_model_daily_requests.{used,limit,remaining}`, verificar inteiros e consistência, preferir `limit_remaining` monetário quando informado. A restrição diária afeta apenas `openrouter/free` e variantes `:free` da conta. |
+| BUG-063 | Dados futuros, ausentes ou obsoletos podiam passar pela exigência de atualização. | Rejeitar esses dados na política estrita e limitar a validade pelo menor prazo entre TTL e expiração explícita. Saldo negativo de requisições ou tokens também bloqueia na janela ativa. |
+| BUG-064 | Credenciais e seletores da conversa ativa podiam interferir em uma sonda explícita. | Limpar seletores herdados no ambiente descartável. Não tomar emprestado o modelo ativo ao apontar para outro provedor. Reconhecer rejeição específica de serviço e ignorar horários inválidos no cooldown. |
+| BUG-065 | Uma leitura anterior podia substituir a mais recente e o rótulo de chave podia entrar na captura bruta. | Descartar respostas fora de ordem, vincular a observação a perfil, provedor, endpoint e credencial com identificador opaco local. Filtrar dados antes da captura do importador. O ajuste não reescreve capturas antigas. |
+| BUG-066 | HTTP 422 era apresentado como falha desconhecida. | Distinguir erro de modelo, capacidade não suportada e requisição inválida pelo conteúdo. O código de status isolado não identifica a causa. |
+
+#### Critérios para franquias de modelos tarifados
+
+O adaptador precisa comprovar a cobertura de todos os encargos, bloqueio de cobrança adicional, modelo exato, validade e número de admissões de agente disponíveis. O contrato interno não lê esses privilégios de JSON de perfil nem diretamente do corpo de uma resposta. A reserva é síncrona no mesmo processo, revalida o destino materializado e consome uma admissão antes de chamar o SDK. Tentativa com resultado desconhecido não recebe estorno automático. Uma autorização de sonda não concede cobertura contínua para `connect`, retomada da sessão ou chamadas subsequentes. O contador do OpenRouter é uma observação em requisições, separado dessa reserva em admissões. Não há reserva distribuída entre terminais.
+
+**Investigação externa.** A [documentação do OpenRouter](https://openrouter.ai/docs/api_reference/limits) diferencia o contador diário das variantes gratuitas dos limites por minuto. A [Groq](https://console.groq.com/docs/billing-faqs) diferencia os planos Free e Developer. A [Cerebras](https://inference-docs.cerebras.ai/support/rate-limits) descreve créditos de teste com expiração e interrupção no fim da franquia. Os catálogos autenticados não comprovam o plano atual dessas duas contas. A consulta à Cloudflare listou Teams Free Base e configuração de uso standard, insuficientes para concluir que Workers AI não pode cobrar excedente. A [política de Workers AI](https://developers.cloudflare.com/workers-ai/platform/pricing/) prevê excedente tarifado no plano pago.
+
+**Validação.** Passaram 518 testes em 24 arquivos, ESLint dos JavaScript alterados e TypeScript estrito de src/copilot. As regressões incluem esgotamento, rotação de credencial, troca de endpoint, revogação, expiração, resposta atrasada e duas reservas consecutivas. Em pseudoterminal isolado, OpenRouter informou 50/50, GPT-5.4 permaneceu excluído e Gemini retornou chave inválida. Kilo retornou 422 em uma tentativa guiada. Na sonda explícita seguinte, o pool gratuito passou com duas chamadas de ferramentas em 14,67 s. A origem exata do primeiro 422 não foi demonstrada. Na última execução, a abertura até o prompt levou 39,62 s. O comando `/byok find` aprovou Kilo na primeira tentativa em 15,34 s e manteve a sessão. Os tempos incluem a espera do leitor do pseudoterminal. A lentidão de abertura merece medição independente.
+
 ### Resultado da revisão dos 36 achados
 
 As seções numeradas preservam o diagnóstico de origem para comparação. A tabela abaixo é o estado corrente. “Corrigido” delimita o comportamento descrito, sem inferir aprovação de todas as propostas associadas.
@@ -220,7 +247,10 @@ As seções numeradas preservam o diagnóstico de origem para comparação. A ta
 - [x] R5.1 Validar a ordem de tentativas em cenário controlado e separar falha local de falha de provedor.
 - [ ] R5.2 Comparar latência e proporção de respostas úteis em provedores reais, mantendo o orçamento gratuito.
 - [x] R6.1 Expor motivo de custo, alternativas e consulta de credencial independente da geração.
-- [ ] R6.2 Vincular franquia gratuita a uma conta, endpoint, modelo e validade, exigindo prova de bloqueio de excedente antes de admitir tarifa de tabela positiva. Validar revogação, troca de chave e cota esgotada.
+- [x] R6.2a Separar cota diária e preço de tabela. Vincular observações à origem e à chave. Validar em teste o contrato de reserva por modelo, prazo, saldo e cobertura integral sem excedentes.
+- [x] R6.2b Verificar o contador real OpenRouter em sessão isolada, com bloqueio de cota esgotada em teste controlado.
+- [ ] R6.2c Integrar um provedor que comprove cobertura de uma sonda inteira para modelo de tarifa positiva e bloqueio de excedente. Ainda não há emissor real dessas autorizações.
+- [ ] R6.2d Antes de permitir promoção de rota coberta, exigir proteção contínua no envio, no reinício e entre processos. Medir separadamente a demora de abertura observada na última execução.
 - [ ] R6.3 Medir o tamanho real do envelope por modalidade e separar pesquisa opcional do custo básico apenas quando o adaptador garantir que não a utilizará.
 - [ ] R6.4 Após renovação do Gemini, rever catálogo e limites do projeto. Avaliar [Cohere Trial](https://docs.cohere.com/docs/rate-limits) com perfil próprio, suporte a ferramentas e limites de avaliação.
 

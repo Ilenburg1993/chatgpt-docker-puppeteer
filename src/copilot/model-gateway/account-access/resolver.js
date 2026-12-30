@@ -227,15 +227,6 @@ function resolveConfidence(status, secretConfigured, modelVisible, overlays) {
 }
 
 /**
- * @param {Record<string, unknown>} overlay
- * @param {number} nowMs
- * @returns {boolean}
- */
-function overlayExpired(overlay, nowMs) {
-    return evaluateModelGatewayAccountOverlayFreshness(overlay, { now: nowMs }).expired;
-}
-
-/**
  * @param {object} input
  * @param {string} input.providerId
  * @param {string} input.providerModel
@@ -290,11 +281,16 @@ export function resolveModelGatewayAccountAccess(input) {
     const matchedOverlays = (Array.isArray(input.accountOverlays) ? input.accountOverlays.filter(isRecord) : []).filter(
         (overlay) => overlayMatches(overlay, providerId, requestedAccountScope),
     );
-    const expiredOverlays = matchedOverlays.filter((overlay) => overlayExpired(overlay, nowMs));
-    const overlays =
-        input.allowExpiredAccountOverlay === true
-            ? matchedOverlays
-            : matchedOverlays.filter((overlay) => !overlayExpired(overlay, nowMs));
+    const strict = input.requireFreshAccountOverlay === true;
+    const states = matchedOverlays.map((overlay) => ({
+        overlay,
+        freshness: evaluateModelGatewayAccountOverlayFreshness(overlay, { now: nowMs }),
+    }));
+    const overlays = states
+        .filter(({ freshness }) =>
+            strict ? freshness.fresh : input.allowExpiredAccountOverlay === true || !freshness.expired,
+        )
+        .map(({ overlay }) => overlay);
     const secretRef = optionalString(input.secretRef) ?? firstSecretRef(overlays);
     const hardReasons = [];
     const softReasons = [];
@@ -310,8 +306,8 @@ export function resolveModelGatewayAccountAccess(input) {
         softReasons.push('account_visibility_unknown');
     }
 
-    if (expiredOverlays.length > 0) {
-        if (input.requireFreshAccountOverlay === true) hardReasons.push('account_overlay_expired');
+    if (states.some(({ freshness }) => freshness.expired || (strict && !freshness.fresh))) {
+        if (strict) hardReasons.push('account_overlay_expired');
         else softReasons.push('account_overlay_expired');
     }
 
@@ -332,7 +328,7 @@ export function resolveModelGatewayAccountAccess(input) {
     if (limitStates.some((state) => state.rateLimited)) hardReasons.push('account_rate_limited');
 
     if (overlays.length === 0) {
-        if (input.requireAccountOverlay === true) hardReasons.push('account_overlay_missing');
+        if (strict || input.requireAccountOverlay === true) hardReasons.push('account_overlay_missing');
         else softReasons.push('account_overlay_missing');
         if (input.unknownAccessPolicy === 'block') hardReasons.push('account_access_unknown');
     } else {

@@ -151,7 +151,8 @@ function normalizeRateLimitState(rateLimits, nowMs, observedMs) {
     const resetMs = resetAt ? dateMs(resetAt) : null;
     const activeReset = resetMs !== null && resetMs > nowMs;
     const explicitLimited = firstBoolean(rateLimits, ['limited', 'rateLimited', 'exhausted']) === true;
-    const remainingZero = remainingRequests === 0 || remainingTokens === 0;
+    const remainingZero =
+        (remainingRequests !== null && remainingRequests <= 0) || (remainingTokens !== null && remainingTokens <= 0);
     const retryActive = retryAfterSeconds !== null && retryAfterSeconds > 0;
     return {
         limited: (explicitLimited || retryActive || remainingZero) && (resetMs === null || activeReset),

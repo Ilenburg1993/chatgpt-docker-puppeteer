@@ -1,5 +1,6 @@
 // @ts-check
 import { canonicalGatewayProviderId } from '../providers/endpoints/index.js';
+import { profileAllowance } from '../account-access/profile-access.js';
 import { explainRouteCost } from '../routing/cost.js';
 import {
     accountCooldown,
@@ -38,7 +39,8 @@ export function rankTerminalProfiles(profiles, health, now = Date.now(), lookup 
                 (agentFailure > success &&
                     now < retryDeadline(agentFailure, agentEvidence?.lastAt === agentFailure ? agentEvidence : null)) ||
                 (chatFailure > success && now < retryDeadline(chatFailure, h));
-            const proven = h?.agentProbeStatus === 'ok' && success > failure && now - success < 86400000;
+            const proven =
+                h?.agentProbeStatus === 'ok' && success > failure && success <= now && now - success < 86400000;
             const model = profile.model?.trim();
             const configured = profile.ready === true && Boolean(model && model !== 'auto') && !profile.errors?.length;
             const provider = canonicalGatewayProviderId(profile.preset);
@@ -58,12 +60,16 @@ export function rankTerminalProfiles(profiles, health, now = Date.now(), lookup 
                 'status' in lifecycle &&
                 ['retired', 'inactive', 'expired', 'disabled'].includes(String(lifecycle.status));
             const noTools = caps && typeof caps === 'object' && 'tools' in caps && caps.tools === false;
-            const routeBlock = invalidRoute
-                ? 'modelo inativo no catálogo'
-                : noTools
-                  ? 'modelo sem suporte a ferramentas'
-                  : null;
-            const automatic = configured && !routeBlock && free && !cooling && !blocked && !accountBlocked;
+            const allowance = profileAllowance(profile.name, model ?? '');
+            const routeBlock = allowance?.blocked
+                ? allowance.detail
+                : invalidRoute
+                  ? 'modelo inativo no catálogo'
+                  : noTools
+                    ? 'modelo sem suporte a ferramentas'
+                    : null;
+            const covered = cost === false && allowance?.covered === true;
+            const automatic = configured && !routeBlock && (free || covered) && !cooling && !blocked && !accountBlocked;
             // A free pool can route around an unavailable individual model. Never trust the label without a live test.
             const pool = /(?:^|\/)free$/iu.test(model ?? '');
             const score =
@@ -83,7 +89,7 @@ export function rankTerminalProfiles(profiles, health, now = Date.now(), lookup 
                       ? 'autenticação recusada · confira a chave e aguarde até 15 min'
                       : cooling
                         ? 'falha recente'
-                        : !free
+                        : !free && !covered
                           ? cost === false
                               ? 'tarifa positiva'
                               : 'gratuidade não confirmada'
@@ -96,7 +102,8 @@ export function rankTerminalProfiles(profiles, health, now = Date.now(), lookup 
                 score,
                 status,
                 free,
-                costReason,
+                covered,
+                costReason: costReason + (allowance ? ' · ' + allowance.detail : ''),
                 canTest: configured && !routeBlock && !cooling && !accountBlocked && !blocked,
             };
         })

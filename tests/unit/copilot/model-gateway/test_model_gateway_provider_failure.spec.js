@@ -4,6 +4,15 @@ import { classifyByokProviderFailure } from '../../../../src/copilot/model-gatew
 import { resolveModelGatewayRuntimeRetryDecision } from '../../../../src/copilot/model-gateway/routing/runtime-selector.js';
 
 describe('model-gateway BYOK provider failure taxonomy', () => {
+    it('classifica 422 encapsulado sem confundir schema, modelo e payload genérico', () => {
+        for (const [text, kind] of [
+            ['invalid model', 'model-or-route'],
+            ['unsupported parameter', 'capability-unsupported'],
+            ['unprocessable entity', 'invalid-request'],
+        ]) {
+            expect(classifyByokProviderFailure('Last error: 422 ' + text)).toMatchObject({ statusCode: 422, kind });
+        }
+    });
     it('classifica 402 sem body como bloqueio externo de credito/cota', () => {
         const failure = classifyByokProviderFailure(new Error('402 402 status code (no body)'));
 

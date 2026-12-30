@@ -1,5 +1,6 @@
 // @ts-check
 import { canonicalGatewayProviderId } from '../providers/endpoints/index.js';
+import { createAllowanceLookup } from '../account-access/profile-access.js';
 import { freeSelectionOnly, routeIsFree } from '../routing/cost.js';
 import { accountAdmission, accountCooldown } from '../probes/admission.js';
 /**
@@ -678,6 +679,7 @@ export class ModelGatewayReadControlPlane {
         const requested = new Set(input.candidateModelIds ?? []);
         const profiles = this.#profileStore.listTerminalSummaries?.() ?? [];
         const freeOnly = freeSelectionOnly(this.#env);
+        const allowance = createAllowanceLookup(this.#env);
         const { records } = await readHydratedByokProviderHealthSnapshot();
         const admission = new Map(
             [...new Set(snapshot.projections.map((p) => String(p['providerId'])))].map((id) => [
@@ -717,7 +719,10 @@ export class ModelGatewayReadControlPlane {
                         )
                     )
                         return 'outside_requested_shortlist';
-                    const reason = admission.get(String(model['providerId']))?.reason;
+                    const account = admission.get(String(model['providerId']));
+                    if (account?.profile && allowance(account.profile, String(model['providerModel']))?.blocked)
+                        return 'account_access_blocked';
+                    const reason = account?.reason;
                     if (reason) return reason;
                     if (!freeOnly) return null;
                     const free = routeIsFree(model);
@@ -873,6 +878,7 @@ export class ModelGatewayReadControlPlane {
         const { records: runtimeHealthRecords } = await readHydratedByokProviderHealthSnapshot();
         const profiles = this.#profileStore.listTerminalSummaries?.() ?? [];
         const freeOnly = freeSelectionOnly(this.#env);
+        const allowance = createAllowanceLookup(this.#env);
         const evaluated = candidates
             .map((candidate) =>
                 scoreGatewayModelCandidate(candidate, profile, {
@@ -880,6 +886,8 @@ export class ModelGatewayReadControlPlane {
                     selectionBlocker: (model) => {
                         const provider = String(model['providerId']);
                         const account = accountAdmission(profiles, provider);
+                        if (account.profile && allowance(account.profile, String(model['providerModel']))?.blocked)
+                            return 'account_access_blocked';
                         return (
                             account.reason ??
                             accountCooldown(runtimeHealthRecords, provider, account.profile, this.#now()) ??

@@ -1,5 +1,5 @@
 // @ts-check
-import { checkProfileAccess } from '../../model-gateway/account-access/profile-access.js';
+import { checkProfileAccess, profileAllowance } from '../../model-gateway/account-access/profile-access.js';
 import { probeTokenLimit } from '../../model-gateway/probes/admission.js';
 import { freeSelectionOnly, routeIsFree } from '../../model-gateway/routing/cost.js';
 /**
@@ -7234,6 +7234,11 @@ function buildByokProbeSelection(rest) {
         }
         if (!model) model = item;
     }
+    if (profile || provider) {
+        for (const key of BYOK_RUNTIME_SELECTOR_ENV_KEYS) delete env[key];
+        delete env['COPILOT_BYOK_API_KEY'];
+        delete env['COPILOT_BYOK_BEARER_TOKEN'];
+    }
     if (provider) {
         env['COPILOT_BYOK_ENABLED'] = 'true';
         env['COPILOT_BYOK_PROVIDER_PRESET'] = provider;
@@ -8173,7 +8178,13 @@ export async function cmdByok({ println, eventBus = null }, arg) {
                         columns: 112,
                     }),
                 );
-                const result = await runByokProbe('agent', buildByokModelProbeSelection(model, timeoutMs), eventBus);
+                const candidate = buildByokModelProbeSelection(model, timeoutMs);
+                const quota = profileAllowance(candidate.profile ?? '', candidate.model ?? '');
+                if (quota?.blocked) {
+                    println(quota.detail);
+                    continue;
+                }
+                const result = await runByokProbe('agent', candidate, eventBus);
                 renderByokProbeResult(println, 'agent', result.probe, {
                     indent: '       ',
                     providerAttempted: result.providerAttempted,
@@ -8223,6 +8234,11 @@ export async function cmdByok({ println, eventBus = null }, arg) {
                 probeScope(mode, selection, selection.wireApi ? renderByokWireLabel(selection.wireApi) : ''),
             ),
         );
+        const quota = profileAllowance(
+            selection.profile ?? (!selection.provider ? summary.profile : null) ?? '',
+            selection.model ?? profiles.find((p) => p.name === selection.profile)?.model ?? summary.model ?? '',
+        );
+        if (quota?.blocked) return println(quota.detail + ' · confira /byok access <perfil>.');
         if (!allowTerminalProbe(selection, profiles, summary)) {
             println('Gratuidade não confirmada. Sonda cancelada antes da chamada. Use /byok plan ou /byok copilot.');
             return;

@@ -1,5 +1,6 @@
 // @ts-check
 import { readBoundedResponseJson } from '#copilot/infra/public/platform/http-response';
+import { accountAllowances, parseFreeRequests } from './allowance.js';
 import { createModelGatewayEnvProfileStore } from '../profiles/env-profile-store.js';
 
 // Only fixed, provider-owned endpoints that require authentication. A public /models is not a credential check.
@@ -19,12 +20,8 @@ function record(x) {
     return x !== null && typeof x === 'object' && !Array.isArray(x);
 }
 
-/** Validate one named profile, without inference, persistence, redirects or raw provider output.
- * @param {string} name
- * @param {Record<string,string|undefined>} [env]
- * @param {typeof fetch} [request]
- */
-export async function checkProfileAccess(name, env = process.env, request = fetch) {
+/** @param {string} name @param {Record<string,string|undefined>} env */
+function resolveAccount(name, env) {
     /** @type {Record<string,string|undefined>} */
     const local = { ...env, COPILOT_BYOK_PROFILE: name };
     for (const key of [
@@ -39,12 +36,85 @@ export async function checkProfileAccess(name, env = process.env, request = fetc
     const { profile, env: resolved } = createModelGatewayEnvProfileStore({ env: local }).materializeActiveEnv({
         preserveGatewayRoute: false,
     });
+
+    return { profile, resolved };
+}
+
+/** Read only local account evidence. No profile hint or spending balance grants free access.
+ * @param {string} name @param {string} model @param {Record<string,string|undefined>} [env]
+ */
+export function profileAllowance(name, model, env = process.env) {
+    const binding = resolveAllowanceBinding(name, env);
+    return binding && model ? accountAllowances.read(binding, model) : null;
+}
+
+/** @param {string} name @param {Record<string,string|undefined>} env */
+function resolveAllowanceBinding(name, env) {
+    if (!name || !accountAllowances.has(name)) return null;
+    try {
+        const { profile, resolved } = resolveAccount(name, env);
+        const provider = profile?.providerId ?? '';
+        const baseUrl = resolved['COPILOT_BYOK_BASE_URL'] ?? '';
+        const secret = resolved['COPILOT_BYOK_API_KEY'] || resolved['COPILOT_BYOK_BEARER_TOKEN'];
+        if (!secret || checks.get(provider) !== baseUrl) {
+            accountAllowances.clear(name);
+            return null;
+        }
+        return { profile: name, provider, baseUrl, secret };
+    } catch {
+        accountAllowances.clear(name);
+        return null;
+    }
+}
+
+/** Scope materialization to a single synchronous ranking pass, never to the lifetime of a terminal.
+ * @param {Record<string,string|undefined>} env
+ */
+export function createAllowanceLookup(env) {
+    /** @type {Map<string,ReturnType<typeof resolveAllowanceBinding>>} */
+    const entries = new Map();
+    /** @param {string} name @param {string} model */
+    return (name, model) => {
+        if (!entries.has(name)) entries.set(name, resolveAllowanceBinding(name, env));
+        const binding = entries.get(name);
+        return binding ? accountAllowances.read(binding, model) : null;
+    };
+}
+
+/**
+ * Match the final, materialized SDK destination with the binding that received the evidence.
+ * @param {string} name @param {string} model @param {Record<string,string|undefined>} candidate
+ */
+export function reserveProfileAllowance(name, model, candidate) {
+    const secret = candidate['COPILOT_BYOK_API_KEY'] || candidate['COPILOT_BYOK_BEARER_TOKEN'];
+    const provider = candidate['COPILOT_MODEL_GATEWAY_PROVIDER_ID'] ?? '';
+    const baseUrl = candidate['COPILOT_BYOK_BASE_URL'] ?? '';
+    if (
+        !secret ||
+        checks.get(provider) !== baseUrl ||
+        candidate['COPILOT_MODEL_GATEWAY_PROVIDER_PROFILE'] !== name ||
+        candidate['COPILOT_BYOK_MODEL'] !== model ||
+        candidate['COPILOT_BYOK_HEADERS_JSON'] ||
+        (candidate['COPILOT_BYOK_API_KEY'] && candidate['COPILOT_BYOK_BEARER_TOKEN'])
+    )
+        return false;
+    return accountAllowances.reserve({ profile: name, provider, baseUrl, secret }, model);
+}
+
+/** Validate one named profile, without inference, persistence, redirects or raw provider output.
+ * @param {string} name
+ * @param {Record<string,string|undefined>} [env]
+ * @param {typeof fetch} [request]
+ */
+export async function checkProfileAccess(name, env = process.env, request = fetch) {
+    const { profile, resolved } = resolveAccount(name, env);
     const provider = profile?.providerId ?? '';
     const base = checks.get(provider);
     if (!base || resolved['COPILOT_BYOK_BASE_URL'] !== base)
         return 'Sem verificação autenticada para este endpoint. Nenhuma chamada enviada.';
     const secret = resolved['COPILOT_BYOK_API_KEY'] || resolved['COPILOT_BYOK_BEARER_TOKEN'];
     if (!secret) return 'Falta credencial própria do perfil. Confira /byok env.';
+    const commit = accountAllowances.begin({ profile: name, provider, baseUrl: base, secret });
     const url =
         provider === 'openrouter'
             ? base + '/key'
@@ -61,6 +131,7 @@ export async function checkProfileAccess(name, env = process.env, request = fetc
             headers: provider === 'gemini' ? { 'x-goog-api-key': secret } : { authorization: 'Bearer ' + secret },
         });
         const body = await readBoundedResponseJson(response, { maxBytes: 4194304 }).catch(() => null);
+        commit(response.status, body);
         const http = 'HTTP ' + response.status + ' · ';
         if (!response.ok) {
             const details = record(body) && record(body['error']) ? body['error']['details'] : null;
@@ -79,8 +150,18 @@ export async function checkProfileAccess(name, env = process.env, request = fetc
         }
         if (!record(body)) return http + 'resposta inconclusiva.';
         const models = body['data'] ?? body['models'];
-        if (provider === 'openrouter' && record(models))
-            return http + 'acesso à chave confirmado' + (models['is_free_tier'] === true ? ' · conta free' : '');
+        if (provider === 'openrouter' && record(models)) {
+            const verdict = profileAllowance(name, 'openrouter/free', env);
+            const quota = parseFreeRequests(models['free_model_daily_requests']);
+            return (
+                http +
+                'acesso à chave confirmado' +
+                (models['is_free_tier'] === true ? ' · conta free' : '') +
+                ' · ' +
+                (verdict?.detail ?? (quota ? 'consulta substituída' : 'franquia diária desconhecida')) +
+                ' · somente variantes gratuitas'
+            );
+        }
         if (provider === 'huggingface' && typeof body['name'] === 'string') return http + 'identidade confirmada.';
         if (provider === 'opencode' && Array.isArray(body['providers']))
             return http + 'acesso ao catálogo. Chat gratuito restrito ao cliente OpenCode.';

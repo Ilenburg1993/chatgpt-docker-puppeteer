@@ -547,16 +547,17 @@ export function classifyByokProviderFailure(error) {
     if (statusCode === 401 || statusCode === 403 || textLooksLikeAuthFailure(message)) {
         return buildFailure('auth', statusCode, message, limitHints);
     }
-    if (statusCode === 404 || (statusCode === 400 && textLooksLikeModelOrRouteFailure(message))) {
+    const rejectedPayload = statusCode === 400 || statusCode === 422;
+    if (statusCode === 404 || (rejectedPayload && textLooksLikeModelOrRouteFailure(message))) {
         return buildFailure('model-or-route', statusCode, message, limitHints);
     }
-    if (statusCode === 400 && textLooksLikeWireSchemaFailure(message)) {
+    if (rejectedPayload && textLooksLikeWireSchemaFailure(message)) {
         return buildFailure('capability-unsupported', statusCode, message, limitHints);
     }
-    if (statusCode === 400 && textLooksLikeUnsupportedCapabilityFailure(message)) {
+    if (rejectedPayload && textLooksLikeUnsupportedCapabilityFailure(message)) {
         return buildFailure('capability-unsupported', statusCode, message, limitHints);
     }
-    if (statusCode === 400) {
+    if (rejectedPayload) {
         return buildFailure('invalid-request', statusCode, message, limitHints);
     }
     if (textLooksLikeTimeoutFailure(message)) {

@@ -1,4 +1,9 @@
 // @ts-check
+import {
+    profileAllowance,
+    checkProfileAccess,
+    reserveProfileAllowance,
+} from '../../model-gateway/account-access/profile-access.js';
 import { canonicalGatewayProviderId } from '../../model-gateway/providers/endpoints/index.js';
 import { freeSelectionOnly, routeIsFree } from '../../model-gateway/routing/cost.js';
 import {
@@ -17,9 +22,10 @@ export function terminalByokGuide(example) {
         '/byok copilot   Voltar ao Copilot na mesma sessão. Use /model auto ou /model <id> no Copilot.',
         '/byok list   Ver perfis, modelos, custo indicado e saúde.',
         '/byok plan [perfil] [modelo]   Inspecionar a ordem e as alternativas locais sem chamar APIs.',
-        '/byok access <perfil>   Consultar acesso no provedor sem gerar texto nem trocar de sessão.',
+        '/byok access <perfil>   Consultar acesso e franquia quando disponível, sem gerar texto.',
+        '/byok access openrouter-free   Atualizar a cota diária. Confira o saldo em /byok plan openrouter-free.',
         '/byok find   Testar até 3 modelos gratuitos confirmados, sem trocar.',
-        'Preço desconhecido ou positivo sai da fila. Ter uma chave não determina o preço.',
+        'Uma tarifa positiva exige franquia verificada sem excedentes. A chave não determina o preço.',
         'A sonda agent não certifica streaming. Use /byok plan para ver bloqueios locais.',
         '/byok connect   Testar e conectar o primeiro aprovado. Atalho equivalente: /byok auto select.',
         '/byok test ' + choice + '   Testar só este perfil, sem trocar.',
@@ -152,7 +158,9 @@ export async function guideSelection(
                         );
                 }
             }
-            if (row.automatic && p.model)
+            if (row.automatic && p.model && row.covered)
+                println('/byok test ' + p.name + ' ' + p.model + ' · somente sonda');
+            else if (row.automatic && p.model)
                 println(
                     '/byok test ' +
                         p.name +
@@ -175,13 +183,13 @@ export async function guideSelection(
     }
     if (sub === 'list') {
         println('Copilot (padrão) · /byok copilot');
-        for (const { profile: p, status, free } of ranked)
+        for (const { profile: p, status, free, covered } of ranked)
             println(
                 p.name +
                     ' · ' +
                     (p.model ?? 'sem modelo') +
                     ' · ' +
-                    (free ? 'gratuito confirmado' : 'verifique o custo') +
+                    (free ? 'gratuito confirmado' : covered ? 'franquia de sonda' : 'verifique o custo') +
                     ' · ' +
                     status,
             );
@@ -195,7 +203,7 @@ export async function guideSelection(
     const [name, requestedModel] = rest;
     const candidates = name
         ? ranked.filter((row) => row.profile.name === name)
-        : ranked.filter((row) => row.automatic).slice(0, 3);
+        : ranked.filter((row) => row.automatic && (sub !== 'connect' || !row.covered)).slice(0, 3);
     if (!candidates.length) {
         println(
             name
@@ -214,7 +222,11 @@ export async function guideSelection(
     const impairedProviders = new Set();
     for (let attempt = 0; attempt < (name ? 1 : 3); attempt++) {
         const available =
-            attempt === 0 ? candidates : rank().filter((row) => row.automatic && !attempted.has(row.profile.name));
+            attempt === 0
+                ? candidates
+                : rank().filter(
+                      (row) => row.automatic && (sub !== 'connect' || !row.covered) && !attempted.has(row.profile.name),
+                  );
         const next =
             available.find((row) => !impairedProviders.has(canonicalGatewayProviderId(row.profile.preset))) ??
             available[0];
@@ -241,6 +253,33 @@ export async function guideSelection(
             env['COPILOT_BYOK_MODEL'] = model;
             const candidate = materializeModelGatewayActiveByokProfileEnv(env).env;
             wireApi = candidate['COPILOT_BYOK_WIRE_API'] ?? null;
+            if (
+                p.preset === 'openrouter' &&
+                p.baseUrl === 'https://openrouter.ai/api/v1' &&
+                candidate['COPILOT_BYOK_API_KEY'] &&
+                (model === 'openrouter/free' || model.endsWith(':free'))
+            ) {
+                if (!profileAllowance(p.name, model)) await checkProfileAccess(p.name);
+                const quota = profileAllowance(p.name, model);
+                if (quota?.blocked) {
+                    println(p.name + ' · ' + quota.detail + ' · sem inferência');
+                    continue;
+                }
+            }
+            if (next.covered) {
+                if (sub === 'connect') {
+                    println(
+                        'A franquia foi confirmada apenas para a sonda. Use /byok test ' +
+                            p.name +
+                            '. A conversa exige cobertura contínua.',
+                    );
+                    continue;
+                }
+                if (!reserveProfileAllowance(p.name, model, candidate)) {
+                    println('A franquia mudou ou expirou. Confira /byok access ' + p.name + '.');
+                    continue;
+                }
+            }
             println('Testando ' + p.name + ' · ' + model + ' · até 30 s · pode consumir cota');
             const probe = await test({
                 env: candidate,
@@ -276,6 +315,10 @@ export async function guideSelection(
             continue;
         }
         println('Teste aprovado · ' + p.name + ' · ' + model);
+        if (next.covered) {
+            println('Sessão preservada. A prova de franquia cobre somente a sonda.');
+            return;
+        }
         if (sub !== 'connect') {
             println('Sessão preservada. Para conectar, use /byok connect ' + p.name + ' ' + model);
             return;
@@ -388,7 +431,9 @@ export function allowTerminalProbe(selection, profiles, summary) {
         return false;
     const raw = selected?.preset ?? selection.provider ?? summary.preset;
     const provider = canonicalGatewayProviderId(raw);
-    const model = selection.model ?? selected?.model ?? summary.model;
+    const model =
+        selection.model ??
+        (selection.profile ? selected?.model : selection.provider ? null : (summary.model ?? selected?.model));
     if (!provider || !model) return false;
     const projection = new SqliteModelGatewayCatalogStore().readDefaultModelProjection?.(provider, model);
     return routeIsFree(projection ?? { providerId: provider, providerModel: model }) === true;

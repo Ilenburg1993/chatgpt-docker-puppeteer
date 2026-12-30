@@ -9673,6 +9673,8 @@ describe('model-gateway foundation', () => {
                     json: async () => ({
                         data: {
                             label: 'repo-agent-key',
+                            free_model_daily_requests: { limit: 50, used: 49, remaining: 1 },
+                            limit_remaining: 35,
                             usage: 12.5,
                             limit: 50,
                             is_free_tier: false,
@@ -9723,8 +9725,11 @@ describe('model-gateway foundation', () => {
             requireFixtureIndex(snapshot.accountOverlays, 0, 'snapshot.accountOverlays[0]')['spendingLimits'][
                 'remainingUsd'
             ],
-            37.5,
+            35,
         );
+        const account = requireFixtureIndex(snapshot.accountOverlays, 0, 'account');
+        assert.deepEqual(account['providerMetadata']['freeModelDailyRequests'], { limit: 50, used: 49, remaining: 1 });
+        assert.equal(JSON.stringify(snapshot).includes('repo-agent-key'), false);
         assert.deepEqual(
             requireFixtureIndex(snapshot.accountOverlays, 0, 'snapshot.accountOverlays[0]')['rateLimits'],
             { requests: 1000, interval: '10s' },
@@ -13300,6 +13305,7 @@ describe('model-gateway foundation', () => {
                     providerId: 'openrouter',
                     accountScope: 'default',
                     secretRef: 'OPENROUTER_API_KEY',
+                    observedAt: '2026-05-25T00:00:00.000Z',
                     enabledModels: ['a', 'b'],
                     rateLimits: { remainingRequests: 0, resetAt: '2026-05-25T00:05:00.000Z' },
                 }),
@@ -13366,6 +13372,20 @@ describe('model-gateway foundation', () => {
             now: '2026-05-25T00:16:00.000Z',
         });
         assert.equal(summary.summary.expired, 1);
+    });
+
+    it('rejects missing, stale and future evidence even with a later declared expiry', () => {
+        const now = Date.parse('2026-05-25T00:00:00Z');
+        const base = { providerId: 'openrouter', providerModel: 'm', now, requireFreshAccountOverlay: true };
+        for (const observedAt of [null, now + 1000, now - 800000, now - 901000, 'invalid']) {
+            const overlay = { providerId: 'openrouter', enabledModels: ['m'], observedAt, expiresAt: now + 999999 };
+            assert.equal(resolveModelGatewayAccountAccess({ ...base, accountOverlays: [overlay] }).canAttempt, false);
+        }
+        assert.equal(resolveModelGatewayAccountAccess({ ...base, accountOverlays: [] }).canAttempt, false);
+        assert.equal(
+            normalizeModelGatewayAccountLimitState({ rateLimits: { remainingRequests: -1 } }, { now }).rateLimited,
+            true,
+        );
     });
 
     it('blocks expired account overlays by provider freshness TTL when strict freshness is required', () => {

@@ -1,7 +1,16 @@
 // @ts-check
 import { describe, expect, it } from 'vitest';
 import { rankTerminalProfiles } from '../../../../src/copilot/model-gateway/profiles/selection.js';
-import { checkProfileAccess } from '../../../../src/copilot/model-gateway/account-access/profile-access.js';
+import {
+    AccountAllowanceStore,
+    accountAllowances,
+    parseFreeRequests,
+} from '../../../../src/copilot/model-gateway/account-access/allowance.js';
+import {
+    checkProfileAccess,
+    profileAllowance,
+    reserveProfileAllowance,
+} from '../../../../src/copilot/model-gateway/account-access/profile-access.js';
 import { normalizeGatewayPricing } from '../../../../src/copilot/model-gateway/catalog/normalizers.js';
 import { routeIsFree, freeSelectionOnly } from '../../../../src/copilot/model-gateway/routing/cost.js';
 import {
@@ -237,5 +246,106 @@ describe('seleção gratuita antes de sondas', () => {
             { candidateModelIds: ['missing', 'kilo-auto/free', 'other'], providerId: 'kilo', maxCandidates: 3 },
         );
         expect(chain.map((c) => c['providerModel'])).toEqual(['other', 'kilo-auto/free']);
+    });
+});
+
+describe('franquia e identidade da conta', () => {
+    const binding = {
+        profile: 'test-grant',
+        provider: 'groq',
+        baseUrl: 'https://api.groq.com/openai/v1',
+        secret: 'unit-secret',
+    };
+    const grant = { model: 'model-a', remaining: 1, expiresAt: 4000, overageBlocked: true, includesAllCharges: true };
+    it('exige autorização completa e não aceita a mesma declaração no corpo do catálogo', () => {
+        const store = new AccountAllowanceStore();
+        store.begin(binding, 1000)(200, { ...grant, is_free_tier: true, credits: 100 });
+        expect(store.reserve(binding, grant.model, 1100)).toBe(false);
+        for (const patch of [
+            { remaining: 0 },
+            { remaining: -1 },
+            { remaining: 1.2 },
+            { overageBlocked: false },
+            { includesAllCharges: false },
+            { expiresAt: 1000 },
+        ]) {
+            store.begin(binding, 1000)(200, {}, { ...grant, ...patch });
+            expect(store.reserve(binding, grant.model, 1100)).toBe(false);
+        }
+        store.begin(binding, 1000)(200, {}, grant);
+        expect(store.reserve(binding, 'model-b', 1200)).toBe(false);
+        expect(store.reserve(binding, grant.model, 900)).toBe(false);
+        store.begin(binding, 1000)(200, {}, grant);
+        expect(store.reserve(binding, grant.model, 4000)).toBe(false);
+        store.begin(binding, 1000)(200, {}, grant);
+        expect([store.reserve(binding, grant.model, 2000), store.reserve(binding, grant.model, 2000)]).toEqual([
+            true,
+            false,
+        ]);
+        expect(store.read(binding, grant.model, 2100)?.blocked).toBe(true);
+    });
+    it('não ressuscita franquia após rotação, revogação, mudança de origem ou resposta fora de ordem', () => {
+        const store = new AccountAllowanceStore();
+        for (const patch of [
+            { profile: 'other' },
+            { secret: 'changed' },
+            { provider: 'other' },
+            { baseUrl: 'https://other.invalid' },
+        ]) {
+            store.begin(binding, 1000)(200, {}, grant);
+            expect(store.reserve({ ...binding, ...patch }, grant.model, 1200)).toBe(false);
+        }
+        const old = store.begin(binding, 1000);
+        store.begin(binding, 1100)(401, {});
+        old(200, {}, grant);
+        expect(store.read(binding, grant.model, 1200)?.blocked).toBe(true);
+        store.begin(binding, 1300)(200, {}, grant);
+        store.clear(binding.profile);
+        expect(store.reserve(binding, grant.model, 1400)).toBe(false);
+    });
+    it('aplica o saldo OpenRouter somente às variantes gratuitas e preserva tarifa comercial', async () => {
+        const sample = { limit: 50, remaining: 0, used: 50 };
+        expect(parseFreeRequests({ ...sample, remaining: 1 })).toBeNull();
+        expect(parseFreeRequests({ ...sample, used: '50' })).toBeNull();
+        const env = {
+            COPILOT_BYOK_PROFILES_JSON: JSON.stringify({
+                quota: { preset: 'openrouter', model: 'openrouter/free', apiKey: 'test' },
+            }),
+        };
+        const info = await checkProfileAccess('quota', env, async () =>
+            Response.json({ data: { is_free_tier: true, free_model_daily_requests: sample } }),
+        );
+        expect(info).toContain('0/50');
+        expect(profileAllowance('quota', 'vendor/model:free', env)?.blocked).toBe(true);
+        expect(profileAllowance('quota', 'vendor/model', env)).toBeNull();
+        expect(
+            profileAllowance('quota', 'openrouter/free', {
+                ...env,
+                COPILOT_BYOK_PROFILES_JSON: env.COPILOT_BYOK_PROFILES_JSON.replace('test', 'new'),
+            }),
+        ).toBeNull();
+        const store = new AccountAllowanceStore();
+        const key = { ...binding, provider: 'openrouter' };
+        store.begin(key, 1000)(200, { data: { free_model_daily_requests: sample } });
+        expect(store.read(key, 'openrouter/free', 61000)).toBeNull();
+    });
+    it('revalida o destino materializado antes de reservar a única sonda', () => {
+        const env = {
+            COPILOT_MODEL_GATEWAY_PROVIDER_PROFILE: binding.profile,
+            COPILOT_MODEL_GATEWAY_PROVIDER_ID: binding.provider,
+            COPILOT_BYOK_API_KEY: binding.secret,
+            COPILOT_BYOK_BASE_URL: binding.baseUrl,
+            COPILOT_BYOK_MODEL: grant.model,
+        };
+        accountAllowances.begin(binding)(200, {}, { ...grant, expiresAt: Date.now() + 5000 });
+        try {
+            expect(
+                reserveProfileAllowance(binding.profile, grant.model, { ...env, COPILOT_BYOK_HEADERS_JSON: '{}' }),
+            ).toBe(false);
+            expect(reserveProfileAllowance(binding.profile, grant.model, env)).toBe(true);
+            expect(reserveProfileAllowance(binding.profile, grant.model, env)).toBe(false);
+        } finally {
+            accountAllowances.clear(binding.profile);
+        }
     });
 });

@@ -139,15 +139,18 @@ export function accountCooldown(records, provider, profile, now, cooldownMs = MO
                 p?.accountProfile !== profile ||
                 p.providerAttempted !== true ||
                 typeof p.lastAt !== 'number' ||
+                !Number.isFinite(p.lastAt) ||
                 p.lastAt > now
             )
                 continue;
-            if (p.ok) success = Math.max(success, p.lastAt);
+            if (p.ok === true) success = Math.max(success, p.lastAt);
             else if (
                 p.lastFailureStatusCode === 401 ||
-                (p.lastFailureStatusCode === 400 &&
+                ([400, 403].includes(p.lastFailureStatusCode) &&
                     p.lastFailureKind === 'auth' &&
-                    /invalid api key|api[_ ]key[_ ](?:not valid|invalid|expired|disabled)/iu.test(p.lastMessage ?? ''))
+                    /invalid api key|api[_ ]key[_ ](?:not valid|invalid|expired|disabled|service_blocked)/iu.test(
+                        p.lastMessage ?? '',
+                    ))
             )
                 failure = Math.max(failure, p.lastAt);
         }
