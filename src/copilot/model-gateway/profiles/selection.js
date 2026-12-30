@@ -1,6 +1,6 @@
 // @ts-check
 import { canonicalGatewayProviderId } from '../providers/endpoints/index.js';
-import { profileAllowance } from '../account-access/profile-access.js';
+import { createAllowanceLookup } from '../account-access/profile-access.js';
 import { explainRouteCost } from '../routing/cost.js';
 import {
     accountCooldown,
@@ -24,6 +24,7 @@ function retryDeadline(timestamp, evidence) {
 
 /** @param {Profile[]} profiles @param {(p:Profile)=>Health|null} health @param {number} [now] @param {(provider:string,model:string)=>Record<string,unknown>|null} [lookup] @param {Record<string,unknown>[]} [records] */
 export function rankTerminalProfiles(profiles, health, now = Date.now(), lookup = () => null, records = []) {
+    const profileAllowance = createAllowanceLookup(process.env);
     return profiles
         .map((profile) => {
             const h = health(profile);
@@ -103,6 +104,7 @@ export function rankTerminalProfiles(profiles, health, now = Date.now(), lookup 
                 status,
                 free,
                 covered,
+                trial: allowance?.trial === true,
                 costReason: costReason + (allowance ? ' · ' + allowance.detail : ''),
                 canTest: configured && !routeBlock && !cooling && !accountBlocked && !blocked,
             };

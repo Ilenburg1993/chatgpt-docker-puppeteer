@@ -434,6 +434,7 @@
       "options": {
         "env": {
           "LLM_B_PROFILE": "resume",
+          "COPILOT_BYOK_FAILURE_FALLBACK": "copilot",
           "COPILOT_MODEL": "auto"
         }
       },

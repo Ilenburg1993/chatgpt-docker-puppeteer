@@ -1,5 +1,6 @@
 // @ts-check
 import { readBoundedResponseJson } from '#copilot/infra/public/platform/http-response';
+import { canonicalGatewayProviderId } from '../providers/endpoints/index.js';
 import { accountAllowances, parseFreeRequests } from './allowance.js';
 import { createModelGatewayEnvProfileStore } from '../profiles/env-profile-store.js';
 
@@ -44,8 +45,7 @@ function resolveAccount(name, env) {
  * @param {string} name @param {string} model @param {Record<string,string|undefined>} [env]
  */
 export function profileAllowance(name, model, env = process.env) {
-    const binding = resolveAllowanceBinding(name, env);
-    return binding && model ? accountAllowances.read(binding, model) : null;
+    return createAllowanceLookup(env)(name, model);
 }
 
 /** @param {string} name @param {Record<string,string|undefined>} env */
@@ -71,13 +71,29 @@ function resolveAllowanceBinding(name, env) {
  * @param {Record<string,string|undefined>} env
  */
 export function createAllowanceLookup(env) {
+    const scopes = createProfileScopes(env);
     /** @type {Map<string,ReturnType<typeof resolveAllowanceBinding>>} */
     const entries = new Map();
     /** @param {string} name @param {string} model */
-    return (name, model) => {
+    function read(name, model) {
         if (!entries.has(name)) entries.set(name, resolveAllowanceBinding(name, env));
         const binding = entries.get(name);
-        return binding ? accountAllowances.read(binding, model) : null;
+        return binding && model ? accountAllowances.read(binding, model) : null;
+    }
+    /** @param {string} name @param {string} model */
+    return (name, model) => {
+        const direct = read(name, model);
+        if (direct?.blocked) return direct;
+        for (const peer of scopes.names) {
+            if (peer === name || !accountAllowances.has(peer)) continue;
+            const observation = read(peer, model);
+            if (!observation?.blocked) continue;
+            if (observation.scope === 'quota' && scopes.sameQuota(name, peer))
+                return { blocked: true, scope: 'quota', detail: 'cota compartilhada esgotada · ' + peer };
+            if (observation.scope === 'credential' && scopes.sameCredential(name, peer))
+                return { blocked: true, scope: 'credential', detail: 'mesma credencial recusada · ' + peer };
+        }
+        return direct;
     };
 }
 
@@ -131,7 +147,21 @@ export async function checkProfileAccess(name, env = process.env, request = fetc
             headers: provider === 'gemini' ? { 'x-goog-api-key': secret } : { authorization: 'Bearer ' + secret },
         });
         const body = await readBoundedResponseJson(response, { maxBytes: 4194304 }).catch(() => null);
-        commit(response.status, body);
+        // One explicit trial is a local attempt budget. The catalog never attests a balance.
+        const trial =
+            provider === 'cerebras' &&
+            response.status === 200 &&
+            profile?.model &&
+            env['COPILOT_MODEL_GATEWAY_FREE_PROFILES']
+                ?.split(',')
+                .map((x) => x.trim())
+                .includes(name) &&
+            record(body) &&
+            Array.isArray(body['data']) &&
+            body['data'].some((x) => record(x) && x['id'] === profile.model)
+                ? profile.model
+                : null;
+        commit(response.status, body, null, trial);
         const http = 'HTTP ' + response.status + ' · ';
         if (!response.ok) {
             const details = record(body) && record(body['error']) ? body['error']['details'] : null;
@@ -163,6 +193,13 @@ export async function checkProfileAccess(name, env = process.env, request = fetc
             );
         }
         if (provider === 'huggingface' && typeof body['name'] === 'string') return http + 'identidade confirmada.';
+        if (trial && profileAllowance(name, trial, env)?.trial)
+            return (
+                http +
+                'modelo listado · plano Free declarado · saldo desconhecido · /byok test ' +
+                name +
+                ' em até 60 s'
+            );
         if (provider === 'opencode' && Array.isArray(body['providers']))
             return http + 'acesso ao catálogo. Chat gratuito restrito ao cliente OpenCode.';
         if (!Array.isArray(models)) return http + 'formato de catálogo inconclusivo.';
@@ -173,4 +210,65 @@ export async function checkProfileAccess(name, env = process.env, request = fetc
     } catch {
         return 'Falha de transporte ou tempo esgotado. Credencial não avaliada.';
     }
+}
+
+/** A group identifies a shared quota, never authority to use another credential.
+ * @param {Record<string,string|undefined>} [env]
+ */
+export function createProfileScopes(env = process.env) {
+    /** @type {Record<string,unknown>} */
+    let profiles = {};
+    try {
+        const value = JSON.parse(env['COPILOT_BYOK_PROFILES_JSON'] ?? '{}');
+        if (record(value)) profiles = value;
+    } catch {
+        profiles = {};
+    }
+    /** @type {Map<string,ReturnType<typeof identity>>} */
+    const cache = new Map();
+    /** @param {string} name */
+    function identity(name) {
+        const raw = profiles[name];
+        if (!record(raw)) return null;
+        try {
+            const { profile, resolved } = resolveAccount(name, env);
+            const group = record(raw['metadata']) ? raw['metadata']['quotaGroup'] : null;
+            const secret = resolved['COPILOT_BYOK_API_KEY'] || resolved['COPILOT_BYOK_BEARER_TOKEN'];
+            const base = resolved['COPILOT_BYOK_BASE_URL'];
+            if (!profile?.providerId || !base || !secret) return null;
+            return {
+                provider: canonicalGatewayProviderId(profile.providerId),
+                base,
+                secret,
+                group: typeof group === 'string' ? group.trim() : '',
+            };
+        } catch {
+            return null;
+        }
+    }
+    /** @param {string} name */
+    function get(name) {
+        if (!cache.has(name)) cache.set(name, identity(name));
+        return cache.get(name);
+    }
+    /** @param {string} a @param {string} b @param {boolean} quota */
+    function same(a, b, quota) {
+        if (a === b) return true;
+        const x = get(a),
+            y = get(b);
+        return (
+            !!x &&
+            !!y &&
+            x.provider === y.provider &&
+            x.base === y.base &&
+            (x.secret === y.secret || (quota && !!x.group && x.group === y.group))
+        );
+    }
+    return {
+        names: Object.keys(profiles),
+        /** @param {string} a @param {string} b */
+        sameQuota: (a, b) => same(a, b, true),
+        /** @param {string} a @param {string} b */
+        sameCredential: (a, b) => same(a, b, false),
+    };
 }

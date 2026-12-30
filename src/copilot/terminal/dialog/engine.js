@@ -84,6 +84,7 @@ import {
     withTerminalTurnCorrelation,
 } from '../state/events/index.js';
 import { auditAssistantToolClaims, renderAssistantToolClaimAuditFindings } from './assistant-tool-claim-audit.js';
+import { returnToCopilot, shouldRecover } from '../byok/recovery.js';
 import { presentByokTurnFailure } from './byok-turn-error-presentation.js';
 import {
     buildTerminalEmptyOutputDiagnosis,
@@ -422,16 +423,40 @@ function resolveByokTurnErrorDescriptor(error, byok) {
 
 /**
  * @param {ReturnType<typeof resolveByokTurnErrorDescriptor>} byokFailure
+ * @param {string|null|undefined} sessionId
+ * @param {string|null|undefined} baseUrl
  * @returns {Promise<void>}
  */
-async function printByokAutoAfterFailureHint(byokFailure) {
+async function printByokAutoAfterFailureHint(byokFailure, sessionId, baseUrl) {
     if (!byokFailure) return;
-    const policy = await readModelGatewayRuntimeAutomationEffectivePolicy();
-    if (policy.enabled !== true) return;
-    const profile = byokFailure.profile ?? policy.profiles[0] ?? 'repo_agent';
+    let profile = 'repo_agent';
     try {
+        const policy = await readModelGatewayRuntimeAutomationEffectivePolicy();
+        if (policy.enabled !== true) {
+            if (
+                sessionId &&
+                baseUrl &&
+                byokFailure.profile &&
+                byokFailure.model &&
+                shouldRecover(byokFailure.failure)
+            ) {
+                await returnToCopilot(println, {
+                    sessionId,
+                    baseUrl,
+                    profile: byokFailure.profile,
+                    model: byokFailure.model,
+                    kind: byokFailure.failure.kind,
+                });
+            }
+            return;
+        }
+        profile = policy.profiles[0] ?? 'repo_agent';
         const result = await runTerminalByokGatewayPostTurnAutomation({
             profile,
+            accountProfile: byokFailure.profile,
+            failureStatusCode: byokFailure.failure.statusCode,
+            retryAfterSeconds: byokFailure.failure.retryAfterSeconds,
+            resetAt: byokFailure.failure.resetAt,
             provider: byokFailure.provider,
             model: byokFailure.model,
             failureKind: byokFailure.failure.kind,
@@ -1130,6 +1155,8 @@ async function _executeTurn(message, actor, attachments = [], requestHeaders = n
         }
     }
 
+    await runByokGatewayPreTurnAutomation();
+    const turnSessionId = readTerminalRuntimeState().sessionId;
     const byokSummary = readConfiguredByokSummary();
     const byokBudget = evaluateTerminalByokTurnBudget(byokSummary, runtimeState, message);
     if (byokBudget.shouldWarn) {
@@ -1192,8 +1219,6 @@ async function _executeTurn(message, actor, attachments = [], requestHeaders = n
         metricsSummary,
         message,
     });
-
-    await runByokGatewayPreTurnAutomation();
 
     setBusy(true);
     beginTerminalTurnMaterialization({ timestamp: t0, source: 'terminal/explicit-turn' });
@@ -1814,22 +1839,23 @@ async function _executeTurn(message, actor, attachments = [], requestHeaders = n
         return reply;
     } catch (e) {
         const err = toError(e);
-        const byokFailure = resolveByokTurnErrorDescriptor(e, readConfiguredByokSummary());
+        const byokFailure = resolveByokTurnErrorDescriptor(e, byokSummary);
         if (byokFailure) {
             const now = Date.now();
             const byokFailurePresentation = presentByokTurnFailure(byokFailure);
-            recordByokProviderModelCallFailure({
-                routeProfile: byokFailure.profile,
-                providerId: byokFailure.provider,
-                providerModel: byokFailure.model,
-                message: byokFailure.message,
-                errorContext: byokFailure.errorContext,
-                failureKind: byokFailure.failure.kind,
-                failureStatusCode: byokFailure.failure.statusCode,
-                retryAfterSeconds: byokFailure.failure.retryAfterSeconds,
-                resetAt: byokFailure.failure.resetAt,
-                timestamp: now,
-            });
+            if (errorCodeOf(e) !== 'BYOK_PROVIDER_TURN_FAILED')
+                recordByokProviderModelCallFailure({
+                    routeProfile: byokFailure.profile,
+                    providerId: byokFailure.provider,
+                    providerModel: byokFailure.model,
+                    message: byokFailure.message,
+                    errorContext: byokFailure.errorContext,
+                    failureKind: byokFailure.failure.kind,
+                    failureStatusCode: byokFailure.failure.statusCode,
+                    retryAfterSeconds: byokFailure.failure.retryAfterSeconds,
+                    resetAt: byokFailure.failure.resetAt,
+                    timestamp: now,
+                });
             completeTerminalTurnMaterialization({ timestamp: now, status: 'failed' });
             const revisedTrace = reviseRecentTerminalTurnTraceStatus({ timestamp: now, status: 'failed' });
             if (!revisedTrace) {
@@ -1848,7 +1874,7 @@ async function _executeTurn(message, actor, attachments = [], requestHeaders = n
                 println(terminalThemeRow('Janela', byokFailurePresentation.window, { role: 'warn' }));
             }
             println(terminalThemeRow('Ação', byokFailurePresentation.action, { role: 'command' }));
-            await printByokAutoAfterFailureHint(byokFailure);
+            await printByokAutoAfterFailureHint(byokFailure, turnSessionId, byokSummary.baseUrl);
         } else {
             clearTerminalTurnMaterialization();
             recordTerminalActivity('error', 'Erro no turno', {

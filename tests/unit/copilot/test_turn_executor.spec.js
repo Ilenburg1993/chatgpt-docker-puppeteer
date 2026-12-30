@@ -591,6 +591,35 @@ describe('turn-executor', () => {
             expect(sendCountRef.sendCount).toBe(1);
         });
 
+        it('encerra recusa BYOK apenas na sessão ativa e solta listeners sem aguardar o watchdog', async () => {
+            const host = Object.assign(new EventEmitter(), {
+                hasPendingQuestion: () => true,
+                answerPendingQuestion: vi.fn(() => true),
+                getSessionId: () => 'active',
+                getModel: () => 'm',
+            });
+            const response = executeTurnImpl(
+                emitter,
+                'one',
+                { timeout: null },
+                { host, sendCountRef: { sendCount: 0 } },
+            );
+            const failure = {
+                hookType: 'errorOccurred',
+                byokEnabled: true,
+                errorContext: 'model_call',
+                errorMessage: 'Insufficient credits',
+                sessionId: 'active',
+            };
+            host.emit('error', { ...failure, sessionId: 'other' });
+            host.emit('error', { ...failure, byokEnabled: false });
+            expect(host.listenerCount('error')).toBe(1);
+            host.emit('error', failure);
+            await expect(response).rejects.toMatchObject({ code: 'BYOK_PROVIDER_TURN_FAILED' });
+            expect(host.listenerCount('error')).toBe(0);
+            expect(emitter.listenerCount('reply')).toBe(0);
+            expect(host.answerPendingQuestion).toHaveBeenCalledTimes(1);
+        });
         it('remove listener de abort após reply no caminho principal', async () => {
             const ac = new AbortController();
             const removeSpy = vi.spyOn(ac.signal, 'removeEventListener');

@@ -8,7 +8,7 @@
  * @module copilot/model-gateway/profiles/env-profile-store
  */
 
-import { resolveProviderEndpointInventory } from '../providers/endpoints/index.js';
+import { canonicalGatewayProviderId, resolveProviderEndpointInventory } from '../providers/endpoints/index.js';
 import { resolveModelGatewayProviderSecretRefs } from '../secrets/requirements.js';
 
 /**
@@ -179,7 +179,10 @@ function assertProfileSecretRefsAllowed(name, profile) {
     if (secretRefs.length === 0) return;
     const profileProviderId = providerId(profile);
     const allowedRefs = new Set(resolveModelGatewayProviderSecretRefs(profileProviderId).allowedRefs);
-    const rejected = secretRefs.find((ref) => !allowedRefs.has(ref));
+    const rejected = secretRefs.find((ref) => {
+        const scoped = /^COPILOT_BYOK_ACCOUNT_[A-Z0-9]+(?:_[A-Z0-9]+)*__([A-Z0-9_]+)$/u.exec(ref);
+        return !allowedRefs.has(scoped?.[1] ?? ref);
+    });
     if (!rejected) return;
     const providerText = profileProviderId ?? 'generic';
     throw new Error(
@@ -292,8 +295,8 @@ function profileDescriptor(name, profile) {
         wireApi: firstText(profile, ['wireApi', 'COPILOT_BYOK_WIRE_API']),
         secretRefs: secretRefs.refs,
         inlineSecretConfigured: Boolean(
-            text(profile['apiKey'] ?? profile['COPILOT_BYOK_API_KEY']) ||
-            text(profile['bearerToken'] ?? profile['COPILOT_BYOK_BEARER_TOKEN']),
+            text(profile['apiKey'] ?? profile['key'] ?? profile['COPILOT_BYOK_API_KEY']) ||
+            text(profile['bearerToken'] ?? profile['token'] ?? profile['COPILOT_BYOK_BEARER_TOKEN']),
         ),
         headersConfigured: Object.keys(headers).length > 0 || headersJson !== null,
         metadataKeys: Object.keys(record(profile['metadata'])).sort(),
@@ -556,7 +559,30 @@ export class ModelGatewayEnvProfileStore {
         const routeProviderId = text(env['COPILOT_MODEL_GATEWAY_PROVIDER_ID']);
         const effectiveProviderId = preserveGatewayRoute ? routeProviderId : selectedProviderId;
         const profileMatchesRoute =
-            !preserveGatewayRoute || !selectedProviderId || selectedProviderId === effectiveProviderId;
+            !preserveGatewayRoute ||
+            !selectedProviderId ||
+            canonicalGatewayProviderId(selectedProviderId) === canonicalGatewayProviderId(effectiveProviderId);
+        if (!profileMatchesRoute) throw new Error('MODEL_GATEWAY_PROFILE_PROVIDER_MISMATCH');
+        if (descriptor.secretRefs.some((ref) => ref.startsWith('COPILOT_BYOK_ACCOUNT_')))
+            assertProfileSecretRefsAllowed(activeName, rawProfile);
+        const ownsAuth =
+            descriptor.secretRefs.length > 0 || descriptor.inlineSecretConfigured || descriptor.headersConfigured;
+        const targetBase = text(env['COPILOT_BYOK_BASE_URL']);
+        const profileBase = descriptor.baseUrl ?? defaultBaseUrl(effectiveProviderId, env);
+        if (
+            ownsAuth &&
+            preserveGatewayRoute &&
+            targetBase &&
+            profileBase &&
+            targetBase.replace(/\/+$/u, '') !== profileBase.replace(/\/+$/u, '')
+        )
+            throw new Error('MODEL_GATEWAY_PROFILE_ENDPOINT_MISMATCH');
+        if (ownsAuth) {
+            delete env['COPILOT_BYOK_API_KEY'];
+            delete env['COPILOT_BYOK_BEARER_TOKEN'];
+            delete env['COPILOT_BYOK_HEADERS_JSON'];
+            for (const ref of resolveModelGatewayProviderSecretRefs(effectiveProviderId).allowedRefs) delete env[ref];
+        }
         delete env['COPILOT_BYOK_PROFILE'];
         env['COPILOT_BYOK_ENABLED'] = 'true';
         env['COPILOT_MODEL_GATEWAY_PROVIDER_PROFILE'] = activeName;
@@ -689,15 +715,17 @@ export class ModelGatewayEnvProfileStore {
         setMaterializedEnvValue(
             env,
             'COPILOT_BYOK_API_KEY',
-            envSecret(this.#env, secretRefs.apiKeyRef) ??
-                text(rawProfile['apiKey'] ?? rawProfile['key'] ?? rawProfile['COPILOT_BYOK_API_KEY']),
+            secretRefs.apiKeyRef
+                ? envSecret(this.#env, secretRefs.apiKeyRef)
+                : text(rawProfile['apiKey'] ?? rawProfile['key'] ?? rawProfile['COPILOT_BYOK_API_KEY']),
             { preserveExisting: true },
         );
         setMaterializedEnvValue(
             env,
             'COPILOT_BYOK_BEARER_TOKEN',
-            envSecret(this.#env, secretRefs.bearerTokenRef) ??
-                text(rawProfile['bearerToken'] ?? rawProfile['token'] ?? rawProfile['COPILOT_BYOK_BEARER_TOKEN']),
+            secretRefs.bearerTokenRef
+                ? envSecret(this.#env, secretRefs.bearerTokenRef)
+                : text(rawProfile['bearerToken'] ?? rawProfile['token'] ?? rawProfile['COPILOT_BYOK_BEARER_TOKEN']),
             { preserveExisting: true },
         );
         const headers = record(rawProfile['headers']);

@@ -157,3 +157,47 @@ export function accountCooldown(records, provider, profile, now, cooldownMs = MO
     }
     return failure > success && now - failure < cooldownMs ? 'account_auth_cooldown' : null;
 }
+
+/** Scope selection to a snapshot. Explicit pins never silently select another credential.
+ * @param {Profile[]} profiles
+ * @param {Record<string,unknown>[]} records
+ * @param {number} now
+ * @param {(name:string,model:string)=>{blocked:boolean}|null} allowance
+ * @param {string|undefined} [active]
+ */
+export function createAccountSelector(profiles, records, now, allowance, active) {
+    /** @type {Map<string,(ReturnType<typeof accountAdmission> & {endpoint:string|null})[]>} */
+    const cache = new Map();
+    /** @param {string} provider @param {string} model @param {string|null} [pin] */
+    return (provider, model, pin = null) => {
+        const id = canonicalGatewayProviderId(provider);
+        let entries = cache.get(id);
+        if (!entries) {
+            const pool = profiles
+                .filter((p) => canonicalGatewayProviderId(p.preset) === id)
+                .sort((a, b) => Number(b.name === active) - Number(a.name === active) || a.name.localeCompare(b.name));
+            entries = pool.map((p) => {
+                const decision = accountAdmission([p], id, p.name);
+                decision.reason ??= accountCooldown(records, id, p.name, now);
+                return { ...decision, endpoint: p.baseUrl };
+            });
+            cache.set(id, entries);
+        }
+        const choices = pin ? entries.filter((e) => e.profile === pin) : entries;
+        if (!choices.length) return accountAdmission([], provider, pin);
+        if (choices.length > 1 && new Set(choices.map((e) => e.endpoint)).size > 1)
+            return accountAdmission(profiles, provider);
+        const available = choices.find((e) => !e.reason && e.profile && !allowance(e.profile, model)?.blocked);
+        const first = available ?? choices.find((e) => !e.reason) ?? choices[0];
+        if (!first) return accountAdmission([], provider, pin);
+        const decision = {
+            profile: first.profile,
+            limit: first.limit,
+            reason: first.reason,
+            requiredTokens: first.requiredTokens,
+            providerAttempted: first.providerAttempted,
+        };
+        if (!available) decision.reason ??= 'account_access_blocked';
+        return decision;
+    };
+}

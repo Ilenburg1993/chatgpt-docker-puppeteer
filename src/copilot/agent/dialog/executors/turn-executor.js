@@ -9,6 +9,7 @@
 
 import { AgentSessionError } from '#copilot/agent/errors';
 import {
+    EMITTER_ERROR,
     EMITTER_LOOP_READY,
     EMITTER_LOOP_REPLY,
     EMITTER_LOOP_STOPPED,
@@ -447,11 +448,14 @@ export function executeTurnImpl(emitter, message, { timeout, signal, traceId, al
         return Promise.reject(createAbortError('[DialogLoopManager] sendTurn abortado.'));
     }
 
+    const providerAbort = new AbortController();
+    const dispatchSignal = signal ? AbortSignal.any([signal, providerAbort.signal]) : providerAbort.signal;
+    const sessionId = host.getSessionId?.();
     const { turnStart } = emitTurnStart(emitter, message, sendCountRef, host);
     const turnOutputCollector = createDialogTurnOutputCollector(host);
 
     /** @param {string} msg @param {number} t @param {string} [r] */
-    const waitFn = (msg, t, r) => waitForRestartAndReply(emitter, host, msg, t, r, signal);
+    const waitFn = (msg, t, r) => waitForRestartAndReply(emitter, host, msg, t, r, dispatchSignal);
 
     return startSpan(
         'copilot.dialog.send_turn',
@@ -466,6 +470,30 @@ export function executeTurnImpl(emitter, message, { timeout, signal, traceId, al
                 /** @type {{ current: ((arg: unknown) => void) | null }} */
                 const pendingListenerRef = { current: null };
                 let settled = false;
+                let dispatched = false;
+                /** @param {unknown} event */
+                const onProviderError = (event) => {
+                    if (!dispatched || settled || !event || typeof event !== 'object') return;
+                    const e = /** @type {Record<string,unknown>} */ (event);
+                    if (
+                        e['hookType'] !== 'errorOccurred' ||
+                        e['byokEnabled'] !== true ||
+                        !['model_call', 'rate_limit', 'quota'].includes(String(e['errorContext']))
+                    )
+                        return;
+                    if (
+                        !sessionId ||
+                        host.getSessionId?.() !== sessionId ||
+                        (e['sessionId'] && e['sessionId'] !== sessionId)
+                    )
+                        return;
+                    const message = typeof e['errorMessage'] === 'string' ? e['errorMessage'] : 'BYOK provider failure';
+                    const status = e['status'] ?? (e['errorContext'] === 'rate_limit' ? 429 : undefined);
+                    clearTurnTimeout();
+                    clearOuterLoopListeners();
+                    settleReject(Object.assign(new Error(message), { status, code: 'BYOK_PROVIDER_TURN_FAILED' }));
+                    providerAbort.abort();
+                };
                 /** @type {(() => void) | null} */
                 let removeTurnEndAutoResolve = null;
                 /** @type {(() => void) | null} */
@@ -482,6 +510,7 @@ export function executeTurnImpl(emitter, message, { timeout, signal, traceId, al
                     detachAbortListener(signal, onAbort);
                     removeTurnEndAutoResolve?.();
                     removeAssistantMessageAutoResolve?.();
+                    host.off?.(EMITTER_ERROR, onProviderError);
                     turnOutputCollector.cleanup();
                     resolve(result);
                 };
@@ -493,6 +522,7 @@ export function executeTurnImpl(emitter, message, { timeout, signal, traceId, al
                     detachAbortListener(signal, onAbort);
                     removeTurnEndAutoResolve?.();
                     removeAssistantMessageAutoResolve?.();
+                    host.off?.(EMITTER_ERROR, onProviderError);
                     turnOutputCollector.cleanup();
                     reject(error instanceof Error ? error : new Error(String(error)));
                 };
@@ -561,6 +591,7 @@ export function executeTurnImpl(emitter, message, { timeout, signal, traceId, al
                     emitter.off(EMITTER_LOOP_REPLY, onReplyOuter);
                     emitter.off(EMITTER_LOOP_READY, onReadyOuter);
                     emitter.off(EMITTER_LOOP_STOPPED, onStopOuter);
+                    if (pendingListenerRef.current) emitter.off(EMITTER_QUESTION_PENDING, pendingListenerRef.current);
                     settleReject(createAbortError('[DialogLoopManager] sendTurn abortado.'));
                 };
 
@@ -577,7 +608,7 @@ export function executeTurnImpl(emitter, message, { timeout, signal, traceId, al
                     message,
                     turnStart,
                     timeout,
-                    ...(signal !== undefined && { signal }),
+                    signal: dispatchSignal,
                     timeoutHandle,
                     clearTurnTimeout,
                     pendingListenerRef,
@@ -588,7 +619,11 @@ export function executeTurnImpl(emitter, message, { timeout, signal, traceId, al
                     reject: settleReject,
                     waitForRestartAndReplyFn: waitFn,
                     allowDirectDispatch,
-                    onDispatch: () => turnOutputCollector.markDispatched(),
+                    onDispatch: () => {
+                        if (!dispatched && host.on && host.off) host.on(EMITTER_ERROR, onProviderError);
+                        dispatched = true;
+                        turnOutputCollector.markDispatched();
+                    },
                     ...(traceId ? { traceId } : {}),
                     tryUseReplyFallback: tryResolveReplyFallback,
                 });

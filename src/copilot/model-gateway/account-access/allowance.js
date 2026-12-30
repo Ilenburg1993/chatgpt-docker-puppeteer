@@ -29,7 +29,7 @@ export function parseFreeRequests(raw) {
  * and provider payloads are never deserialized as grants. Units are whole agent admissions.
  * @typedef {{model:string, remaining:number,expiresAt:number,overageBlocked:boolean,includesAllCharges:boolean}} AgentGrant
  */
-/** @typedef {{observedAt:number,expiresAt:number,keyExpiresAt:number|null,grant:AgentGrant|null,reason:string|null,requests:ReturnType<typeof parseFreeRequests>}} Observation */
+/** @typedef {{observedAt:number,expiresAt:number,keyExpiresAt:number|null,trial?:{model:string,used:boolean}|null,grant:AgentGrant|null,reason:string|null,requests:ReturnType<typeof parseFreeRequests>}} Observation */
 const salt = randomBytes(32);
 /** @param {Binding} binding */
 function keyFor(binding) {
@@ -55,12 +55,12 @@ export class AccountAllowanceStore {
         /** @type {{key:string,value:Observation|null}} */
         const slot = {
             key,
-            value: previous?.key === key && previous.value ? { ...previous.value, grant: null } : null,
+            value: previous?.key === key && previous.value ? { ...previous.value, trial: null, grant: null } : null,
         };
         this.#byProfile.set(name, slot);
         let finished = false;
-        /** @param {number} status @param {unknown} body @param {AgentGrant|null} [verified] */
-        return (status, body, verified = null) => {
+        /** @param {number} status @param {unknown} body @param {AgentGrant|null} [verified] @param {string|null} [trialModel] */
+        return (status, body, verified = null, trialModel = null) => {
             if (finished) return;
             finished = true;
             if (this.#byProfile.get(name) !== slot) return;
@@ -106,6 +106,10 @@ export class AccountAllowanceStore {
                     ? { ...verified }
                     : null;
             slot.value = {
+                trial:
+                    provider === 'cerebras' && status === 200 && !reason && trialModel && trialModel !== 'auto'
+                        ? { model: trialModel, used: false }
+                        : null,
                 grant,
                 observedAt: now,
                 expiresAt: now + 60000,
@@ -131,8 +135,16 @@ export class AccountAllowanceStore {
             return null;
         }
         if (value.keyExpiresAt !== null && value.keyExpiresAt <= now)
-            return { blocked: true, detail: 'chave expirada' };
-        if (value.reason) return { blocked: true, detail: value.reason };
+            return { blocked: true, scope: 'credential', detail: 'chave expirada' };
+        if (value.reason) return { blocked: true, scope: 'credential', detail: value.reason };
+        if (value.trial?.model === model)
+            return {
+                blocked: value.trial.used,
+                trial: !value.trial.used,
+                detail: value.trial.used
+                    ? 'tentativa utilizada · atualize /byok access'
+                    : 'plano Free declarado · saldo desconhecido · uma tentativa manual',
+            };
         const grant = value.grant;
         if (grant && grant.model === model && now < grant.expiresAt) {
             return {
@@ -149,6 +161,7 @@ export class AccountAllowanceStore {
             return null;
         const { remaining, limit } = value.requests;
         return {
+            scope: 'quota',
             blocked: remaining === 0,
             detail:
                 'franquia diária OpenRouter · ' +
@@ -163,7 +176,14 @@ export class AccountAllowanceStore {
      * @param {Binding} binding @param {string} model @param {number} [now]
      */
     reserve(binding, model, now = Date.now()) {
-        if (!this.read(binding, model, now)?.covered) return false;
+        const decision = this.read(binding, model, now);
+        if (decision?.trial) {
+            const trial = this.#byProfile.get(binding.profile)?.value?.trial;
+            if (!trial || trial.used || trial.model !== model) return false;
+            trial.used = true;
+            return true;
+        }
+        if (!decision?.covered) return false;
         const grant = this.#byProfile.get(binding.profile)?.value?.grant;
         if (!grant || grant.remaining <= 0) return false;
         grant.remaining--;

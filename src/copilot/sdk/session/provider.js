@@ -732,10 +732,29 @@ function firstProfileString(profile, canonicalKey, aliases = []) {
 function firstProfileSecret(profile, env, canonicalKey, directAliases = [], envRefAliases = []) {
     const envRef = firstProfileString(profile, `${canonicalKey}Env`, envRefAliases);
     if (envRef) {
-        const envValue = firstEnv(env, [envRef]);
-        if (envValue) return envValue;
+        return firstEnv(env, [envRef]);
     }
     return firstProfileString(profile, canonicalKey, directAliases);
+}
+
+/** @param {Record<string,unknown>} profile */
+function hasProfileAuth(profile) {
+    return [
+        'apiKeyEnv',
+        'keyEnv',
+        'bearerTokenEnv',
+        'tokenEnv',
+        'apiKey',
+        'bearerToken',
+        'key',
+        'token',
+        'COPILOT_BYOK_API_KEY',
+        'COPILOT_BYOK_BEARER_TOKEN',
+        'headers',
+        'headersJson',
+        'headersJSON',
+        'COPILOT_BYOK_HEADERS_JSON',
+    ].some((key) => Boolean(profile[key]));
 }
 
 /**
@@ -797,6 +816,11 @@ function applyProfileToEnv(profile, env) {
     const supportsVision = optionalBooleanString(
         profile['supportsVision'] ?? profile['vision'] ?? profile['COPILOT_BYOK_SUPPORTS_VISION'],
     );
+    if (hasProfileAuth(profile)) {
+        delete next['COPILOT_BYOK_API_KEY'];
+        delete next['COPILOT_BYOK_BEARER_TOKEN'];
+        delete next['COPILOT_BYOK_HEADERS_JSON'];
+    }
     const apiKey = firstProfileSecret(profile, env, 'apiKey', ['key', 'COPILOT_BYOK_API_KEY'], ['apiKeyEnv', 'keyEnv']);
     const bearerToken = firstProfileSecret(
         profile,
@@ -937,6 +961,7 @@ function resolveProfileEnv(env) {
             };
         }
         const profileEnv = applyProfileToEnv(profile, env);
+        const pinnedAuth = hasProfileAuth(profile);
         const explicitOverrideKeys = [
             'COPILOT_BYOK_PROVIDER_PRESET',
             'COPILOT_BYOK_PROVIDER_TYPE',
@@ -962,6 +987,11 @@ function resolveProfileEnv(env) {
             'COPILOT_BYOK_BEARER_TOKEN',
         ];
         for (const key of explicitOverrideKeys) {
+            if (
+                pinnedAuth &&
+                ['COPILOT_BYOK_API_KEY', 'COPILOT_BYOK_BEARER_TOKEN', 'COPILOT_BYOK_HEADERS_JSON'].includes(key)
+            )
+                continue;
             if (optionalString(env[key])) profileEnv[key] = env[key];
         }
         const explicitCatalogKeys = ['COPILOT_BYOK_MODELS', 'COPILOT_BYOK_MODELS_JSON', 'COPILOT_BYOK_MODELS_ENDPOINT'];
@@ -1127,6 +1157,10 @@ function inferModel(env, preset, providerType) {
 function inferAuth(env, preset, providerType) {
     const bearerToken = firstEnv(env, ['COPILOT_BYOK_BEARER_TOKEN']);
     if (bearerToken) return { bearerToken };
+    if (env['COPILOT_MODEL_GATEWAY_PROVIDER_PROFILE'] || env['COPILOT_BYOK_PROFILE']) {
+        const key = firstEnv(env, ['COPILOT_BYOK_API_KEY']);
+        return key ? { apiKey: key } : {};
+    }
     const definition = getByokPresetDefinition(preset);
     const presetBearerToken = firstEnv(env, [...(definition?.bearerTokenEnvKeys ?? [])]);
     if (presetBearerToken) return { bearerToken: presetBearerToken };

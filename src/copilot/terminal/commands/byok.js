@@ -11,7 +11,13 @@ import { freeSelectionOnly, routeIsFree } from '../../model-gateway/routing/cost
  * @module copilot/terminal/commands/byok
  */
 
-import { terminalByokGuide, guideSelection, returnToCopilot, allowTerminalProbe, probeScope } from './byok-guide.js';
+import {
+    BYOK_RUNTIME_SELECTOR_ENV_KEYS,
+    clearRuntimeSelectors,
+    returnToCopilot,
+    fallbackCommand,
+} from '../byok/recovery.js';
+import { terminalByokGuide, guideSelection, allowTerminalProbe, probeScope } from './byok-guide.js';
 import { rankTerminalProfiles } from '../../model-gateway/profiles/index.js';
 import { getApplicationWorkspaceInfra } from '#copilot/boot/application-infra';
 import { createConfiguredFsGrant, createConfiguredFsIo } from '#copilot/infra/public/composition/filesystem/configured';
@@ -183,29 +189,6 @@ const DEFAULT_BYOK_SHORTLIST_PROBE_LIMIT = 3;
 const BYOK_LOW_REQUEST_TOKEN_LIMIT = 8_000;
 const BYOK_COMFORTABLE_REQUEST_TOKEN_LIMIT = 32_000;
 const BYOK_RECOMMEND_RESPONSE_RESERVE_TOKENS = 1_024;
-const BYOK_RUNTIME_SELECTOR_ENV_KEYS = Object.freeze([
-    'COPILOT_MODEL_GATEWAY_PROVIDER_ID',
-    'COPILOT_MODEL_GATEWAY_PROVIDER_PROFILE',
-    'COPILOT_MODEL_GATEWAY_BINDING_SOURCE',
-    'COPILOT_BYOK_PROFILE',
-    'COPILOT_BYOK_PROVIDER_PRESET',
-    'COPILOT_BYOK_PROVIDER_TYPE',
-    'COPILOT_BYOK_BASE_URL',
-    'COPILOT_BYOK_WIRE_API',
-    'COPILOT_BYOK_AZURE_API_VERSION',
-    'COPILOT_BYOK_HEADERS_JSON',
-    'COPILOT_BYOK_MODEL',
-    'COPILOT_BYOK_MODELS',
-    'COPILOT_BYOK_MODELS_JSON',
-    'COPILOT_BYOK_MODELS_ENDPOINT',
-    'COPILOT_BYOK_CONTEXT_WINDOW_TOKENS',
-    'COPILOT_BYOK_MAX_REQUEST_TOKENS',
-    'COPILOT_BYOK_TOKENS_PER_MINUTE',
-    'COPILOT_BYOK_REQUESTS_PER_MINUTE',
-    'COPILOT_BYOK_DAILY_REQUESTS',
-    'COPILOT_BYOK_SUPPORTS_REASONING',
-    'COPILOT_BYOK_SUPPORTS_VISION',
-]);
 
 /**
  * @typedef {object} ByokCommandContext
@@ -7140,19 +7123,6 @@ function isByokProviderControlArg(value) {
 }
 
 /**
- * Remove apenas seletores efêmeros de runtime. Segredos e perfis permanecem no ambiente e/ou .env.local.
- *
- * @param {Iterable<string>} [except]
- * @returns {void}
- */
-function clearRuntimeSelectors(except = []) {
-    const keep = new Set(except);
-    for (const key of BYOK_RUNTIME_SELECTOR_ENV_KEYS) {
-        if (!keep.has(key)) delete process.env[key];
-    }
-}
-
-/**
  * @param {string[]} rest
  * @returns {{
  *     env: Record<string, string | undefined>;
@@ -7673,12 +7643,13 @@ export async function cmdByok({ println, eventBus = null }, arg) {
     const autoSelect = alias === 'auto' && rest[0] === 'select';
     if (autoSelect) rest.shift();
     const sub = autoSelect ? 'connect' : alias;
+    if (sub === 'fallback') return fallbackCommand(rest, println);
     if (
         (sub === 'use' || sub === 'connect') &&
         rest.length === 1 &&
         ['sdk', 'off', 'copilot'].includes(rest[0]?.toLowerCase() ?? '')
     ) {
-        return returnToCopilot(println, clearRuntimeSelectors);
+        return returnToCopilot(println);
     }
     let projection;
     try {
@@ -7696,7 +7667,7 @@ export async function cmdByok({ println, eventBus = null }, arg) {
         println('A consulta não executa inferência. Ela não garante preço, cota ou suporte a ferramentas.');
         return;
     }
-    if (['list', 'plan', 'sync', 'find', 'connect', 'test'].includes(sub)) {
+    if (['list', 'accounts', 'plan', 'sync', 'find', 'connect', 'test'].includes(sub)) {
         const store = new SqliteModelGatewayCatalogStore();
         return guideSelection(
             sub,

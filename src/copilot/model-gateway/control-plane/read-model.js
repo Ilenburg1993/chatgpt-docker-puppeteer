@@ -2,7 +2,7 @@
 import { canonicalGatewayProviderId } from '../providers/endpoints/index.js';
 import { createAllowanceLookup } from '../account-access/profile-access.js';
 import { freeSelectionOnly, routeIsFree } from '../routing/cost.js';
-import { accountAdmission, accountCooldown } from '../probes/admission.js';
+import { createAccountSelector } from '../probes/admission.js';
 /**
  * Read-only Model Gateway application service.
  *
@@ -681,13 +681,20 @@ export class ModelGatewayReadControlPlane {
         const freeOnly = freeSelectionOnly(this.#env);
         const allowance = createAllowanceLookup(this.#env);
         const { records } = await readHydratedByokProviderHealthSnapshot();
-        const admission = new Map(
-            [...new Set(snapshot.projections.map((p) => String(p['providerId'])))].map((id) => [
-                id,
-                accountAdmission(profiles, id),
-            ]),
+        const selectAccount = createAccountSelector(
+            profiles,
+            records,
+            startedAtMs,
+            allowance,
+            this.#env['COPILOT_BYOK_PROFILE'],
         );
-        for (const [id, a] of admission) a.reason ??= accountCooldown(records, id, a.profile, startedAtMs);
+        /** @param {Record<string,unknown>} model */
+        const admissionFor = (model) =>
+            selectAccount(
+                String(model['providerId']),
+                String(model['providerModel']),
+                optionalString(model['providerProfile']),
+            );
         const selectedProjections = snapshot.projections.filter((p) => {
             if (
                 input.providerId &&
@@ -719,10 +726,7 @@ export class ModelGatewayReadControlPlane {
                         )
                     )
                         return 'outside_requested_shortlist';
-                    const account = admission.get(String(model['providerId']));
-                    if (account?.profile && allowance(account.profile, String(model['providerModel']))?.blocked)
-                        return 'account_access_blocked';
-                    const reason = account?.reason;
+                    const reason = admissionFor(model).reason;
                     if (reason) return reason;
                     if (!freeOnly) return null;
                     const free = routeIsFree(model);
@@ -757,11 +761,9 @@ export class ModelGatewayReadControlPlane {
         const activeProvider = byok.provider;
         const activeProviderId = optionalString(active.providerId) ?? optionalString(activeProvider?.id);
         const winner = route.selected?.model;
-        const profileName = winner ? admission.get(String(winner['providerId']))?.profile : null;
+        const profileName = winner ? admissionFor(winner).profile : null;
         const selectedRouteBase = buildLiveRouteSwitchTarget(
-            winner && profileName
-                ? { ...winner, providerProfile: winner['providerProfile'] ?? profileName }
-                : (winner ?? null),
+            winner && profileName ? { ...winner, providerProfile: profileName } : (winner ?? null),
             explanation.selectedId,
             input.taskProfile,
         );
@@ -879,18 +881,25 @@ export class ModelGatewayReadControlPlane {
         const profiles = this.#profileStore.listTerminalSummaries?.() ?? [];
         const freeOnly = freeSelectionOnly(this.#env);
         const allowance = createAllowanceLookup(this.#env);
+        const selectAccount = createAccountSelector(
+            profiles,
+            runtimeHealthRecords,
+            this.#now(),
+            allowance,
+            this.#env['COPILOT_BYOK_PROFILE'],
+        );
         const evaluated = candidates
             .map((candidate) =>
                 scoreGatewayModelCandidate(candidate, profile, {
                     routeProfile: input.taskProfile,
                     selectionBlocker: (model) => {
                         const provider = String(model['providerId']);
-                        const account = accountAdmission(profiles, provider);
-                        if (account.profile && allowance(account.profile, String(model['providerModel']))?.blocked)
-                            return 'account_access_blocked';
                         return (
-                            account.reason ??
-                            accountCooldown(runtimeHealthRecords, provider, account.profile, this.#now()) ??
+                            selectAccount(
+                                provider,
+                                String(model['providerModel']),
+                                optionalString(model['providerProfile']),
+                            ).reason ??
                             (freeOnly && routeIsFree(model) !== true
                                 ? routeIsFree(model) === false
                                     ? 'metered_route'
@@ -1057,7 +1066,9 @@ export class ModelGatewayReadControlPlane {
     async planProbes(input) {
         const snapshot = await this.#readRoutingSnapshot({ includeImportRuns: true });
         const projections = snapshot.projections.filter(
-            (projection) => !input.providerId || optionalString(projection['providerId']) === input.providerId,
+            (projection) =>
+                !input.providerId ||
+                canonicalGatewayProviderId(projection['providerId']) === canonicalGatewayProviderId(input.providerId),
         );
         const requestedKeys = resolveRequestedProjectionKeys(projections, input.modelIds, input.providerId);
         const latestRun = latestCatalogRefreshRun(snapshot.importRuns);
@@ -1101,12 +1112,17 @@ export class ModelGatewayReadControlPlane {
             probeFailureCooldownSeconds: input.probeFailureCooldownSeconds,
         });
         const profiles = this.#profileStore.listTerminalSummaries?.() ?? [];
+        const selectAccount = createAccountSelector(
+            profiles,
+            records,
+            this.#now(),
+            createAllowanceLookup(this.#env),
+            this.#env['COPILOT_BYOK_PROFILE'],
+        );
         const admissions = backoff.ready.map((item) => ({
             key: item.key,
-            ...accountAdmission(profiles, item.providerId, input.profileId),
+            ...selectAccount(item.providerId, item.providerModel, input.profileId),
         }));
-        for (const a of admissions)
-            a.reason ??= accountCooldown(records, a.key.split(':')[0] ?? '', a.profile, this.#now());
         const readyKeys = new Set(admissions.filter((a) => !a.reason).map((a) => a.key));
         const maxEstimatedCostUsd = freeSelectionOnly(this.#env) ? 0 : input.maxEstimatedCostUsd;
         const unknownCostPolicy = maxEstimatedCostUsd === 0 ? 'skip' : input.unknownCostPolicy;

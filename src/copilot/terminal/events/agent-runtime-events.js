@@ -349,9 +349,15 @@ function renderRecoverableByokModelCallErrorForOperator(evt, message) {
                 : 'troque provedor/modelo com /byok use ou /byok model',
             { role: 'command' },
         ),
-        terminalThemeRow('Recuperação', 'Copilot auto bloqueado por contrato · sem uso do GitHub Copilot/AI Credits', {
-            role: 'muted',
-        }),
+        terminalThemeRow(
+            'Recuperação',
+            process.env['COPILOT_BYOK_FAILURE_FALLBACK'] === 'copilot'
+                ? 'Avaliando retorno ao Copilot para a próxima mensagem · sem reenvio'
+                : 'Retorno automático desativado · use /byok copilot',
+            {
+                role: 'muted',
+            },
+        ),
         terminalThemeRow('Contexto', `provedor ${provider} · perfil ${profile} · modelo ${model}`, {
             role: 'muted',
         }),
@@ -390,7 +396,9 @@ function resolveRecoverableModelCallOperatorDetail(evt) {
     const profile = typeof evt?.['byokProfile'] === 'string' ? evt['byokProfile'].trim() : '';
     const model = typeof evt?.['byokModel'] === 'string' ? evt['byokModel'].trim() : '';
     const bits = [
-        RECOVERABLE_BYOK_MODEL_CALL_OPERATOR_DETAIL,
+        process.env['COPILOT_BYOK_FAILURE_FALLBACK'] === 'copilot'
+            ? 'avaliação pós-falha · sem reenvio'
+            : RECOVERABLE_BYOK_MODEL_CALL_OPERATOR_DETAIL,
         providerType ? `provedor ${providerType}` : null,
         profile ? `perfil ${profile}` : null,
         model ? `modelo ${model}` : null,

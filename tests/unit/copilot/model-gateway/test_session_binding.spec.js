@@ -51,3 +51,40 @@ describe('model gateway session binding', () => {
         expect(binding.modelCapabilities?.supports?.reasoningEffort).toBe(false);
     });
 });
+
+it('binds the chosen account even with a provider default and a stale bearer token', () => {
+    const route = {
+        providerId: 'openrouter',
+        providerProfile: 'beta',
+        providerModel: 'openrouter/free',
+        baseUrl: 'https://openrouter.ai/api/v1',
+        wireApi: 'completions',
+    };
+    const key = 'COPILOT_BYOK_ACCOUNT_BETA__OPENROUTER_API_KEY';
+    const base = {
+        OPENROUTER_API_KEY: 'global',
+        OPENAI_API_KEY: 'unrelated',
+        COPILOT_BYOK_BEARER_TOKEN: 'stale',
+        COPILOT_BYOK_PROFILES_JSON: JSON.stringify({
+            beta: { preset: 'openrouter', apiKeyEnv: key, model: 'openrouter/free' },
+        }),
+    };
+    const env = buildModelGatewayRuntimeSelectorProbeEnv(route, { ...base, [key]: 'beta-only' });
+    const binding = resolveModelGatewaySessionBinding(env, route.providerModel);
+    expect(binding.provider?.apiKey).toBe('beta-only');
+    expect(() =>
+        resolveModelGatewaySessionBinding(
+            { ...env, COPILOT_BYOK_BASE_URL: 'https://other.invalid/v1' },
+            route.providerModel,
+        ),
+    ).toThrow(/ENDPOINT_MISMATCH/);
+    expect(binding.provider?.bearerToken).toBeUndefined();
+    expect(binding.summary.profile).toBe('beta');
+    expect(
+        resolveModelGatewaySessionBinding(buildModelGatewayRuntimeSelectorProbeEnv(route, base), route.providerModel)
+            .provider?.apiKey,
+    ).toBeUndefined();
+    expect(() =>
+        resolveModelGatewaySessionBinding({ ...env, COPILOT_MODEL_GATEWAY_PROVIDER_ID: 'groq' }, route.providerModel),
+    ).toThrow(/MISMATCH/);
+});

@@ -175,6 +175,54 @@ O adaptador precisa comprovar a cobertura de todos os encargos, bloqueio de cobr
 
 **Validação.** Passaram 518 testes em 24 arquivos, ESLint dos JavaScript alterados e TypeScript estrito de src/copilot. As regressões incluem esgotamento, rotação de credencial, troca de endpoint, revogação, expiração, resposta atrasada e duas reservas consecutivas. Em pseudoterminal isolado, OpenRouter informou 50/50, GPT-5.4 permaneceu excluído e Gemini retornou chave inválida. Kilo retornou 422 em uma tentativa guiada. Na sonda explícita seguinte, o pool gratuito passou com duas chamadas de ferramentas em 14,67 s. A origem exata do primeiro 422 não foi demonstrada. Na última execução, a abertura até o prompt levou 39,62 s. O comando `/byok find` aprovou Kilo na primeira tentativa em 15,34 s e manteve a sessão. Os tempos incluem a espera do leitor do pseudoterminal. A lentidão de abertura merece medição independente.
 
+### Rodada de 30 de dezembro de 2026 — credenciais, contas e recuperação de turnos
+
+**Resultado operacional.** A task `terminal:llm-b` continua retomando o modelo anterior em sessão válida. Em uma sessão nova, começa em Copilot Auto. Se o SDK recusar uma chamada BYOK, o terminal encerra o turno falho e, quando a política permitir, prepara o Copilot na mesma sessão para a próxima mensagem. Não há reenvio da solicitação ou das ferramentas. Verifique o que foi executado antes de pedir continuação.
+
+| ID | Evidência | Correção |
+| --- | --- | --- |
+| BUG-067 | Uma chave global podia prevalecer sobre a chave da rota. | Separar a preparação genérica da materialização do perfil. Testar o segredo efetivamente entregue ao SDK com chaves fictícias. |
+| BUG-068 | A presença de dois perfis bloqueava o provedor inteiro na admissão. | Selecionar entre perfis aptos do mesmo endpoint. Preferir o ativo e desempatar pelo nome. Preservar perfis explícitos e bloquear ambiguidade entre endpoints. |
+| BUG-069 | A seleção podia repetir uma credencial recusada ou ignorar uma cota comum. | Separar equivalência de chave e grupo de cota. Compartilhar apenas bloqueios aplicáveis. Nunca transferir uma autorização positiva. |
+| BUG-070 | A automação recebia o perfil da conta no campo da tarefa, perdia dados de limite e podia escolher um alias da rota falha. | Separar tarefa e conta, enviar status, prazo e reset, normalizar provedor e transportar o perfil da alternativa. |
+| BUG-071 | O hook do SDK avisava a recusa sem resolver a promessa do diálogo. Em teste local, a espera ultrapassou 76 s até o encerramento do harness. | Observar o evento BYOK após despacho, conferir a sessão, encerrar a espera e remover listeners. Tratar a falha no fluxo normal do terminal. |
+| BUG-072 | O operador via uma mensagem fixa de bloqueio mesmo com retorno habilitado. | Exibir a avaliação, confirmar a rota apenas após a operação do SDK e respeitar a política avançada. |
+
+#### Configurar mais de uma conta
+
+Use um perfil por credencial em `COPILOT_BYOK_PROFILES_JSON`. O trecho abaixo é um exemplo para incorporar ao objeto existente. Preserve os demais perfis. Defina os valores das variáveis apenas no ambiente privado. O sufixo depois de `__` deve ser uma referência permitida para o provedor. Para provedores com bearer, use `bearerTokenEnv`.
+
+```json
+{
+  "or-a": {"preset":"openrouter","model":"openrouter/free","apiKeyEnv":"COPILOT_BYOK_ACCOUNT_A__OPENROUTER_API_KEY","metadata":{"quotaGroup":"org-a"}},
+  "or-a-reserva": {"preset":"openrouter","model":"openrouter/free","apiKeyEnv":"COPILOT_BYOK_ACCOUNT_A2__OPENROUTER_API_KEY","metadata":{"quotaGroup":"org-a"}},
+  "or-b": {"preset":"openrouter","model":"openrouter/free","apiKeyEnv":"COPILOT_BYOK_ACCOUNT_B__OPENROUTER_API_KEY","metadata":{"quotaGroup":"org-b"}}
+}
+```
+
+1. Reabra a task. Use `/byok accounts openrouter` para conferir os vínculos sem consultar a API. Use `/byok list`, depois `/byok access or-a` e `/byok access or-b`. Confira `/byok plan`. Cada consulta usa a credencial daquele perfil.
+2. Com duas chaves da mesma organização, declare o mesmo `metadata.quotaGroup` se compartilham o limite. Uma recusa de autenticação vale para a chave. O contador diário esgotado do OpenRouter vale para o grupo no mesmo endpoint. Chaves idênticas no mesmo destino são reconhecidas mesmo sem grupo. A comparação é local e não grava segredos.
+3. Use `/byok find` para testar até três candidatos ou `/byok connect or-b` para exigir o perfil B. Uma escolha explícita nunca autoriza substituir silenciosamente a conta. Consulte `/byok status`. Após uma troca externa pela LLM-B, use `/byok sync` se necessário.
+4. No Gateway, o planejamento de rota e sonda carrega `providerProfile`. Em uma sonda com seleção explícita informe `profileId` da conta. O perfil de tarefa, por exemplo `repo_agent`, tem outra função. A seleção por conta respeita os demais filtros de preço, saúde e capacidade. Filtros anteriores por modelo ainda podem reduzir o conjunto antes da escolha de conta.
+
+#### Política de falha
+
+- `/byok fallback` consulta o retorno simples. `/byok fallback off` desliga e `/byok fallback copilot` religa neste processo. A task define `COPILOT_BYOK_FAILURE_FALLBACK=copilot`. A política avançada habilitada assume a decisão, inclusive se estiver apenas observando. Confira `/byok auto policy`.
+- Autenticação, créditos, limite de taxa, modelo ausente, capacidade incompatível e falhas upstream 500, 502, 503 ou 504 podem acionar o retorno. Timeout local, rede genérica e requisição inválida não autorizam a troca. O modo simples não percorre chaves em resposta a limites. Para escolher outra conta, use a seleção guiada.
+- A troca exige coincidência entre sessão ativa e persistida, perfil, modelo e endpoint. Falha de confirmação preserva a seleção. Consulte `/byok status`, `/byok sync` ou `/sdk doctor`. O retorno não certifica disponibilidade de cota no Copilot. O próximo envio depende de decisão do operador.
+- A automação avançada exclui preventivamente o provedor inteiro quando a política marca uma falha como abrangente e não há prova independente de cota na alternativa. O agrupamento local não constitui um registro distribuído entre processos.
+
+#### Evidência de custo e execução
+
+O operador confirmou plano Free para os perfis atuais. A lista local `COPILOT_MODEL_GATEWAY_FREE_PROFILES` contém os nomes externos existentes, separados por vírgulas. Revise-a ao mudar a conta de um perfil. A lista não se estende a perfis futuros nem altera o preço do catálogo. Apenas o adaptador Cerebras usa essa declaração para admitir uma tentativa manual. A [documentação de cobrança](https://inference-docs.cerebras.ai/console/account-billing) descreve créditos temporários e aquisição separada de créditos adicionais.
+
+- Cerebras oficial, `gpt-oss-120b`. `/byok access cerebras-free` obteve HTTP 200 e o modelo listado. `/byok test cerebras-free` recebeu HTTP 402 em 4,95 s. O acesso ao catálogo não comprova saldo. A tentativa é vinculada a chave, perfil, endpoint e modelo por até 60 s. Só o teste explícito pode usá-la. Não habilita seleção gratuita automática nem conversa contínua.
+- OpenRouter informou 50 de 50 requisições gratuitas restantes na consulta. Kilo aprovou a sonda de agente de `kilo-auto/free` em 28,57 s. Tempos do harness incluem espera pela estabilização do prompt.
+- No terminal real isolado com provedor HTTP local controlado, a recusa 402 gerou uma única chamada. O terminal confirmou Copilot Auto na mesma sessão em 5,00 s. `/byok status` mostrou `aligned-sdk`. O teste não enviou mensagem ao Copilot.
+- Em outra sessão isolada, HTTP 429 local produziu uma única chamada e retorno em 4,78 s. O SDK confirmou a mesma sessão e o terminal exibiu `aligned-sdk`.
+
+**Verificação final.** Com dois perfis sintéticos no mesmo endpoint local, `/byok accounts custom` reconheceu a chave repetida sem exibir seu valor. O ensaio 402 terminou em 5,29 s com uma chamada e `aligned-sdk`. Passaram 674 testes em 30 arquivos selecionados, ESLint sobre os arquivos JavaScript alterados e TypeScript estrito de `src/copilot`. Ainda não há duas contas reais independentes do mesmo provedor no ambiente para validar cotas simultâneas.
+
 ### Resultado da revisão dos 36 achados
 
 As seções numeradas preservam o diagnóstico de origem para comparação. A tabela abaixo é o estado corrente. “Corrigido” delimita o comportamento descrito, sem inferir aprovação de todas as propostas associadas.
@@ -249,6 +297,9 @@ As seções numeradas preservam o diagnóstico de origem para comparação. A ta
 - [x] R6.1 Expor motivo de custo, alternativas e consulta de credencial independente da geração.
 - [x] R6.2a Separar cota diária e preço de tabela. Vincular observações à origem e à chave. Validar em teste o contrato de reserva por modelo, prazo, saldo e cobertura integral sem excedentes.
 - [x] R6.2b Verificar o contador real OpenRouter em sessão isolada, com bloqueio de cota esgotada em teste controlado.
+- [x] R6.2b.1 Separar credenciais, grupo de cota e perfil de tarefa. Exercitar duas contas com credenciais sintéticas e validar a preparação do SDK.
+- [x] R6.2b.2 Validar a recusa real da Cerebras e a recuperação sem reenvio no terminal com provedor controlado.
+- [ ] R6.2b.3 Repetir com duas contas reais e independentes após configuração. Medir o efeito dos filtros históricos por modelo antes da admissão e da troca entre processos.
 - [ ] R6.2c Integrar um provedor que comprove cobertura de uma sonda inteira para modelo de tarifa positiva e bloqueio de excedente. Ainda não há emissor real dessas autorizações.
 - [ ] R6.2d Antes de permitir promoção de rota coberta, exigir proteção contínua no envio, no reinício e entre processos. Medir separadamente a demora de abertura observada na última execução.
 - [ ] R6.3 Medir o tamanho real do envelope por modalidade e separar pesquisa opcional do custo básico apenas quando o adaptador garantir que não a utilizará.

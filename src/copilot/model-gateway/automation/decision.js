@@ -1,4 +1,5 @@
 // @ts-check
+import { canonicalGatewayProviderId } from '../providers/endpoints/index.js';
 /**
  * Pure runtime automation decisions for model-gateway routes.
  *
@@ -111,7 +112,8 @@ function targetBoundary(route) {
     const selected = selectedRoute(route);
     const runtimeEnv = record(route?.['runtimeEnv']);
     return {
-        profile: text(runtimeEnv?.['profile']) ?? text(selected?.['byokProfile']),
+        profile:
+            text(selected?.['providerProfile']) ?? text(runtimeEnv?.['profile']) ?? text(selected?.['byokProfile']),
         preset:
             text(runtimeEnv?.['providerId']) ?? text(selected?.['providerId']) ?? text(runtimeEnv?.['providerPreset']),
         providerType: text(selected?.['runtimeKind']) ?? text(selected?.['routeLayer']),
@@ -142,6 +144,7 @@ function liveRouteTarget(route) {
             text(routing['openAICompatibleBaseUrl']) ??
             text(policy['openAICompatibleBaseUrl']),
         wireApi: text(selected['wireApi']) ?? text(routing['wireApi']) ?? text(policy['wireApi']),
+        providerProfile: targetBoundary(route).profile,
         routeProfile: text(route?.['profileId']) ?? text(selected['routeProfile']),
         selectedRouteKey: routeKey(route),
     };
@@ -296,14 +299,20 @@ function routeMatchesTurnFailure(route, turnFailure) {
     const failedProfile = text(turnFailure?.['profile']) ?? text(turnFailure?.['routeProfile']);
     const failedProvider = text(turnFailure?.['provider']) ?? text(turnFailure?.['providerId']);
     const failedModel = text(turnFailure?.['model']) ?? text(turnFailure?.['providerModel']);
-    const profileMatches = !failedProfile || !routeProfile || failedProfile === routeProfile;
-    return (
-        profileMatches &&
-        providerId !== null &&
-        providerModel !== null &&
-        providerId === failedProvider &&
-        providerModel === failedModel
-    );
+    if (failedProfile && routeProfile && failedProfile !== routeProfile) return false;
+    if (
+        !providerId ||
+        !failedProvider ||
+        canonicalGatewayProviderId(providerId) !== canonicalGatewayProviderId(failedProvider)
+    )
+        return false;
+    const kind = text(turnFailure['failureKind']) ?? text(record(turnFailure['failure'])?.['kind']);
+    const account = targetBoundary(route).profile;
+    const failedAccount = text(turnFailure['accountProfile']);
+    // Account-wide evidence cannot establish independent quota on another key.
+    if (turnFailure['accountWide'] === true) return true;
+    if (kind === 'auth') return !account || !failedAccount || account === failedAccount;
+    return !!failedModel && (providerModel === failedModel || text(selected?.['selectorSyntax']) === failedModel);
 }
 
 /**
@@ -407,7 +416,10 @@ function routeWithPostTurnFallback(route, turnFailure) {
     const fallback = candidates.find((candidate) => {
         const selected = record(candidate['selected']);
         if (!selected) return false;
-        return !routeMatchesTurnFailure({ ...route, selected }, turnFailure);
+        return !routeMatchesTurnFailure(
+            { ...route, selected, runtimeEnv: record(candidate['runtimeEnv']) },
+            turnFailure,
+        );
     });
     if (!fallback) return route;
     const selected = record(fallback['selected']);
@@ -416,7 +428,10 @@ function routeWithPostTurnFallback(route, turnFailure) {
     return {
         ...route,
         selected,
-        selectedRouteKey: text(fallback['selectedRouteKey']) ?? routeKey({ ...route, selected }),
+        selectedRouteKey:
+            text(fallback['selectedRouteKey']) ??
+            text(selected['id']) ??
+            [selected['providerId'], selected['providerModel']].join(':'),
         hasRuntimeProof: fallback['hasRuntimeProof'] === true,
         runtimeEnv: record(fallback['runtimeEnv']),
         reasons: ['post_turn_fallback_candidate', ...textList(fallback['reasons'])],

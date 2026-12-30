@@ -647,6 +647,7 @@ export async function runTerminalByokGatewayPreTurnAutomation(options = {}) {
  *     profile?: string | null;
  *     provider?: string | null;
  *     model?: string | null;
+ *     accountProfile?:string|null;
  *     failureKind?: string | null;
  *     message?: string | null;
  *     errorContext?: string | null;
@@ -699,6 +700,8 @@ export async function runTerminalByokGatewayPostTurnAutomation(turnFailure = {},
         persistAutomationDecision: true,
         turnFailure: {
             profile,
+            accountProfile: optionalScalarString(turnFailure.accountProfile),
+            accountWide: policy.accountWideFailureKinds.includes(turnFailure.failureKind ?? ''),
             provider: optionalScalarString(turnFailure.provider),
             model: optionalScalarString(turnFailure.model),
             failureKind: optionalScalarString(turnFailure.failureKind),

@@ -1,5 +1,6 @@
 // @ts-check
 import {
+    createProfileScopes,
     profileAllowance,
     checkProfileAccess,
     reserveProfileAllowance,
@@ -19,10 +20,14 @@ export function terminalByokGuide(example) {
     const choice = example ?? '<perfil>';
     return [
         'A task retoma o último modelo. Sessões novas começam em Copilot Auto. Estes comandos funcionam sem resposta do modelo.',
+        '/byok fallback [status|off|copilot]   Recuperação após falha BYOK. A automação avançada tem prioridade. Não repete mensagens.',
         '/byok copilot   Voltar ao Copilot na mesma sessão. Use /model auto ou /model <id> no Copilot.',
+        'Várias chaves? Crie um perfil por chave com apiKeyEnv ou bearerTokenEnv próprio. Para cota comum, repita metadata.quotaGroup.',
+        '/byok accounts [provedor]   Ver perfis por provedor, chaves repetidas e grupos de cota sem chamar a API.',
         '/byok list   Ver perfis, modelos, custo indicado e saúde.',
         '/byok plan [perfil] [modelo]   Inspecionar a ordem e as alternativas locais sem chamar APIs.',
         '/byok access <perfil>   Consultar acesso e franquia quando disponível, sem gerar texto.',
+        '/byok access cerebras-free   Se o plano Free estiver declarado, habilita uma tentativa manual por 60 s. Saldo desconhecido.',
         '/byok access openrouter-free   Atualizar a cota diária. Confira o saldo em /byok plan openrouter-free.',
         '/byok find   Testar até 3 modelos gratuitos confirmados, sem trocar.',
         'Uma tarifa positiva exige franquia verificada sem excedentes. A chave não determina o preço.',
@@ -75,6 +80,40 @@ export async function guideSelection(
     }
 
     const ranked = rank(sub === 'plan' || sub === 'connect' || sub === 'test' || sub === 'find' ? rest[1] : undefined);
+    if (sub === 'accounts') {
+        if (rest.length > 1) return println('Uso: /byok accounts [provedor]');
+        const scopes = createProfileScopes();
+        const rows = ranked
+            .filter(
+                ({ profile: p }) =>
+                    !rest[0] || canonicalGatewayProviderId(p.preset) === canonicalGatewayProviderId(rest[0]),
+            )
+            .sort(
+                (a, b) =>
+                    String(a.profile.preset).localeCompare(String(b.profile.preset)) ||
+                    a.profile.name.localeCompare(b.profile.name),
+            );
+        if (!rows.length) return println('Nenhuma conta encontrada. Veja /byok list e /byok env.');
+        println('Perfis locais · contas distintas podem compartilhar limites. Confirme com /byok access <perfil>.');
+        for (const { profile: p, status } of rows) {
+            const peers = rows.map((r) => r.profile.name).filter((name) => name !== p.name);
+            const duplicates = peers.filter((name) => scopes.sameCredential(name, p.name));
+            const shared = peers.filter((name) => scopes.sameQuota(name, p.name));
+            println(
+                [
+                    p.preset,
+                    p.name,
+                    status,
+                    duplicates.length ? 'mesma chave que ' + duplicates.join(', ') : null,
+                    shared.length ? 'cota comum com ' + shared.join(', ') : 'sem vínculo de cota identificado',
+                    '/byok plan ' + p.name,
+                ]
+                    .filter(Boolean)
+                    .join(' · '),
+            );
+        }
+        return;
+    }
     if (sub === 'sync') {
         if (rest.length) return println('Uso: /byok sync');
         const inventory = await listTerminalSdkSessionInventory().catch(() => null);
@@ -158,7 +197,8 @@ export async function guideSelection(
                         );
                 }
             }
-            if (row.automatic && p.model && row.covered)
+            if (row.trial && row.canTest) println('/byok test ' + p.name + ' · tentativa manual, saldo desconhecido');
+            else if (row.automatic && p.model && row.covered)
                 println('/byok test ' + p.name + ' ' + p.model + ' · somente sonda');
             else if (row.automatic && p.model)
                 println(
@@ -173,7 +213,7 @@ export async function guideSelection(
             else if (!p.ready) println('Confira /byok env e /byok reload --keep-selection.');
         }
         println(
-            rows.some((row) => row.automatic)
+            rows.some((row) => row.automatic || (row.trial && row.canTest))
                 ? rest[0]
                     ? 'Use o comando de teste acima para verificar somente esta rota.'
                     : 'Teste sem trocar com /byok find. Para testar e trocar use /byok connect.'
@@ -219,6 +259,11 @@ export async function guideSelection(
         return;
     }
     const attempted = new Set();
+    const scopes = createProfileScopes();
+    /** @type {string[]} */
+    const denied = [];
+    /** @type {string[]} */
+    const exhausted = [];
     const impairedProviders = new Set();
     for (let attempt = 0; attempt < (name ? 1 : 3); attempt++) {
         const available =
@@ -227,9 +272,14 @@ export async function guideSelection(
                 : rank().filter(
                       (row) => row.automatic && (sub !== 'connect' || !row.covered) && !attempted.has(row.profile.name),
                   );
+        const eligible = available.filter(
+            (row) =>
+                !denied.some((n) => scopes.sameCredential(n, row.profile.name)) &&
+                !exhausted.some((n) => scopes.sameQuota(n, row.profile.name)),
+        );
         const next =
-            available.find((row) => !impairedProviders.has(canonicalGatewayProviderId(row.profile.preset))) ??
-            available[0];
+            eligible.find((row) => !impairedProviders.has(canonicalGatewayProviderId(row.profile.preset))) ??
+            eligible[0];
         if (!next) break;
         const p = next.profile;
         attempted.add(p.name);
@@ -238,7 +288,8 @@ export async function guideSelection(
             println('Faltam modelo ou provedor em ' + p.name + '. Veja /byok env.');
             continue;
         }
-        if (!next.canTest || (!next.automatic && (!name || freeSelectionOnly()))) {
+        const manualTrial = next.trial && sub === 'test' && name === p.name;
+        if (!next.canTest || (!next.automatic && !manualTrial && (!name || freeSelectionOnly()))) {
             println(p.name + ' · ' + next.status + ' · sem chamada externa. Use /byok plan ou /byok copilot.');
             continue;
         }
@@ -262,11 +313,13 @@ export async function guideSelection(
                 if (!profileAllowance(p.name, model)) await checkProfileAccess(p.name);
                 const quota = profileAllowance(p.name, model);
                 if (quota?.blocked) {
+                    if (quota.scope === 'quota') exhausted.push(p.name);
+                    if (quota.scope === 'credential') denied.push(p.name);
                     println(p.name + ' · ' + quota.detail + ' · sem inferência');
                     continue;
                 }
             }
-            if (next.covered) {
+            if (next.covered || manualTrial) {
                 if (sub === 'connect') {
                     println(
                         'A franquia foi confirmada apenas para a sonda. Use /byok test ' +
@@ -292,6 +345,12 @@ export async function guideSelection(
             });
             if (!probe.ok || probe.model !== model) {
                 const failure = probe.providerFailure;
+                if (failure?.kind === 'auth' || failure?.statusCode === 401) denied.push(p.name);
+                if (
+                    ['credits', 'rate-limit'].includes(failure?.kind ?? '') ||
+                    [402, 429].includes(failure?.statusCode ?? 0)
+                )
+                    exhausted.push(p.name);
                 const reason = probe.ok
                     ? 'o modelo confirmado difere do solicitado. Confira /byok models'
                     : failure?.operatorLabel || probeAdvice(failure?.statusCode, probe.status);
@@ -315,7 +374,8 @@ export async function guideSelection(
             continue;
         }
         println('Teste aprovado · ' + p.name + ' · ' + model);
-        if (next.covered) {
+        if (next.covered || manualTrial) {
+            if (manualTrial) return println('Sessão preservada. A tentativa não comprova saldo para continuar.');
             println('Sessão preservada. A prova de franquia cobre somente a sonda.');
             return;
         }
@@ -356,55 +416,6 @@ export async function guideSelection(
         return;
     }
     println('Nenhum teste aprovado. A seleção foi mantida. Veja /byok plan e /byok health ou volte com /byok copilot.');
-    return;
-}
-
-/** @param {(line:string)=>void} println @param {()=>void} clearRuntimeSelectors */
-export async function returnToCopilot(println, clearRuntimeSelectors) {
-    const inventory = await listTerminalSdkSessionInventory().catch(() => null);
-    if (inventory?.currentSessionId) {
-        try {
-            const request = await requestTerminalLiveByokRouteSwitch(
-                {
-                    providerId: 'github-copilot-sdk',
-                    providerModel: 'auto',
-                    selectorSyntax: 'auto',
-                    baseUrl: null,
-                    openAICompatibleBaseUrl: null,
-                    wireApi: null,
-                    providerProfile: null,
-                    routeProfile: null,
-                    selectedRouteKey: 'github-copilot-sdk:auto',
-                },
-                {
-                    source: 'terminal.byok_use_sdk',
-                    reason: 'solicitação manual /byok use sdk',
-                },
-            );
-            println(terminalThemeRow('Rota viva', request.detail, { role: 'success' }));
-        } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
-            println(
-                terminalThemeRow('Rota viva', `reattach falhou · ${message}; nenhuma sessão nova foi criada`, {
-                    role: 'warn',
-                }),
-            );
-            println('Confira /byok status e /sdk doctor. Se necessário, reabra a task terminal:llm-b.');
-            return;
-        }
-    }
-    process.env['COPILOT_BYOK_ENABLED'] = 'false';
-    clearRuntimeSelectors();
-    println(
-        terminalThemeRow(
-            'SDK Copilot',
-            inventory?.currentSessionId
-                ? 'selecionado · modelo automático'
-                : 'seleção preparada. Sem sessão ativa, reabra a task terminal:llm-b.',
-            { role: inventory?.currentSessionId ? 'success' : 'warn' },
-        ),
-    );
-    println('');
     return;
 }
 

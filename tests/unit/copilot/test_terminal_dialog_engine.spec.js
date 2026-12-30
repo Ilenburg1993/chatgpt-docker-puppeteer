@@ -640,7 +640,7 @@ describe('terminal/dialog/engine.js — contrato', () => {
             expect.anything(),
         );
         expect(stdoutWriteSpy?.mock.calls.map((call) => String(call[0])).join('')).toContain(
-            '/byok auto record profile:chutes-ai',
+            '/byok auto record profile:repo_agent',
         );
         const renderedOutput = stdoutWriteSpy?.mock.calls.map((call) => String(call[0])).join('') ?? '';
         expect(renderedOutput).toContain('Rota BYOK');

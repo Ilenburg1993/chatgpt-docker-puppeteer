@@ -8,6 +8,7 @@ import {
 } from '../../../../src/copilot/model-gateway/account-access/allowance.js';
 import {
     checkProfileAccess,
+    createProfileScopes,
     profileAllowance,
     reserveProfileAllowance,
 } from '../../../../src/copilot/model-gateway/account-access/profile-access.js';
@@ -15,6 +16,7 @@ import { normalizeGatewayPricing } from '../../../../src/copilot/model-gateway/c
 import { routeIsFree, freeSelectionOnly } from '../../../../src/copilot/model-gateway/routing/cost.js';
 import {
     accountAdmission,
+    createAccountSelector,
     accountCooldown,
     probeTokenLimit,
 } from '../../../../src/copilot/model-gateway/probes/admission.js';
@@ -348,4 +350,62 @@ describe('franquia e identidade da conta', () => {
             accountAllowances.clear(binding.profile);
         }
     });
+});
+
+it('separates credentials, quota groups and independent accounts', async () => {
+    const p = { preset: 'openrouter', model: 'openrouter/free', metadata: { quotaGroup: 'org1' } };
+    const env = {
+        COPILOT_BYOK_PROFILES_JSON: JSON.stringify({
+            a: { ...p, apiKey: 'a' },
+            alias: { ...p, apiKey: 'a' },
+            b: { ...p, apiKey: 'b' },
+            c: { ...p, apiKey: 'c', metadata: { quotaGroup: 'org2' } },
+        }),
+    };
+    const scopes = createProfileScopes(env);
+    expect(scopes.sameCredential('a', 'alias')).toBe(true);
+    expect(scopes.sameCredential('a', 'b')).toBe(false);
+    expect(scopes.sameQuota('a', 'b')).toBe(true);
+    expect(scopes.sameQuota('a', 'c')).toBe(false);
+    await checkProfileAccess('a', env, async () => Response.json({}, { status: 401 }));
+    expect(profileAllowance('alias', p.model, env)?.blocked).toBe(true);
+    expect(profileAllowance('b', p.model, env)).toBeNull();
+    await checkProfileAccess('a', env, async () =>
+        Response.json({ data: { free_model_daily_requests: { used: 50, limit: 50, remaining: 0 } } }),
+    );
+    expect(profileAllowance('b', p.model, env)?.blocked).toBe(true);
+    expect(profileAllowance('c', p.model, env)).toBeNull();
+    const select = createAccountSelector(
+        readModelGatewayByokProfileSummaries(env),
+        [],
+        Date.now(),
+        (n, m) => profileAllowance(n, m, env),
+        'a',
+    );
+    expect(select('openrouter', p.model)).toMatchObject({ profile: 'c', reason: null });
+    expect(select('openrouter', p.model, 'b')).toMatchObject({ profile: 'b', reason: 'account_access_blocked' });
+    expect(select('openrouter', p.model, 'ghost').reason).toBe('profile_provider_mismatch');
+    accountAllowances.clear('a');
+});
+it('offers one explicit Cerebras attempt without manufacturing a balance or allowing another model', async () => {
+    const env = {
+        COPILOT_BYOK_PROFILES_JSON: JSON.stringify({ trial: { preset: 'cerebras', apiKey: 'unit', model: 'm' } }),
+        COPILOT_MODEL_GATEWAY_FREE_PROFILES: 'trial',
+    };
+    const catalog = async () => Response.json({ data: [{ id: 'm' }] });
+    await checkProfileAccess('trial', { ...env, COPILOT_MODEL_GATEWAY_FREE_PROFILES: '' }, catalog);
+    expect(profileAllowance('trial', 'm', env)).toBeNull();
+    expect(await checkProfileAccess('trial', env, catalog)).toContain('/byok test trial');
+    expect(profileAllowance('trial', 'm', env)?.covered).not.toBe(true);
+    const target = {
+        COPILOT_MODEL_GATEWAY_PROVIDER_ID: 'cerebras',
+        COPILOT_MODEL_GATEWAY_PROVIDER_PROFILE: 'trial',
+        COPILOT_BYOK_MODEL: 'm',
+        COPILOT_BYOK_BASE_URL: 'https://api.cerebras.ai/v1',
+        COPILOT_BYOK_API_KEY: 'unit',
+    };
+    expect(reserveProfileAllowance('trial', 'other', target)).toBe(false);
+    expect(reserveProfileAllowance('trial', 'm', target)).toBe(true);
+    expect(reserveProfileAllowance('trial', 'm', target)).toBe(false);
+    accountAllowances.clear('trial');
 });
