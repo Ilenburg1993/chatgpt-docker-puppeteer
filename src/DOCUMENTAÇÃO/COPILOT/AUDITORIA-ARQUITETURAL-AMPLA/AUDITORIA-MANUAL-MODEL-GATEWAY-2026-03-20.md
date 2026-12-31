@@ -290,6 +290,28 @@ A task iniciou com uma rota HTTP local controlada que recusava o turno com 402. 
 
 Validação em 31 de dezembro de 2026 — 544 testes passaram em 30 arquivos do Model Gateway e do terminal BYOK. TypeScript 7 estrito de `src/copilot`, ESLint e Prettier dos arquivos JavaScript alterados passaram. Ainda falta validar duas contas reais independentes do mesmo provedor.
 
+### Rodada de 31 de dezembro de 2026 — rotação entre processos e cotas indiretas
+
+**BUG-081.** O instante da troca de chave era conhecido apenas pelo processo que observou o reload. Agora o operador pode registrar a data real no objeto de cada perfil afetado em `COPILOT_BYOK_PROFILES_JSON`. Exemplo de fragmento para mesclar aos metadados existentes, preservando os demais campos e substituindo a data pelo instante da troca.
+
+```json
+{
+  "metadata": {
+    "credentialChangedAt": "2026-12-31T12:00:00.000Z"
+  }
+}
+```
+
+Use UTC com Z, segundos inteiros ou três casas de milissegundos. Para obter o instante no momento da troca, execute `node -p "new Date().toISOString()"`. Não atualize a data em toda abertura. Entre perfis que usam a mesma variável alterada, registre a troca em cada um. Sem declaração, o terminal fechado não observa a mudança. O mecanismo não grava chaves nem identificadores derivados delas em disco.
+
+Abra `terminal:llm-b` e consulte `/byok accounts`. O terminal avisa sobre data inválida ou futura e ignora o valor enquanto inválido. Prevalece o instante mais recente entre o declarado e a troca observada durante `/byok reload --keep-selection`. Para uma sessão já conectada, execute `/byok connect <perfil>` para aplicar a credencial. Uma recusa de autenticação anterior à troca deixa de bloquear e uma aprovação antiga não serve como prova. Eventos no instante da troca continuam válidos. Restrições de cota permanecem.
+
+**BUG-082.** Uma chave repetida sob outro nome sem `metadata.quotaGroup` podia parecer independente de uma terceira chave do mesmo grupo. O seletor agora segue vínculos indiretos entre chaves idênticas e grupos declarados no mesmo provedor e endpoint. A autenticação continua restrita à chave. Se uma chave aparecer em dois grupos, ambos compartilham o bloqueio por precaução. Confira os vínculos em `/byok accounts <provedor>`.
+
+**Validação.** Dois processos Node com credenciais sintéticas leram os mesmos eventos. Antes da troca, 401, 402 e 429 bloqueavam. Após a troca declarada, apenas 402 e 429 continuaram bloqueando. Passaram 546 testes em 30 arquivos, TypeScript estrito de src/copilot, Prettier e ESLint dos JavaScript alterados. Na consulta autenticada sem inferência, Gemini retornou HTTP 400 API_KEY_INVALID e a alternativa Cloud retornou HTTP 403 API_KEY_SERVICE_BLOCKED. São duas credenciais distintas. Não foi possível confirmar duas contas independentes utilizáveis.
+
+**Catálogo.** O importador de falhas usa accountScope default e secretRef. O planejador de sondas aplica o limite por provedor. Uma referência à variável pode ter mudado de titular desde a coleta. Mantivemos o bloqueio conservador até existir atribuição confiável do evento à conta de origem. A separação de cotas de runtime não resolve esse limite do catálogo.
+
 ### Resultado da revisão dos 36 achados
 
 As seções numeradas preservam o diagnóstico de origem para comparação. A tabela abaixo é o estado corrente. “Corrigido” delimita o comportamento descrito, sem inferir aprovação de todas as propostas associadas.
@@ -368,7 +390,9 @@ As seções numeradas preservam o diagnóstico de origem para comparação. A ta
 - [x] R6.2b.2 Validar a recusa real da Cerebras e a recuperação sem reenvio no terminal com provedor controlado.
 - [x] R6.2b.3 Exercitar a admissão antes do filtro histórico e a troca de sinais entre processos com perfis simulados.
 - [x] R6.2b.4 Validar rotação no reload mantendo o nome do perfil e o limite da conta. Testar reserva com Kilo real após falha controlada e confirmar resposta ao próximo envio.
-- [ ] R6.2b.5 Repetir com duas contas reais independentes do mesmo provedor, revisar limites globais do catálogo e avaliar uma versão de credencial explícita para substituições entre reinícios.
+- [x] R6.2b.5 Registrar a rotação explícita entre processos, testar vínculos indiretos de cota e revisar a abrangência dos limites do catálogo.
+- [ ] R6.2b.6 Validar a troca com duas contas reais independentes e operacionais do mesmo provedor.
+- [ ] R6.2b.7 Atribuir limites do catálogo na coleta e validar a associação na seleção. Conservar limites globais e eventos ambíguos.
 - [ ] R6.2c Integrar um provedor que comprove cobertura de uma sonda inteira para modelo de tarifa positiva e bloqueio de excedente. Ainda não há emissor real dessas autorizações.
 - [ ] R6.2d Antes de permitir promoção de rota coberta, exigir proteção contínua no envio, no reinício e entre processos. Medir separadamente a demora de abertura observada na última execução.
 - [ ] R6.3 Medir o tamanho real do envelope por modalidade e separar pesquisa opcional do custo básico apenas quando o adaptador garantir que não a utilizará.

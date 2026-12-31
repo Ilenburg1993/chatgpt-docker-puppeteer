@@ -27,6 +27,7 @@ export function terminalByokGuide(example) {
         '/byok fallback [status|off|copilot]   Recuperação após falha BYOK. A automação avançada tem prioridade. Não repete mensagens.',
         '/byok copilot   Voltar ao Copilot na mesma sessão. Use /model auto ou /model <id> no Copilot.',
         'Várias chaves? Crie um perfil por chave com apiKeyEnv ou bearerTokenEnv próprio. Para cota comum, repita metadata.quotaGroup.',
+        'Ao trocar uma chave com o terminal fechado, registre metadata.credentialChangedAt em UTC (ISO 8601 com Z).',
         '/byok accounts [provedor]   Ver perfis por provedor, chaves repetidas e grupos de cota sem chamar a API.',
         '/byok list   Ver perfis, modelos, custo indicado e saúde.',
         '/byok plan [perfil] [modelo]   Inspecionar a ordem e as alternativas locais sem chamar APIs.',
@@ -112,6 +113,12 @@ export async function guideSelection(
                     p.preset,
                     p.name,
                     status,
+                    scopes.invalidRotation(p.name)
+                        ? 'metadata.credentialChangedAt inválido ou futuro, ignorado. Use UTC com Z.'
+                        : null,
+                    scopes.changedAt(p.name)
+                        ? 'credencial alterada em ' + new Date(scopes.changedAt(p.name)).toISOString()
+                        : null,
                     duplicates.length ? 'mesma chave que ' + duplicates.join(', ') : null,
                     shared.length ? 'cota comum com ' + shared.join(', ') : 'sem vínculo de cota identificado',
                     '/byok plan ' + p.name,

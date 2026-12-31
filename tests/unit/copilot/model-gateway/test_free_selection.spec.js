@@ -363,7 +363,7 @@ it('separates credentials, quota groups and independent accounts', async () => {
     const env = {
         COPILOT_BYOK_PROFILES_JSON: JSON.stringify({
             a: { ...p, apiKey: 'a' },
-            alias: { ...p, apiKey: 'a' },
+            alias: { ...p, apiKey: 'a', metadata: {} },
             b: { ...p, apiKey: 'b' },
             c: { ...p, apiKey: 'c', metadata: { quotaGroup: 'org2' } },
         }),
@@ -372,6 +372,9 @@ it('separates credentials, quota groups and independent accounts', async () => {
     expect(scopes.sameCredential('a', 'alias')).toBe(true);
     expect(scopes.sameCredential('a', 'b')).toBe(false);
     expect(scopes.sameQuota('a', 'b')).toBe(true);
+    expect(scopes.sameQuota('alias', 'b')).toBe(true);
+    expect(scopes.sameQuota('b', 'alias')).toBe(true);
+    expect(scopes.sameCredential('alias', 'b')).toBe(false);
     expect(scopes.sameQuota('a', 'c')).toBe(false);
     await checkProfileAccess('a', env, async () => Response.json({}, { status: 401 }));
     expect(profileAllowance('alias', p.model, env)?.blocked).toBe(true);
@@ -512,4 +515,70 @@ it('a rotação libera apenas a autenticação antiga e preserva a cota comparti
     expect(
         createAccountBackoff([{ ...row, lastFailureStatusCode: 429 }], 2000, scopes)('openrouter', 'a', 'm')?.reason,
     ).toBe('account_quota_cooldown');
+});
+
+it('aplica a data explícita em outro processo lógico sem apagar cota ou recusa posterior', () => {
+    const p = { preset: 'openrouter', model: 'm', apiKey: 'new' };
+    const env = {
+        COPILOT_BYOK_PROFILES_JSON: JSON.stringify({
+            a: { ...p, metadata: { credentialChangedAt: '1970-01-01T00:00:01.500Z' } },
+            b: { ...p, metadata: { credentialChangedAt: '2099-01-01T00:00:00Z' } },
+            c: { ...p, metadata: { credentialChangedAt: '2026-02-30T00:00:00Z' } },
+            d: { ...p, metadata: { credentialChangedAt: '1970-01-01T00:00:01Z' } },
+        }),
+    };
+    const scopes = createProfileScopes({ ...env });
+    expect(scopes.changedAt('a')).toBe(1500);
+    expect(scopes.changedAt('d')).toBe(1000);
+    for (const name of ['b', 'c']) {
+        expect(scopes.invalidRotation(name)).toBe(true);
+        expect(scopes.changedAt(name)).toBe(0);
+    }
+    const row = {
+        providerId: 'openrouter',
+        providerModel: 'm',
+        accountProfile: 'a',
+        lastStatus: 'failed',
+        lastFailureAt: 1000,
+        lastFailureStatusCode: 401,
+    };
+    expect(createAccountBackoff([row], 2000, scopes)('openrouter', 'a', 'm')).toBeNull();
+    expect(createAccountBackoff([{ ...row, lastFailureAt: 1500 }], 2000, scopes)('openrouter', 'a', 'm')?.reason).toBe(
+        'account_auth_cooldown',
+    );
+    for (const code of [402, 429])
+        expect(
+            createAccountBackoff([{ ...row, lastFailureStatusCode: code }], 2000, scopes)('openrouter', 'a', 'm')
+                ?.reason,
+        ).toBe('account_quota_cooldown');
+});
+
+it('propaga cotas entre aliases sem confundir autenticação ou atravessar provedores', () => {
+    const p = { preset: 'openrouter', model: 'm', metadata: { quotaGroup: 'first' } };
+    const q = { ...p, metadata: { quotaGroup: 'second' } };
+    const scopes = createProfileScopes({
+        COPILOT_BYOK_PROFILES_JSON: JSON.stringify({
+            a: { ...p, apiKey: 'a' },
+            b: { ...p, apiKey: 'bridge' },
+            c: { ...q, apiKey: 'bridge' },
+            d: { ...q, apiKey: 'd' },
+            other: { ...q, preset: 'groq', apiKey: 'd' },
+        }),
+    });
+    expect(scopes.sameCredential('b', 'c')).toBe(true);
+    expect(scopes.sameQuota('a', 'd')).toBe(true);
+    expect(scopes.sameQuota('d', 'a')).toBe(true);
+    expect(scopes.sameQuota('a', 'other')).toBe(false);
+    const row = {
+        providerId: 'openrouter',
+        providerModel: 'm',
+        accountProfile: 'a',
+        lastStatus: 'failed',
+        lastFailureAt: 1000,
+        lastFailureStatusCode: 429,
+    };
+    expect(createAccountBackoff([row], 2000, scopes)('openrouter', 'd', 'm')?.reason).toBe('account_quota_cooldown');
+    expect(
+        createAccountBackoff([{ ...row, lastFailureStatusCode: 401 }], 2000, scopes)('openrouter', 'd', 'm'),
+    ).toBeNull();
 });

@@ -228,6 +228,29 @@ export function createProfileScopes(env = process.env) {
     } catch {
         profiles = {};
     }
+    const names = Object.keys(profiles);
+    const now = Date.now();
+    /** @type {Map<string,number>} */
+    const declared = new Map();
+    /** @type {Set<string>} */
+    const invalid = new Set();
+    let hasGroups = false;
+    for (const name of names) {
+        const raw = profiles[name];
+        if (!record(raw) || !record(raw['metadata'])) continue;
+        const meta = raw['metadata'];
+        if (typeof meta['quotaGroup'] === 'string' && meta['quotaGroup'].trim()) hasGroups = true;
+        const value = meta['credentialChangedAt'];
+        if (value === undefined) continue;
+        const at = typeof value === 'string' ? Date.parse(value) : NaN;
+        if (
+            at > 0 &&
+            at <= now &&
+            (new Date(at).toISOString() === value || new Date(at).toISOString().replace('.000Z', 'Z') === value)
+        )
+            declared.set(name, at);
+        else invalid.add(name);
+    }
     /** @type {Map<string,ReturnType<typeof identity>>} */
     const cache = new Map();
     /** @param {string} name */
@@ -268,12 +291,34 @@ export function createProfileScopes(env = process.env) {
             (x.secret === y.secret || (quota && !!x.group && x.group === y.group))
         );
     }
+    // An alias can connect two quota groups. Never propagate authentication through a quota link.
+    /** @type {Map<string,Set<string>>} */
+    const components = new Map();
+    /** @param {string} a @param {string} b */
+    function sameQuota(a, b) {
+        if (same(a, b, true)) return true;
+        if (!hasGroups) return false;
+        if (!get(a) || !get(b)) return false;
+        let members = components.get(a);
+        if (!members) {
+            members = new Set([a]);
+            for (const peer of members) {
+                components.set(peer, members);
+                for (const name of names) {
+                    if (!members.has(name) && same(peer, name, true)) members.add(name);
+                }
+            }
+        }
+        return members.has(b);
+    }
     return {
-        names: Object.keys(profiles),
+        names,
         /** @param {string} name */
-        changedAt: (name) => rotations.get(env)?.get(name) ?? 0,
+        invalidRotation: (name) => invalid.has(name),
+        /** @param {string} name */
+        changedAt: (name) => Math.max(declared.get(name) ?? 0, rotations.get(env)?.get(name) ?? 0),
         /** @param {string} a @param {string} b */
-        sameQuota: (a, b) => same(a, b, true),
+        sameQuota,
         /** @param {string} a @param {string} b */
         sameCredential: (a, b) => same(a, b, false),
     };
