@@ -1,4 +1,6 @@
 // @ts-check
+import { accountSignals } from '../health/account-signals.js';
+import { createProfileScopes } from '../account-access/profile-access.js';
 import { canonicalGatewayProviderId } from '../providers/endpoints/index.js';
 /**
  * Conservative admission policy for disposable Model Gateway probes.
@@ -127,35 +129,56 @@ export function accountAdmission(profiles, provider, name = null) {
  */
 export function accountCooldown(records, provider, profile, now, cooldownMs = MODEL_GATEWAY_AUTH_COOLDOWN_MS) {
     if (!profile) return null;
-    let success = 0,
-        failure = 0;
-    for (const record of records) {
-        const id = record['providerId'];
-        if (canonicalGatewayProviderId(id) !== canonicalGatewayProviderId(provider)) continue;
-        const probes = record['probes'];
-        if (!probes || typeof probes !== 'object') continue;
-        for (const p of Object.values(probes)) {
-            if (
-                p?.accountProfile !== profile ||
-                p.providerAttempted !== true ||
-                typeof p.lastAt !== 'number' ||
-                !Number.isFinite(p.lastAt) ||
-                p.lastAt > now
-            )
-                continue;
-            if (p.ok === true) success = Math.max(success, p.lastAt);
-            else if (
-                p.lastFailureStatusCode === 401 ||
-                ([400, 403].includes(p.lastFailureStatusCode) &&
-                    p.lastFailureKind === 'auth' &&
-                    /invalid api key|api[_ ]key[_ ](?:not valid|invalid|expired|disabled|service_blocked)/iu.test(
-                        p.lastMessage ?? '',
-                    ))
-            )
-                failure = Math.max(failure, p.lastAt);
+    const decision = createAccountBackoff(records, now, createProfileScopes({}), cooldownMs)(provider, profile, '');
+    return decision?.reason === 'account_auth_cooldown' ? decision.reason : null;
+}
+
+/**
+ * Only externally attempted, attributed failures cross task boundaries. A 429 is model-specific.
+ * @param {Record<string,unknown>[]} records
+ * @param {number} now
+ * @param {ReturnType<typeof createProfileScopes>} scopes
+ */
+export function createAccountBackoff(records, now, scopes, authMs = MODEL_GATEWAY_AUTH_COOLDOWN_MS) {
+    /** @type {Map<string,{name:string,model:string,at:number,until:number,kind:string}[]>} */
+    const index = new Map();
+    for (const row of records) {
+        const id = canonicalGatewayProviderId(row['providerId']);
+        if (!id) continue;
+        const model = String(row['providerModel'] ?? '');
+        for (const { name, at, kind, reset, retry } of accountSignals(row)) {
+            if (at > now) continue;
+            const until =
+                kind === 'auth'
+                    ? at + authMs
+                    : (reset ?? at + (retry === null ? MODEL_GATEWAY_AUTH_COOLDOWN_MS : retry * 1000));
+            const entries = index.get(id) ?? [];
+            entries.push({ name, model, at, until, kind });
+            index.set(id, entries);
         }
     }
-    return failure > success && now - failure < cooldownMs ? 'account_auth_cooldown' : null;
+    /** @param {string} provider @param {string} name @param {string} model */
+    return (provider, name, model) => {
+        const entries = index.get(canonicalGatewayProviderId(provider)) ?? [];
+        let authOk = 0,
+            quotaOk = 0,
+            authUntil = 0,
+            quotaUntil = 0;
+        for (const e of entries) {
+            if (e.kind !== 'success') continue;
+            if (scopes.sameCredential(name, e.name)) authOk = Math.max(authOk, e.at);
+            if (e.model === model && scopes.sameQuota(name, e.name)) quotaOk = Math.max(quotaOk, e.at);
+        }
+        for (const e of entries) {
+            if (e.until <= now || e.kind === 'success') continue;
+            if (e.kind === 'auth') {
+                if (e.at > authOk && scopes.sameCredential(name, e.name)) authUntil = Math.max(authUntil, e.until);
+            } else if (e.at > quotaOk && (e.kind === 'credits' || e.model === model) && scopes.sameQuota(name, e.name))
+                quotaUntil = Math.max(quotaUntil, e.until);
+        }
+        if (authUntil) return { reason: 'account_auth_cooldown', until: authUntil };
+        return quotaUntil ? { reason: 'account_quota_cooldown', until: quotaUntil } : null;
+    };
 }
 
 /** Scope selection to a snapshot. Explicit pins never silently select another credential.
@@ -164,8 +187,10 @@ export function accountCooldown(records, provider, profile, now, cooldownMs = MO
  * @param {number} now
  * @param {(name:string,model:string)=>{blocked:boolean}|null} allowance
  * @param {string|undefined} [active]
+ * @param {ReturnType<typeof createProfileScopes>} [scopes]
  */
-export function createAccountSelector(profiles, records, now, allowance, active) {
+export function createAccountSelector(profiles, records, now, allowance, active, scopes = createProfileScopes()) {
+    const backoff = createAccountBackoff(records, now, scopes);
     /** @type {Map<string,(ReturnType<typeof accountAdmission> & {endpoint:string|null})[]>} */
     const cache = new Map();
     /** @param {string} provider @param {string} model @param {string|null} [pin] */
@@ -178,7 +203,7 @@ export function createAccountSelector(profiles, records, now, allowance, active)
                 .sort((a, b) => Number(b.name === active) - Number(a.name === active) || a.name.localeCompare(b.name));
             entries = pool.map((p) => {
                 const decision = accountAdmission([p], id, p.name);
-                decision.reason ??= accountCooldown(records, id, p.name, now);
+
                 return { ...decision, endpoint: p.baseUrl };
             });
             cache.set(id, entries);
@@ -187,7 +212,9 @@ export function createAccountSelector(profiles, records, now, allowance, active)
         if (!choices.length) return accountAdmission([], provider, pin);
         if (choices.length > 1 && new Set(choices.map((e) => e.endpoint)).size > 1)
             return accountAdmission(profiles, provider);
-        const available = choices.find((e) => !e.reason && e.profile && !allowance(e.profile, model)?.blocked);
+        const available = choices.find(
+            (e) => !e.reason && e.profile && !backoff(id, e.profile, model) && !allowance(e.profile, model)?.blocked,
+        );
         const first = available ?? choices.find((e) => !e.reason) ?? choices[0];
         if (!first) return accountAdmission([], provider, pin);
         const decision = {
@@ -197,7 +224,7 @@ export function createAccountSelector(profiles, records, now, allowance, active)
             requiredTokens: first.requiredTokens,
             providerAttempted: first.providerAttempted,
         };
-        if (!available) decision.reason ??= 'account_access_blocked';
+        if (!available) decision.reason ??= backoff(id, first.profile ?? '', model)?.reason ?? 'account_access_blocked';
         return decision;
     };
 }

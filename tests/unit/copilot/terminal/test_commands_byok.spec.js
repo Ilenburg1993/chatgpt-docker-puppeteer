@@ -4019,6 +4019,7 @@ describe('terminal /byok command', () => {
             }),
         );
         expect(recordByokProviderModelCallSuccess).toHaveBeenCalledWith({
+            accountProfile: 'groq-free',
             routeProfile: 'groq-free',
             providerId: 'groq',
             providerModel: 'probe-model',

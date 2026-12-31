@@ -223,6 +223,38 @@ O operador confirmou plano Free para os perfis atuais. A lista local `COPILOT_MO
 
 **Verificação final.** Com dois perfis sintéticos no mesmo endpoint local, `/byok accounts custom` reconheceu a chave repetida sem exibir seu valor. O ensaio 402 terminou em 5,29 s com uma chamada e `aligned-sdk`. Passaram 674 testes em 30 arquivos selecionados, ESLint sobre os arquivos JavaScript alterados e TypeScript estrito de `src/copilot`. Ainda não há duas contas reais independentes do mesmo provedor no ambiente para validar cotas simultâneas.
 
+### Rodada de 30 de dezembro de 2026 — seleção entre contas e atualização entre processos
+
+**Comportamento verificado.** O terminal e o planejamento do Gateway consultam o histórico persistido nas decisões de seleção. A escolha de conta para sondas antecede o filtro de falhas recentes. Recusas atribuídas a uma conta têm alcance distinto de uma falha do modelo. Evidência sem atribuição segura continua sujeita ao filtro conservador.
+
+| ID | Problema encontrado | Tratamento |
+| --- | --- | --- |
+| BUG-073 | Um processo já aberto não enxergava a atualização de outro até reabrir ou gravar. | Comparar tamanho e data de modificação antes de decidir. Coalescer leituras concorrentes e preservar registros locais pendentes. Uma leitura inválida interrompe o planejamento. |
+| BUG-074 | A preparação do SDK podia trocar o nome da conta pelo transporte genérico. | Capturar a origem materializada antes da chamada e recuperar o perfil e provedor quando o resultado não os identifica. Separar conta e tarefa no histórico. |
+| BUG-075 | O filtro de falhas recentes podia excluir um modelo antes que outra conta pudesse concorrer. | Selecionar primeiro o perfil apto, sem ignorar fixação explícita. Em seguida aplicar o bloqueio de credencial ou cota pertinente. |
+| BUG-076 | Um novo resultado da mesma tarefa, provedor e modelo podia apagar o limite anterior de outra conta. | Conservar até 64 sinais compactos por registro, com a última observação por perfil e classe, sem duplicar contadores. Mesclar separadamente chat, agente e sondas. |
+| BUG-077 | Um teste histórico da Mistral mudou de resultado quando o relógio real cruzou o vencimento do modelo. | Propagar o instante da captura para Mistral, OpenRouter e OpenCode Zen. Respeitar retirada explícita e reavaliar expiração no momento da seleção local. |
+
+#### Como interpretar a fila
+
+- Rode `/byok accounts openrouter` para conferir os perfis e vínculos. Rode `/byok plan` para atualizar a classificação local. O comando mostra uma estimativa em segundos até a reavaliação. Não é uma garantia de que o provedor terá renovado a cota.
+- Uma credencial recusada interfere em perfis que usam a mesma chave. Um 429 atribuído afeta aquele modelo no grupo de cota. Um 402 pode atingir outros modelos desse grupo. Na ausência de informação de renovação, o período local de reavaliação é de 15 minutos. Sucesso posterior da conta independente não cancela a restrição de outra.
+- Para verificar a fila sem trocar a conversa, use `/byok find`. Para testar e selecionar um candidato, use `/byok connect`. A indicação de um perfil específico mantém a escolha fixada. A troca de um turno BYOK recusado para Copilot continua sob `/byok fallback`, sem repetição da mensagem.
+- O arquivo compartilhado contém sinais de saúde. A permissão para uma tentativa manual e o saldo consultado via `/byok access` continuam transitórios. Não existe uma reserva distribuída de requisições. Reutilizar o nome de um perfil após substituir a chave pode conservar temporariamente a falha antiga. Use nomes distintos por credencial.
+
+#### Validação
+
+Executamos a task real via `npm --silent run terminal:llm-b` com estado isolado, três perfis fictícios e histórico alimentado por outro processo Node. A e B compartilhavam cota e C era independente. Não houve inferência externa nesse ensaio.
+
+| Etapa | Fila observada |
+| --- | --- |
+| Início | A, B, C |
+| 429 em A, espera de 120 segundos | C em primeiro lugar. A e B aguardando. |
+| Sucesso de C na mesma tarefa e modelo | C permaneceu elegível. A e B continuaram aguardando. |
+| Sucesso posterior de A | A, B, C voltaram à fila. |
+
+Foram aprovados 678 testes em 30 arquivos, ESLint nos JavaScript alterados e TypeScript estrito de `src/copilot`. Há testes de releitura concorrente, remoção, conteúdo inválido, reinício com duas contas, perfil fixo e instante exato do vencimento. O ensaio demonstra a decisão local. A confirmação com duas contas externas independentes do mesmo provedor permanece pendente. Restrições globais do catálogo ou do provedor permanecem em vigor.
+
 ### Resultado da revisão dos 36 achados
 
 As seções numeradas preservam o diagnóstico de origem para comparação. A tabela abaixo é o estado corrente. “Corrigido” delimita o comportamento descrito, sem inferir aprovação de todas as propostas associadas.
@@ -299,7 +331,8 @@ As seções numeradas preservam o diagnóstico de origem para comparação. A ta
 - [x] R6.2b Verificar o contador real OpenRouter em sessão isolada, com bloqueio de cota esgotada em teste controlado.
 - [x] R6.2b.1 Separar credenciais, grupo de cota e perfil de tarefa. Exercitar duas contas com credenciais sintéticas e validar a preparação do SDK.
 - [x] R6.2b.2 Validar a recusa real da Cerebras e a recuperação sem reenvio no terminal com provedor controlado.
-- [ ] R6.2b.3 Repetir com duas contas reais e independentes após configuração. Medir o efeito dos filtros históricos por modelo antes da admissão e da troca entre processos.
+- [x] R6.2b.3 Exercitar a admissão antes do filtro histórico e a troca de sinais entre processos com perfis simulados.
+- [ ] R6.2b.4 Repetir com duas contas reais e independentes do mesmo provedor. Validar rotação de chave mantendo o nome do perfil e revisar limites de escopo global do catálogo.
 - [ ] R6.2c Integrar um provedor que comprove cobertura de uma sonda inteira para modelo de tarifa positiva e bloqueio de excedente. Ainda não há emissor real dessas autorizações.
 - [ ] R6.2d Antes de permitir promoção de rota coberta, exigir proteção contínua no envio, no reinício e entre processos. Medir separadamente a demora de abertura observada na última execução.
 - [ ] R6.3 Medir o tamanho real do envelope por modalidade e separar pesquisa opcional do custo básico apenas quando o adaptador garantir que não a utilizará.

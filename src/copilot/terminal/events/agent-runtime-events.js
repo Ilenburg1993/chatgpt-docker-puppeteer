@@ -814,6 +814,7 @@ export function setupTerminalAgentRuntimeEventListeners({ agent, rl = null, regi
         if (byokError.enabled) {
             const now = Date.now();
             recordByokProviderModelCallFailure({
+                accountProfile: byokError.profile,
                 routeProfile: byokError.profile,
                 providerId: byokError.provider,
                 providerModel: byokError.model,
@@ -932,6 +933,7 @@ export function setupTerminalAgentRuntimeEventListeners({ agent, rl = null, regi
                 }),
             );
             recordByokProviderModelCallFailure({
+                accountProfile: typeof evt?.['byokProfile'] === 'string' ? evt['byokProfile'] : null,
                 routeProfile: typeof evt?.['byokProfile'] === 'string' ? evt['byokProfile'] : null,
                 providerId:
                     typeof evt?.['byokPreset'] === 'string'
@@ -1251,6 +1253,7 @@ export function setupTerminalAgentRuntimeEventListeners({ agent, rl = null, regi
 
         if (billingSource === 'byok') {
             recordByokProviderModelCallSuccess({
+                accountProfile: typeof evt?.['byokProfile'] === 'string' ? evt['byokProfile'] : null,
                 routeProfile: typeof evt?.['byokProfile'] === 'string' ? evt['byokProfile'] : null,
                 providerId:
                     typeof evt?.['byokPreset'] === 'string'

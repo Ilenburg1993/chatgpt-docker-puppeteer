@@ -192,10 +192,15 @@ async function recordProbeHealth(kind, probe, identityOverride = null) {
         resetAt,
     });
     if (CALL_SLOT_PROBE_KINDS.has(kind) && probe['ok'] === true) {
-        recordByokProviderModelCallSuccess({ ...identity, successContext: 'model_gateway_probe' });
+        recordByokProviderModelCallSuccess({
+            ...identity,
+            accountProfile: probe.profile,
+            successContext: 'model_gateway_probe',
+        });
     } else if (CALL_SLOT_PROBE_KINDS.has(kind) && providerAttempted && !isCapabilityOnlyProbeFailure(kind, probe)) {
         recordByokProviderModelCallFailure({
             ...identity,
+            accountProfile: probe.profile,
             message: message ?? `probe ${probe['status'] ?? 'unknown'}`,
             errorContext: errorContext ?? 'model_gateway_probe',
             failureKind,
@@ -410,7 +415,11 @@ export async function executeModelGatewayProbe(input) {
     if (replay) return projectProbeReplay(replay, operationId, input.idempotencyKey);
     const startedAtMs = input.deps?.now?.() ?? Date.now();
     const runner = input.deps?.runProbe ?? resolveProbeRunner(input.kind);
-    const probe = await runner({
+    const env = input.env ?? process.env;
+    const profile = optionalIdentityString(env['COPILOT_MODEL_GATEWAY_PROVIDER_PROFILE']);
+    const provider = optionalIdentityString(env['COPILOT_MODEL_GATEWAY_PROVIDER_ID']);
+    const materialized = profile && provider && !env['COPILOT_BYOK_PROFILE'];
+    const resultProbe = await runner({
         env: input.env ?? process.env,
         ...(input.model ? { model: input.model } : {}),
         ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
@@ -419,6 +428,13 @@ export async function executeModelGatewayProbe(input) {
             classifyProviderFailure: input.deps?.classifyProviderFailure ?? classifyByokProviderFailure,
         },
     });
+    const probe = materialized
+        ? {
+              ...resultProbe,
+              profile: resultProbe.profile ?? profile,
+              preset: !resultProbe.preset || resultProbe.preset === 'custom' ? provider : resultProbe.preset,
+          }
+        : resultProbe;
     const canonicalIdentity = probeExecutionIdentity(probe, input.identity ?? null);
     const providerAttempted = await (input.deps?.recordHealth ?? recordProbeHealth)(
         input.kind,

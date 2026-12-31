@@ -716,6 +716,7 @@ export async function runTerminalByokGatewayPostTurnAutomation(turnFailure = {},
     let healthPersistence;
     if (healthFailure.providerId && healthFailure.providerModel) {
         recordByokProviderModelCallFailure({
+            accountProfile: turnFailure.accountProfile ?? null,
             routeProfile: healthFailure.routeProfile,
             providerId: healthFailure.providerId,
             providerModel: healthFailure.providerModel,

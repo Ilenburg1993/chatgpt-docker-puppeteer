@@ -456,6 +456,7 @@ describe('model-gateway probe health attribution', () => {
         await executeModelGatewayProbe({
             kind: 'agent',
             identity,
+            env: { COPILOT_MODEL_GATEWAY_PROVIDER_PROFILE: 'profile-a', COPILOT_MODEL_GATEWAY_PROVIDER_ID: 'fixture' },
             idempotencyKey: 'agent-rate-limit',
             deps: {
                 sqliteStore: createProbeStore(),
@@ -465,8 +466,8 @@ describe('model-gateway probe health attribution', () => {
                     providerAttempted: true,
                     elapsedMs: 1,
                     model: 'model',
-                    profile: 'profile-a',
-                    preset: 'fixture',
+                    profile: null,
+                    preset: 'custom',
                     providerType: 'openai',
                     deltaCount: 0,
                     deltaChars: 0,

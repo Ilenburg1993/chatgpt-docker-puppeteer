@@ -1,4 +1,5 @@
 // @ts-check
+import { planModelGatewayProbeBackoff } from '../../../../src/copilot/model-gateway/probes/backoff-planner.js';
 import { describe, expect, it } from 'vitest';
 import { rankTerminalProfiles } from '../../../../src/copilot/model-gateway/profiles/selection.js';
 import {
@@ -12,7 +13,10 @@ import {
     profileAllowance,
     reserveProfileAllowance,
 } from '../../../../src/copilot/model-gateway/account-access/profile-access.js';
-import { normalizeGatewayPricing } from '../../../../src/copilot/model-gateway/catalog/normalizers.js';
+import {
+    normalizeModelLifecycle,
+    normalizeGatewayPricing,
+} from '../../../../src/copilot/model-gateway/catalog/normalizers.js';
 import { routeIsFree, freeSelectionOnly } from '../../../../src/copilot/model-gateway/routing/cost.js';
 import {
     accountAdmission,
@@ -408,4 +412,74 @@ it('offers one explicit Cerebras attempt without manufacturing a balance or allo
     expect(reserveProfileAllowance('trial', 'm', target)).toBe(true);
     expect(reserveProfileAllowance('trial', 'm', target)).toBe(false);
     accountAllowances.clear('trial');
+});
+
+it('mantém 429 na cota e no modelo corretos, com perfil fixo e vencimento exato', () => {
+    const base = { preset: 'openrouter', model: 'm', metadata: { quotaGroup: 'org' } };
+    const env = {
+        COPILOT_BYOK_PROFILES_JSON: JSON.stringify({
+            a: { ...base, apiKey: 'a' },
+            b: { ...base, apiKey: 'b' },
+            c: { ...base, apiKey: 'c', metadata: { quotaGroup: 'other' } },
+        }),
+    };
+    const scopes = createProfileScopes(env);
+    const profiles = readModelGatewayByokProfileSummaries(env);
+    const identity = { providerId: 'openrouter', providerModel: 'm', routeProfile: 'repo_agent' };
+    const row = {
+        ...identity,
+        lastStatus: 'failed',
+        lastFailureStatusCode: 429,
+        accountProfile: 'a',
+        lastFailureAt: 1000,
+        lastRetryAfterSeconds: 60,
+    };
+    const select = createAccountSelector(profiles, [row], 2000, () => null, 'a', scopes);
+    expect(select('openrouter', 'm').profile).toBe('c');
+    expect(select('openrouter', 'm', 'b').reason).toBe('account_quota_cooldown');
+    expect(select('openrouter', 'other').profile).toBe('a');
+    expect(createAccountSelector(profiles, [row], 61000, () => null, 'a', scopes)('openrouter', 'm').profile).toBe('a');
+    const opts = { recommendations: [{ ...identity, probeKinds: ['agent'] }], healthRecords: [row], now: 2000, scopes };
+    expect(planModelGatewayProbeBackoff({ ...opts, accountFor: () => 'c' }).ready).toHaveLength(1);
+    expect(planModelGatewayProbeBackoff({ ...opts, accountFor: () => 'b' }).deferred).toHaveLength(1);
+    expect(
+        planModelGatewayProbeBackoff({
+            ...opts,
+            accountFor: () => 'c',
+            healthRecords: [{ ...row, accountProfile: null }],
+        }).deferred,
+    ).toHaveLength(1);
+    const agent = {
+        ...identity,
+        probes: {
+            agent: {
+                ok: false,
+                accountProfile: 'a',
+                lastAt: 1000,
+                lastFailureStatusCode: 401,
+                providerAttempted: true,
+            },
+        },
+    };
+    expect(planModelGatewayProbeBackoff({ ...opts, accountFor: () => 'b', healthRecords: [agent] }).ready).toHaveLength(
+        1,
+    );
+    expect(
+        planModelGatewayProbeBackoff({ ...opts, accountFor: () => 'a', healthRecords: [agent] }).deferred,
+    ).toHaveLength(1);
+});
+
+it('reavalia vencimento entre a captura e a seleção e respeita arquivamento explícito', () => {
+    const expiresAt = '2026-12-31T00:00:00.000Z';
+    const now = Date.parse(expiresAt);
+    const profiles = readModelGatewayByokProfileSummaries({
+        COPILOT_BYOK_PROFILES_JSON: JSON.stringify({
+            demo: { preset: 'openrouter', model: 'openrouter/free', apiKey: 'unit' },
+        }),
+    });
+    const lifecycle = normalizeModelLifecycle({ expiresAt, nowMs: now - 1 });
+    const lookup = () => ({ providerId: 'openrouter', providerModel: 'openrouter/free', pricing: zero, lifecycle });
+    expect(rankTerminalProfiles(profiles, () => null, now - 1, lookup)[0]?.automatic).toBe(true);
+    expect(rankTerminalProfiles(profiles, () => null, now, lookup)[0]?.automatic).toBe(false);
+    expect(normalizeModelLifecycle({ lifecycle: 'retired', expiresAt, nowMs: now - 1 })['status']).toBe('retired');
 });

@@ -1,6 +1,6 @@
 // @ts-check
 import { canonicalGatewayProviderId } from '../providers/endpoints/index.js';
-import { createAllowanceLookup } from '../account-access/profile-access.js';
+import { createAllowanceLookup, createProfileScopes } from '../account-access/profile-access.js';
 import { freeSelectionOnly, routeIsFree } from '../routing/cost.js';
 import { createAccountSelector } from '../probes/admission.js';
 /**
@@ -23,7 +23,7 @@ import { createModelGatewayModelIdentity } from '../contracts/model-identity.js'
 import { evaluateModelGatewayModelLifecycle } from '../contracts/model-lifecycle.js';
 import { readHydratedByokProviderHealthSnapshot } from '../health/provider-health.js';
 import { applyModelGatewayBindingStrategy } from '../ingress/binding-strategy.js';
-import { planModelGatewayProbeBackoff } from '../probes/backoff-planner.js';
+import { planModelGatewayProbeBackoff, recommendationIdentity } from '../probes/backoff-planner.js';
 import { planCostBoundedCatalogProbes } from '../probes/planner.js';
 import { recommendCatalogDiffProbes } from '../probes/recommendations.js';
 import { createModelGatewayEnvProfileStore } from '../profiles/env-profile-store.js';
@@ -680,13 +680,14 @@ export class ModelGatewayReadControlPlane {
         const profiles = this.#profileStore.listTerminalSummaries?.() ?? [];
         const freeOnly = freeSelectionOnly(this.#env);
         const allowance = createAllowanceLookup(this.#env);
-        const { records } = await readHydratedByokProviderHealthSnapshot();
+        const { records } = await readHydratedByokProviderHealthSnapshot({ refresh: true });
         const selectAccount = createAccountSelector(
             profiles,
             records,
             startedAtMs,
             allowance,
             this.#env['COPILOT_BYOK_PROFILE'],
+            createProfileScopes(this.#env),
         );
         /** @param {Record<string,unknown>} model */
         const admissionFor = (model) =>
@@ -877,7 +878,7 @@ export class ModelGatewayReadControlPlane {
                 .map((item) => String(item).toLowerCase());
             return identities.some((identity) => requested.has(identity));
         });
-        const { records: runtimeHealthRecords } = await readHydratedByokProviderHealthSnapshot();
+        const { records: runtimeHealthRecords } = await readHydratedByokProviderHealthSnapshot({ refresh: true });
         const profiles = this.#profileStore.listTerminalSummaries?.() ?? [];
         const freeOnly = freeSelectionOnly(this.#env);
         const allowance = createAllowanceLookup(this.#env);
@@ -887,6 +888,7 @@ export class ModelGatewayReadControlPlane {
             this.#now(),
             allowance,
             this.#env['COPILOT_BYOK_PROFILE'],
+            createProfileScopes(this.#env),
         );
         const evaluated = candidates
             .map((candidate) =>
@@ -1098,19 +1100,8 @@ export class ModelGatewayReadControlPlane {
             .map((recommendation) =>
                 requestedRouteProfile ? { ...recommendation, routeProfile: requestedRouteProfile } : recommendation,
             );
-        const { records } = await readHydratedByokProviderHealthSnapshot();
-        const backoff = planModelGatewayProbeBackoff({
-            recommendations: recommendations.map((row) => ({
-                ...row,
-                probeKinds: row.probeKinds.filter(
-                    (kind) => !input.allowedProbeKinds.length || input.allowedProbeKinds.includes(kind),
-                ),
-            })),
-            accountOverlays: snapshot.accountOverlays,
-            healthRecords: records,
-            now: this.#now(),
-            probeFailureCooldownSeconds: input.probeFailureCooldownSeconds,
-        });
+        const { records } = await readHydratedByokProviderHealthSnapshot({ refresh: true });
+        const scopes = createProfileScopes(this.#env);
         const profiles = this.#profileStore.listTerminalSummaries?.() ?? [];
         const selectAccount = createAccountSelector(
             profiles,
@@ -1118,12 +1109,29 @@ export class ModelGatewayReadControlPlane {
             this.#now(),
             createAllowanceLookup(this.#env),
             this.#env['COPILOT_BYOK_PROFILE'],
+            scopes,
         );
-        const admissions = backoff.ready.map((item) => ({
+        const admissions = recommendations.map(recommendationIdentity).map((item) => ({
             key: item.key,
             ...selectAccount(item.providerId, item.providerModel, input.profileId),
         }));
-        const readyKeys = new Set(admissions.filter((a) => !a.reason).map((a) => a.key));
+        const byKey = new Map(admissions.map((a) => [a.key, a.profile]));
+        const backoff = planModelGatewayProbeBackoff({
+            recommendations: recommendations.map((row) => ({
+                ...row,
+                probeKinds: row.probeKinds.filter(
+                    (kind) => !input.allowedProbeKinds.length || input.allowedProbeKinds.includes(kind),
+                ),
+            })),
+            accountFor: (key) => byKey.get(key) ?? null,
+            scopes,
+            accountOverlays: snapshot.accountOverlays,
+            healthRecords: records,
+            now: this.#now(),
+            probeFailureCooldownSeconds: input.probeFailureCooldownSeconds,
+        });
+        const readyBackoff = new Set(backoff.ready.map((row) => row.key));
+        const readyKeys = new Set(admissions.filter((a) => !a.reason && readyBackoff.has(a.key)).map((a) => a.key));
         const maxEstimatedCostUsd = freeSelectionOnly(this.#env) ? 0 : input.maxEstimatedCostUsd;
         const unknownCostPolicy = maxEstimatedCostUsd === 0 ? 'skip' : input.unknownCostPolicy;
         const budget = planCostBoundedCatalogProbes({

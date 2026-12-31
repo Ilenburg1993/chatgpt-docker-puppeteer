@@ -19,7 +19,7 @@ import { classifyModelGatewayCatalogImporterFailure } from './importer-failures.
 import { createModelGatewayCatalogSnapshotId } from './json-catalog-store.js';
 
 /** @typedef {ReturnType<typeof createProviderCatalogSource>} CatalogImporterSource */
-/** @typedef {{ source: CatalogImporterSource; rawPayloadRef: string }} CatalogImporterContext */
+/** @typedef {{ source: CatalogImporterSource; rawPayloadRef: string; fetchedAtMs?:number }} CatalogImporterContext */
 /** @typedef {ReturnType<typeof import('./contracts.js').createModelMetadataEvidence>} CatalogModelEvidence */
 /** @typedef {ReturnType<typeof import('./contracts.js').createProviderMetadataEvidence>} CatalogProviderEvidence */
 /** @typedef {ReturnType<typeof import('./contracts.js').createModelRouteOption>} CatalogRouteOption */
@@ -458,7 +458,7 @@ export async function runCatalogImporters(input = {}) {
                 elapsedMs: elapsedMs(startedAt, rowsParsedAt),
                 rowCount: rows.length,
             });
-            const context = { source, rawPayloadRef: rawRef.rawPayloadRef };
+            const context = { source, rawPayloadRef: rawRef.rawPayloadRef, fetchedAtMs: fetchedAt.getTime() };
             providerEvidences = importer.toProviderEvidenceFacts
                 ? await importer.toProviderEvidenceFacts(rows, context)
                 : [];

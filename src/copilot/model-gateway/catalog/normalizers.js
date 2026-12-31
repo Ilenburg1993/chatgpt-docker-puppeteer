@@ -318,7 +318,12 @@ export function normalizeModelLifecycle(input = {}) {
     if (providerLifecycle) lifecycle['providerStatus'] = providerLifecycle;
     if (providerModel && /(?:preview|beta|experimental|exp)(?:$|[-_/])/iu.test(providerModel))
         lifecycle['channel'] = 'preview';
-    if (expiresAt && Date.parse(expiresAt) <= nowMs) lifecycle['status'] = 'retired';
+    if (
+        providerLifecycle === 'retired' ||
+        providerLifecycle === 'removed' ||
+        (expiresAt && Date.parse(expiresAt) <= nowMs)
+    )
+        lifecycle['status'] = 'retired';
     else if (expiresAt) lifecycle['status'] = 'scheduled_retirement';
     else lifecycle['status'] = 'active';
     return lifecycle;

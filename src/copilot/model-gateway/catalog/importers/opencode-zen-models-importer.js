@@ -408,7 +408,7 @@ export function createOpenCodeZenModelsImporter(options = {}) {
         parseRows: parseOpenCodeRows,
         toEvidenceFacts(rows, context) {
             const sourceId = stringValue(context.source['id']) ?? 'opencode-zen-models';
-            const nowMs = (options.now?.() ?? new Date()).getTime();
+            const nowMs = options.now?.().getTime() ?? context.fetchedAtMs ?? Date.now();
             return rows.flatMap((row) => {
                 const record = /** @type {Record<string, unknown>} */ (row);
                 const providerModel = stringValue(record['id']);

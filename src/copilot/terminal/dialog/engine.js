@@ -1845,6 +1845,7 @@ async function _executeTurn(message, actor, attachments = [], requestHeaders = n
             const byokFailurePresentation = presentByokTurnFailure(byokFailure);
             if (errorCodeOf(e) !== 'BYOK_PROVIDER_TURN_FAILED')
                 recordByokProviderModelCallFailure({
+                    accountProfile: byokFailure.profile,
                     routeProfile: byokFailure.profile,
                     providerId: byokFailure.provider,
                     providerModel: byokFailure.model,

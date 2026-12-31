@@ -75,6 +75,7 @@ import {
     flushAndMirrorByokProviderHealthToSqlite,
     flushByokProviderHealth,
     JsonModelGatewayCatalogStore,
+    readHydratedByokProviderHealthSnapshot,
     listByokProviderModelHealth,
     listModelGatewayCanonicalCommands,
     listModelGatewayRuntimeAutomationPolicyPresets,
@@ -7240,6 +7241,7 @@ function buildByokProbeSelection(rest) {
  */
 async function recordByokProbeHealth(mode, probe) {
     const healthIdentity = {
+        accountProfile: probe.profile,
         routeProfile: probe.profile,
         providerId: probe.preset ?? probe.providerType,
         providerModel: probe.model,
@@ -7247,7 +7249,6 @@ async function recordByokProbeHealth(mode, probe) {
     const providerAttempted = didConfiguredByokProbeAttemptProvider(probe);
     recordByokProviderModelProbeResult({
         ...healthIdentity,
-        accountProfile: probe.profile,
         probeKind: mode,
         status: probe.status,
         ok: probe.ok,
@@ -7669,6 +7670,15 @@ export async function cmdByok({ println, eventBus = null }, arg) {
     }
     if (['list', 'accounts', 'plan', 'sync', 'find', 'connect', 'test'].includes(sub)) {
         const store = new SqliteModelGatewayCatalogStore();
+        if (!['sync', 'accounts', 'list'].includes(sub)) {
+            try {
+                await readHydratedByokProviderHealthSnapshot({ refresh: true });
+            } catch {
+                return println(
+                    'Histórico de saúde indisponível. Nenhuma sonda enviada. Verifique /byok health ou use /byok copilot.',
+                );
+            }
+        }
         return guideSelection(
             sub,
             rest,

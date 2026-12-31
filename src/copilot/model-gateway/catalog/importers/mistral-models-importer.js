@@ -98,9 +98,10 @@ function normalizeMistralCapabilities(capabilities) {
 
 /**
  * @param {Record<string, unknown>} row
+ * @param {number} nowMs
  * @returns {{ fieldPath: string; value: unknown }[]}
  */
-function modelEvidenceValues(row) {
+function modelEvidenceValues(row, nowMs) {
     const capabilities = isRecord(row['capabilities']) ? row['capabilities'] : {};
     const aliases = normalizeModelAliases({
         providerModel: row['id'],
@@ -113,6 +114,7 @@ function modelEvidenceValues(row) {
     });
     const deprecation = stringValue(row['deprecation']);
     const lifecycle = normalizeModelLifecycle({
+        nowMs,
         created: row['created'],
         expiresAt: deprecation,
         lifecycle: row['archived'] === true ? 'retired' : deprecation ? 'scheduled_retirement' : null,
@@ -203,7 +205,7 @@ export function createMistralModelsImporter(options = {}) {
                 const record = /** @type {Record<string, unknown>} */ (row);
                 const providerModel = stringValue(record['id']);
                 if (!providerModel) return [];
-                return modelEvidenceValues(record).map((item) =>
+                return modelEvidenceValues(record, context.fetchedAtMs ?? Date.now()).map((item) =>
                     createModelMetadataEvidence({
                         evidenceId: `${sourceId}:${providerModel}:${item.fieldPath}`,
                         providerId: 'mistral',

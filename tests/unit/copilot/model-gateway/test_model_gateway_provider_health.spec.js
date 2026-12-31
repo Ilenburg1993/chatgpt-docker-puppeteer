@@ -1,5 +1,7 @@
 // @ts-check
 
+import { createAccountBackoff } from '../../../../src/copilot/model-gateway/probes/admission.js';
+import { createProfileScopes } from '../../../../src/copilot/model-gateway/account-access/profile-access.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -18,6 +20,7 @@ import {
     hydrateByokProviderHealthFromDisk,
     readByokProviderHealthPersistenceFingerprint,
     readByokProviderHealthState,
+    readHydratedByokProviderHealthSnapshot,
     readByokProviderModelHealth,
     recordByokProviderModelAgentProbeFailure,
     recordByokProviderModelAgentProbeSuccess,
@@ -101,6 +104,60 @@ describe('BYOK provider chat health state', () => {
             expect(readByokProviderModelHealth({ providerId: 'fixture', providerModel: id })?.lastStatus).toBe('ok');
     }, 15000);
 
+    it('atualiza um leitor aberto após escrita externa e remoção sem perder alterações locais', async () => {
+        const file = await useTempHealthPath();
+        const refresh = () => readHydratedByokProviderHealthSnapshot({ refresh: true });
+        expect((await refresh()).records).toHaveLength(0);
+        const code = `import * as h from './src/copilot/model-gateway/health/provider-health.js';
+        h.recordByokProviderModelCallFailure({routeProfile:'repo_agent',providerId:'openrouter',providerModel:'m',accountProfile:'a',failureStatusCode:429,retryAfterSeconds:120});
+        await h.flushByokProviderHealth();`;
+        await promisify(execFile)(process.execPath, ['--input-type=module', '-e', code], {
+            timeout: 10000,
+            env: { PATH: process.env['PATH'], TERMINAL_BYOK_PROVIDER_HEALTH_PATH: file },
+        });
+        const snapshots = await Promise.all([refresh(), refresh()]);
+        for (const s of snapshots)
+            expect(s.records[0]).toMatchObject({
+                accountProfile: 'a',
+                lastFailureStatusCode: 429,
+                lastRetryAfterSeconds: 120,
+            });
+        await writeFile(file, 'invalid');
+        await expect(refresh()).rejects.toThrow();
+        await rm(file);
+        recordByokProviderModelCallSuccess({ providerId: 'other', providerModel: 'local' });
+        expect((await refresh()).records.map((r) => r.providerModel)).toEqual(['local']);
+        await flushByokProviderHealth();
+    }, 15000);
+    it('mantém o limite de A quando B usa a mesma tarefa e o mesmo modelo após reinício', async () => {
+        await useTempHealthPath();
+        const target = { providerId: 'fixture', routeProfile: 'repo_agent', providerModel: 'm', probeKind: 'agent' };
+        const now = Date.now();
+        recordByokProviderModelProbeResult({
+            ...target,
+            status: 'failed',
+            failureStatusCode: 429,
+            retryAfterSeconds: 90,
+            accountProfile: 'a',
+            providerAttempted: true,
+            timestamp: now - 2,
+        });
+        recordByokProviderModelProbeResult({
+            ...target,
+            status: 'ok',
+            ok: true,
+            accountProfile: 'b',
+            providerAttempted: true,
+            timestamp: now - 1,
+        });
+        await flushByokProviderHealth();
+        resetByokProviderHealthForTests();
+        const { records } = await readHydratedByokProviderHealthSnapshot({ refresh: true });
+        const check = createAccountBackoff(records, now, createProfileScopes({}));
+        expect(check('fixture', 'a', 'm')?.until).toBe(now - 2 + 90000);
+        expect(check('fixture', 'b', 'm')).toBeNull();
+        expect(records[0]?.agentProbeFailureCount).toBe(1);
+    });
     it('projeta fingerprint físico pelo persistence owner sem expor nova authority de path', async () => {
         await useTempHealthPath();
         expect(await readByokProviderHealthPersistenceFingerprint()).toBe('missing');

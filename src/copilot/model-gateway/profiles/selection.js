@@ -1,9 +1,10 @@
 // @ts-check
+import { evaluateModelGatewayModelLifecycle } from '../contracts/model-lifecycle.js';
 import { canonicalGatewayProviderId } from '../providers/endpoints/index.js';
-import { createAllowanceLookup } from '../account-access/profile-access.js';
+import { createAllowanceLookup, createProfileScopes } from '../account-access/profile-access.js';
 import { explainRouteCost } from '../routing/cost.js';
 import {
-    accountCooldown,
+    createAccountBackoff,
     probeTokenLimit,
     MODEL_GATEWAY_PROBE_REQUEST_FLOOR_TOKENS as floor,
 } from '../probes/admission.js';
@@ -25,6 +26,7 @@ function retryDeadline(timestamp, evidence) {
 /** @param {Profile[]} profiles @param {(p:Profile)=>Health|null} health @param {number} [now] @param {(provider:string,model:string)=>Record<string,unknown>|null} [lookup] @param {Record<string,unknown>[]} [records] */
 export function rankTerminalProfiles(profiles, health, now = Date.now(), lookup = () => null, records = []) {
     const profileAllowance = createAllowanceLookup(process.env);
+    const backoff = createAccountBackoff(records, now, createProfileScopes());
     return profiles
         .map((profile) => {
             const h = health(profile);
@@ -52,14 +54,15 @@ export function rankTerminalProfiles(profiles, health, now = Date.now(), lookup 
             const free = cost === true;
             const limit = probeTokenLimit(profile);
             const blocked = limit !== null && limit < floor;
-            const accountBlocked = provider && accountCooldown(records, provider, profile.name, now);
+            const accountBlocked = backoff(provider, profile.name, model ?? '');
             const caps = projection?.['capabilities'];
             const lifecycle = projection?.['lifecycle'];
             const invalidRoute =
-                lifecycle &&
-                typeof lifecycle === 'object' &&
-                'status' in lifecycle &&
-                ['retired', 'inactive', 'expired', 'disabled'].includes(String(lifecycle.status));
+                (projection && !evaluateModelGatewayModelLifecycle(projection, { now }).routable) ||
+                (lifecycle &&
+                    typeof lifecycle === 'object' &&
+                    'status' in lifecycle &&
+                    ['inactive', 'disabled'].includes(String(lifecycle.status)));
             const noTools = caps && typeof caps === 'object' && 'tools' in caps && caps.tools === false;
             const allowance = profileAllowance(profile.name, model ?? '');
             const routeBlock = allowance?.blocked
@@ -87,7 +90,12 @@ export function rankTerminalProfiles(profiles, health, now = Date.now(), lookup 
                   : blocked
                     ? 'limite ' + limit + ' < ' + floor + ' tokens'
                     : accountBlocked
-                      ? 'autenticação recusada · confira a chave e aguarde até 15 min'
+                      ? (accountBlocked.reason === 'account_auth_cooldown'
+                            ? 'autenticação recusada · confira a chave'
+                            : 'cota ou limite da conta') +
+                        ' · reavaliar em ' +
+                        Math.ceil((accountBlocked.until - now) / 1000) +
+                        ' s'
                       : cooling
                         ? 'falha recente'
                         : !free && !covered

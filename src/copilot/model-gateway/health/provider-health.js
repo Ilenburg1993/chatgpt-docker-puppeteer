@@ -10,6 +10,7 @@
  * @module copilot/model-gateway/health/provider-health
  */
 
+import { accountSignals } from './account-signals.js';
 import { createConfiguredFsGrant, createConfiguredFsIo } from '#copilot/infra/public/composition/filesystem/configured';
 import { redactSecretText } from '#copilot/infra/public/observability/redaction';
 import { isAbsolute, join, resolve } from 'node:path';
@@ -22,6 +23,8 @@ const DEFAULT_BYOK_PROVIDER_HEALTH_PATH = join(process.cwd(), 'data', 'copilot-t
 
 /**
  * @typedef {object} ByokProviderHealthRecord
+ * @property {ReturnType<typeof accountSignals>} [accountSignals]
+ * @property {string|null} [accountProfile]
  * @property {string} key
  * @property {string | null} routeProfile
  * @property {string | null} providerId
@@ -189,7 +192,7 @@ export async function readByokProviderHealthPersistenceFingerprint() {
     if (!_byokProviderHealthPersistenceStore.enabled) return 'disabled';
     try {
         const stats = await _byokProviderHealthPersistenceStore.stat();
-        return `${stats.size}:${Math.trunc(stats.mtimeMs)}`;
+        return `${stats.size}:${Math.trunc(stats.mtimeMs * 1000)}`;
     } catch (error) {
         const code = /** @type {NodeJS.ErrnoException} */ (error)?.code;
         return code === 'ENOENT' ? 'missing' : `error:${code ?? 'unknown'}`;
@@ -455,6 +458,8 @@ function normalizeRecord(value) {
     }
     const record = {
         key: healthKey(identity),
+        accountSignals: accountSignals(value),
+        accountProfile: normalizePart(typeof value['accountProfile'] === 'string' ? value['accountProfile'] : null),
         routeProfile: identity.routeProfile,
         providerId: identity.providerId,
         providerModel: identity.providerModel,
@@ -523,22 +528,15 @@ export function byokProviderHealthRecordLastObservedAt(value) {
  * @returns {Record<string, unknown>[]}
  */
 export function mergeByokProviderHealthRecords(...recordSets) {
-    /** @type {Map<string, Record<string, unknown>>} */
+    /** @type {Map<string,ByokProviderHealthRecord>} */
     const byKey = new Map();
-    for (const records of recordSets) {
-        for (const record of records) {
-            const normalized = normalizeRecord(record);
-            const key = normalized?.key ?? null;
-            if (!key || !normalized) continue;
-            const previous = byKey.get(key);
-            if (
-                !previous ||
-                byokProviderHealthRecordLastObservedAt(normalized) >= byokProviderHealthRecordLastObservedAt(previous)
-            ) {
-                byKey.set(key, normalized);
-            }
+    for (const records of recordSets)
+        for (const item of records) {
+            const row = normalizeRecord(item);
+            if (!row) continue;
+            const previous = byKey.get(row.key);
+            byKey.set(row.key, previous ? mergeObservations(previous, row) : row);
         }
-    }
     return [...byKey.values()];
 }
 
@@ -625,6 +623,7 @@ function mergeObservations(disk, local) {
         if ((probe.lastAt ?? 0) >= (probes[kind]?.lastAt ?? 0)) probes[kind] = probe;
     return {
         ...chat,
+        accountSignals: accountSignals(disk, local),
         probes,
         agentProbeStatus: agent.agentProbeStatus,
         agentProbeFailureCount: agent.agentProbeFailureCount,
@@ -667,6 +666,41 @@ export function hydrateByokProviderHealthFromDisk() {
     return _byokProviderHealthHydrationPromise;
 }
 
+// Only planning boundaries refresh the ledger. Keep synchronous health reads off the I/O path.
+/** @type {Promise<void>|null} */
+let refreshing = null;
+let fingerprint = '';
+async function refreshLedger(retries = 2) {
+    if (!isByokProviderHealthPersistenceEnabled()) return;
+    if (_byokProviderHealthFlushInFlight) await _byokProviderHealthFlushPromise;
+    const before = await readByokProviderHealthPersistenceFingerprint();
+    if (before === fingerprint && !_byokProviderHealthLastError && !before.startsWith('error:')) return;
+    const records = await readHealthLedger();
+    // A write may have raced the read. Its locked merge already includes committed observations.
+    if (_byokProviderHealthFlushInFlight || before !== (await readByokProviderHealthPersistenceFingerprint())) {
+        fingerprint = '';
+        if (retries > 0) return refreshLedger(retries - 1);
+        throw new Error('BYOK provider-health changed during refresh');
+    }
+    /** @type {Map<string,ByokProviderHealthRecord>} */
+    const merged = new Map();
+    for (const value of records) {
+        const row = normalizeRecord(value);
+        if (row && !deletedKeys.has(row.key)) merged.set(row.key, row);
+    }
+    for (const key of pendingKeys) {
+        const local = _byokProviderHealthByKey.get(key);
+        const disk = merged.get(key);
+        if (local) merged.set(key, disk ? mergeObservations(disk, local) : local);
+    }
+    _byokProviderHealthByKey.clear();
+    for (const [key, row] of merged) _byokProviderHealthByKey.set(key, row);
+    pruneByokProviderHealth();
+    _byokProviderHealthPersistedRecords = records.length;
+    if (!pendingKeys.size && !deletedKeys.size) _byokProviderHealthLastError = null;
+    fingerprint = before;
+}
+
 /**
  * Read an authoritative in-process snapshot only after durable provider-health hydration has completed.
  *
@@ -674,13 +708,20 @@ export function hydrateByokProviderHealthFromDisk() {
  * ledger for selection, reconciliation or operator decisions must fail closed instead of silently treating it as an
  * empty healthy store.
  *
+ * @param {{refresh?:boolean}} [options]
  * @returns {Promise<{
  *     records: ByokProviderHealthRecord[];
  *     state: ReturnType<typeof readByokProviderHealthState>;
  * }>}
  */
-export async function readHydratedByokProviderHealthSnapshot() {
+export async function readHydratedByokProviderHealthSnapshot(options = {}) {
     await hydrateByokProviderHealthFromDisk();
+    if (options.refresh) {
+        refreshing ??= refreshLedger().finally(() => {
+            refreshing = null;
+        });
+        await refreshing;
+    }
     const state = readByokProviderHealthState();
     if (!state.loaded) throw new Error('BYOK provider-health hydration did not complete');
     if (state.error) throw new Error(`BYOK provider-health hydration failed: ${state.error}`);
@@ -780,6 +821,7 @@ export function subscribeByokProviderHealthChanges(listener) {
 
 /**
  * @param {{
+ *     accountProfile?:string|null;
  *     routeProfile?: string | null;
  *     providerId?: string | null;
  *     providerModel?: string | null;
@@ -805,6 +847,8 @@ export function recordByokProviderModelCallFailure(input) {
     _byokProviderHealthByKey.set(key, {
         key,
         ...identity,
+        accountSignals: accountSignals(previous),
+        accountProfile: input.accountProfile ?? null,
         lastStatus: 'failed',
         failureCount: (previous?.failureCount ?? 0) + 1,
         successCount: previous?.successCount ?? 0,
@@ -833,6 +877,7 @@ export function recordByokProviderModelCallFailure(input) {
 
 /**
  * @param {{
+ *     accountProfile?:string|null;
  *     routeProfile?: string | null;
  *     providerId?: string | null;
  *     providerModel?: string | null;
@@ -853,6 +898,8 @@ export function recordByokProviderModelCallSuccess(input) {
     _byokProviderHealthByKey.set(key, {
         key,
         ...identity,
+        accountSignals: accountSignals(previous),
+        accountProfile: input.accountProfile ?? null,
         lastStatus: 'ok',
         failureCount: previous?.failureCount ?? 0,
         successCount: (previous?.successCount ?? 0) + 1,
@@ -979,6 +1026,8 @@ export function recordByokProviderModelProbeResult(input) {
     _byokProviderHealthByKey.set(key, {
         key,
         ...identity,
+        accountSignals: accountSignals(previous),
+        accountProfile: previous?.accountProfile ?? null,
         lastStatus: previous?.lastStatus ?? null,
         failureCount: previous?.failureCount ?? 0,
         successCount: previous?.successCount ?? 0,
@@ -1118,6 +1167,7 @@ export function readByokProviderHealthState() {
  * @returns {void}
  */
 export function resetByokProviderHealthForTests() {
+    fingerprint = '';
     _byokProviderHealthByKey.clear();
     pendingKeys.clear();
     deletedKeys.clear();

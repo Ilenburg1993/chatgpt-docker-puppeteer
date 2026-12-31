@@ -37,7 +37,7 @@ export function evaluateModelGatewayModelLifecycle(model, options = {}) {
     const expiresAtMs = timestamp(lifecycle['expiresAt']);
     const explicitStatus = typeof lifecycle['status'] === 'string' ? lifecycle['status'] : null;
     const retired = explicitStatus === 'retired' || (retiredAtMs !== null && retiredAtMs <= now);
-    const expired = expiresAtMs !== null && expiresAtMs <= now;
+    const expired = explicitStatus === 'expired' || (expiresAtMs !== null && expiresAtMs <= now);
     const deprecated = explicitStatus === 'deprecated' || (deprecatedAtMs !== null && deprecatedAtMs <= now);
     const status = retired
         ? MODEL_GATEWAY_MODEL_LIFECYCLE_STATUS.RETIRED

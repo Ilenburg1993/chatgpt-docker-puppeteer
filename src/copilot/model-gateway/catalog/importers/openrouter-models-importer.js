@@ -90,9 +90,10 @@ function readLinks(row) {
 
 /**
  * @param {Record<string, unknown>} row
+ * @param {number} nowMs
  * @returns {{ fieldPath: string; value: unknown }[]}
  */
-function modelEvidenceValues(row) {
+function modelEvidenceValues(row, nowMs) {
     const architecture = readArchitecture(row);
     const pricing = readPricing(row);
     const topProvider = readTopProvider(row);
@@ -109,6 +110,7 @@ function modelEvidenceValues(row) {
         huggingFaceId: row['hugging_face_id'],
     });
     const lifecycle = normalizeModelLifecycle({
+        nowMs,
         created: row['created'],
         expiresAt: row['expiration_date'],
         knowledgeCutoff: row['knowledge_cutoff'],
@@ -194,7 +196,7 @@ export function createOpenRouterModelsImporter(options = {}) {
                 const record = /** @type {Record<string, unknown>} */ (row);
                 const providerModel = stringValue(record['id']);
                 if (!providerModel) return [];
-                return modelEvidenceValues(record).map((item) =>
+                return modelEvidenceValues(record, context.fetchedAtMs ?? Date.now()).map((item) =>
                     createModelMetadataEvidence({
                         evidenceId: `${sourceId}:${providerModel}:${item.fieldPath}`,
                         providerId: 'openrouter',
