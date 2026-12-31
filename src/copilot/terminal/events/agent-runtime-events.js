@@ -352,7 +352,7 @@ function renderRecoverableByokModelCallErrorForOperator(evt, message) {
         terminalThemeRow(
             'Recuperação',
             process.env['COPILOT_BYOK_FAILURE_FALLBACK'] === 'copilot'
-                ? 'Avaliando retorno ao Copilot para a próxima mensagem · sem reenvio'
+                ? 'Avaliando recuperação para a próxima mensagem · sem reenvio'
                 : 'Retorno automático desativado · use /byok copilot',
             {
                 role: 'muted',

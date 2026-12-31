@@ -1,4 +1,6 @@
 // @ts-check
+import { profileTag } from '../../model-gateway/account-access/profile-access.js';
+import { consumeReserve, reserveStatus, cancelReserve } from './reserve.js';
 import { requestTerminalLiveByokRouteSwitch } from './live/index.js';
 import { listTerminalSdkSessionInventory } from '../frontend/index.js';
 import { terminalThemeRow } from '../state/theme/index.js';
@@ -43,10 +45,28 @@ export function fallbackCommand(args, println) {
     const mode = args[0] ?? 'status';
     if (args.length > 1 || !['off', 'copilot', 'status'].includes(mode))
         return println('Uso: /byok fallback [status|off|copilot]');
-    if (mode !== 'status') process.env[modeKey] = mode;
+    if (mode !== 'status') {
+        process.env[modeKey] = mode;
+        cancelReserve();
+    }
+    const fallback = reserveStatus();
+    if (fallback)
+        println(
+            'Reserva · ' +
+                fallback.profile +
+                ' · ' +
+                fallback.model +
+                ' · ' +
+                fallback.seconds +
+                ' s · depois Copilot Auto',
+        );
     println(
         'Retorno após falha BYOK · ' +
-            (process.env[modeKey] === 'copilot' ? 'Copilot Auto' : 'desligado') +
+            (process.env[modeKey] === 'copilot'
+                ? fallback
+                    ? 'reserva BYOK, depois Copilot Auto'
+                    : 'Copilot Auto'
+                : 'desligado') +
             ' · neste terminal · sem reenvio · automação avançada tem prioridade',
     );
 }
@@ -60,6 +80,14 @@ export function shouldRecover(failure) {
 }
 /** @param {(line:string)=>void} println @param {{sessionId:string,profile:string,model:string,baseUrl:string,kind:string}} [expected] */
 export async function returnToCopilot(println, expected) {
+    const previous = expected ? reserveStatus() : null;
+    const previousTag = previous ? profileTag(previous.profile) : null;
+    const alternative =
+        expected && previous && process.env[modeKey] === 'copilot'
+            ? await consumeReserve(expected).catch(() => null)
+            : null;
+    if (previous && !alternative)
+        println('Reserva indisponível ou incompatível com a falha. Verificando retorno ao Copilot.');
     const inventory = await listTerminalSdkSessionInventory().catch(() => null);
     if (!inventory) return println('Inventário indisponível. Seleção preservada. Use /sdk doctor.');
     const live = inventory.persistedByokBinding;
@@ -76,10 +104,12 @@ export async function returnToCopilot(println, expected) {
         return println(
             'Retorno automático suspenso. Vínculo alterado ou não confirmado. Confira /byok status e /byok sync.',
         );
+    if (alternative && (profileTag(alternative.providerProfile) !== previousTag || reserveStatus()))
+        return println('A reserva mudou durante a recuperação. Seleção preservada. Use /byok status.');
     if (inventory.currentSessionId) {
         try {
             const request = await requestTerminalLiveByokRouteSwitch(
-                {
+                alternative ?? {
                     providerId: 'github-copilot-sdk',
                     providerModel: 'auto',
                     selectorSyntax: 'auto',
@@ -96,6 +126,20 @@ export async function returnToCopilot(println, expected) {
                 },
             );
             println(terminalThemeRow('Rota viva', request.detail, { role: 'success' }));
+            if (alternative) {
+                clearRuntimeSelectors();
+                process.env['COPILOT_BYOK_ENABLED'] = 'true';
+                process.env['COPILOT_BYOK_PROFILE'] = alternative.providerProfile;
+                process.env['COPILOT_MODEL_GATEWAY_PROVIDER_ID'] = alternative.providerId;
+                process.env['COPILOT_BYOK_MODEL'] = alternative.providerModel;
+                return println(
+                    'Reserva ativada · ' +
+                        alternative.providerProfile +
+                        ' · ' +
+                        alternative.providerModel +
+                        ' · próximo envio manual. O turno não foi repetido. Confira /byok status.',
+                );
+            }
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             println(
@@ -107,6 +151,7 @@ export async function returnToCopilot(println, expected) {
             return;
         }
     }
+    cancelReserve();
     process.env['COPILOT_BYOK_ENABLED'] = 'false';
     clearRuntimeSelectors();
     println(

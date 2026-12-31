@@ -255,6 +255,41 @@ Executamos a task real via `npm --silent run terminal:llm-b` com estado isolado,
 
 Foram aprovados 678 testes em 30 arquivos, ESLint nos JavaScript alterados e TypeScript estrito de `src/copilot`. Há testes de releitura concorrente, remoção, conteúdo inválido, reinício com duas contas, perfil fixo e instante exato do vencimento. O ensaio demonstra a decisão local. A confirmação com duas contas externas independentes do mesmo provedor permanece pendente. Restrições globais do catálogo ou do provedor permanecem em vigor.
 
+### Rodada de 30 de dezembro de 2026 — reserva BYOK e troca de credencial
+
+**Decisão.** A recuperação simples permite preparar uma alternativa específica para a conversa. Apenas `/byok reserve` arma essa preferência. `/byok test` e `/byok find` continuam sendo diagnósticos. O retorno direto ao Copilot permanece o padrão da task sem reserva. Uma troca de provedor pode levar o contexto da sessão ao provedor escolhido na próxima mensagem.
+
+#### Guia para operador e LLM-B
+
+1. Abra `terminal:llm-b` e verifique `/byok status`, `/byok accounts` e `/byok plan`.
+2. Para preparar o Kilo quando outra rota estiver ativa, execute `/byok reserve kilo`. Para especificar o modelo, use `/byok reserve openrouter-free openrouter/free`. A sonda de agente usa a API e pode consumir cota. O comando exige modelo gratuito apto e recusa a rota já ativa. Se a automação avançada tiver prioridade, consulte `/byok auto policy`.
+3. Consulte `/byok fallback` para ver perfil, modelo e prazo. A reserva aprovada habilita a recuperação simples neste processo e substitui a reserva anterior. Vale por 15 minutos, somente para a sessão de origem e uma tentativa de recuperação. Não separa créditos no provedor.
+4. Se o turno BYOK falhar, a recuperação verifica a reserva, as credenciais, o histórico compartilhado, a tarifa e o vínculo da sessão. Credencial recusada não pode ser reutilizada. Para falha de saldo ou taxa, outra chave com cota comum não é uma alternativa. Uma falha de serviço impede trocar para o mesmo provedor. Não há nova sonda durante a recuperação.
+5. Sem alternativa elegível, o destino volta a ser o Copilot. Se a troca solicitada ao SDK não for confirmada, o terminal não encadeia outra troca incerta. Confira `/byok status` e `/byok sync`. Não há repetição automática da mensagem. Verifique os efeitos do turno e só então envie a próxima instrução.
+6. Use `/byok fallback copilot` para remover a reserva e manter o retorno direto ou `/byok fallback off` para desligar a recuperação simples. A reserva não persiste ao fechar o processo.
+
+#### Credenciais e histórico
+
+| ID | Achado | Tratamento |
+| --- | --- | --- |
+| BUG-078 | Uma chave substituída sob o mesmo perfil podia herdar recusa de autenticação ou aprovação da chave anterior. | Comparar as configurações efetivas antes e depois de `/byok reload --keep-selection`. Desconsiderar autenticação anterior à troca detectada e exigir nova prova. Conservar restrições 402 e 429 atribuídas à conta. |
+| BUG-079 | Uma reserva poderia usar outra chave, endpoint ou protocolo após a sonda. | Vincular a aprovação à configuração efetiva em memória, conferir validade e revalidar o vínculo antes da troca. Nenhum identificador derivado da chave é gravado no histórico. |
+| BUG-080 | Uma reserva poderia consumir cota mesmo com recuperação simples suprimida pela política avançada. | Consultar a política antes da sonda. Em caso de conflito ou política indisponível, orientar o operador sem enviar o teste. |
+
+Após editar a chave no ambiente privado, use `/byok reload --keep-selection` e `/byok test <perfil>`. A sessão já aberta pode continuar com a credencial original até `/byok connect <perfil>`. A detecção compara os valores efetivos durante o reload. Uma substituição feita com o terminal fechado não pode ser reconhecida retroativamente pelo processo seguinte. Para contas distintas, mantenha nomes de perfil distintos. A validação de rotação utilizou credenciais fictícias.
+
+#### Execução isolada
+
+A task iniciou com uma rota HTTP local controlada que recusava o turno com 402. A alternativa foi o Kilo real, usando `kilo-auto/free`. Cada cenário registrou uma única chamada à origem. Os tempos incluem espera pela estabilização do terminal.
+
+| Ensaio | Resultado |
+| --- | --- |
+| Primeira reserva | Sonda aprovada em 11,81 s. Troca confirmada na mesma sessão em 5,19 s. |
+| Segunda reserva | Sonda aprovada em 11,02 s. Troca em 5,00 s. A mensagem nova pediu 3427 + 1468 e a saída continha 4895 em 7,07 s. |
+| Sem reserva | Retorno ao Copilot Auto em 4,22 s. Seleção local e sessão viva alinhadas. Não foi enviada inferência ao Copilot. |
+
+Validação em 31 de dezembro de 2026 — 544 testes passaram em 30 arquivos do Model Gateway e do terminal BYOK. TypeScript 7 estrito de `src/copilot`, ESLint e Prettier dos arquivos JavaScript alterados passaram. Ainda falta validar duas contas reais independentes do mesmo provedor.
+
 ### Resultado da revisão dos 36 achados
 
 As seções numeradas preservam o diagnóstico de origem para comparação. A tabela abaixo é o estado corrente. “Corrigido” delimita o comportamento descrito, sem inferir aprovação de todas as propostas associadas.
@@ -332,7 +367,8 @@ As seções numeradas preservam o diagnóstico de origem para comparação. A ta
 - [x] R6.2b.1 Separar credenciais, grupo de cota e perfil de tarefa. Exercitar duas contas com credenciais sintéticas e validar a preparação do SDK.
 - [x] R6.2b.2 Validar a recusa real da Cerebras e a recuperação sem reenvio no terminal com provedor controlado.
 - [x] R6.2b.3 Exercitar a admissão antes do filtro histórico e a troca de sinais entre processos com perfis simulados.
-- [ ] R6.2b.4 Repetir com duas contas reais e independentes do mesmo provedor. Validar rotação de chave mantendo o nome do perfil e revisar limites de escopo global do catálogo.
+- [x] R6.2b.4 Validar rotação no reload mantendo o nome do perfil e o limite da conta. Testar reserva com Kilo real após falha controlada e confirmar resposta ao próximo envio.
+- [ ] R6.2b.5 Repetir com duas contas reais independentes do mesmo provedor, revisar limites globais do catálogo e avaliar uma versão de credencial explícita para substituições entre reinícios.
 - [ ] R6.2c Integrar um provedor que comprove cobertura de uma sonda inteira para modelo de tarifa positiva e bloqueio de excedente. Ainda não há emissor real dessas autorizações.
 - [ ] R6.2d Antes de permitir promoção de rota coberta, exigir proteção contínua no envio, no reinício e entre processos. Medir separadamente a demora de abertura observada na última execução.
 - [ ] R6.3 Medir o tamanho real do envelope por modalidade e separar pesquisa opcional do custo básico apenas quando o adaptador garantir que não a utilizará.

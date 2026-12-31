@@ -1,4 +1,5 @@
 // @ts-check
+import { createHmac, randomBytes } from 'node:crypto';
 import { readBoundedResponseJson } from '#copilot/infra/public/platform/http-response';
 import { canonicalGatewayProviderId } from '../providers/endpoints/index.js';
 import { accountAllowances, parseFreeRequests } from './allowance.js';
@@ -29,6 +30,9 @@ function resolveAccount(name, env) {
         'COPILOT_BYOK_API_KEY',
         'COPILOT_BYOK_BEARER_TOKEN',
         'COPILOT_BYOK_HEADERS_JSON',
+        'COPILOT_BYOK_PROVIDER_TYPE',
+        'COPILOT_BYOK_WIRE_API',
+        'COPILOT_BYOK_PROVIDER_PRESET',
         'COPILOT_BYOK_BASE_URL',
         'COPILOT_BYOK_MODEL',
         'COPILOT_MODEL_GATEWAY_PROVIDER_ID',
@@ -266,9 +270,57 @@ export function createProfileScopes(env = process.env) {
     }
     return {
         names: Object.keys(profiles),
+        /** @param {string} name */
+        changedAt: (name) => rotations.get(env)?.get(name) ?? 0,
         /** @param {string} a @param {string} b */
         sameQuota: (a, b) => same(a, b, true),
         /** @param {string} a @param {string} b */
         sameCredential: (a, b) => same(a, b, false),
+    };
+}
+
+// Fingerprints are scoped to this process and never enter diagnostics or persistent health.
+const bindingSalt = randomBytes(32);
+/** @type {WeakMap<object,Map<string,number>>} */
+const rotations = new WeakMap();
+/** @param {Record<string,string|undefined>} resolved */
+export function bindingTag(resolved) {
+    const keys = [
+        'COPILOT_MODEL_GATEWAY_PROVIDER_PROFILE',
+        'COPILOT_MODEL_GATEWAY_PROVIDER_ID',
+        'COPILOT_BYOK_BASE_URL',
+        'COPILOT_BYOK_PROVIDER_TYPE',
+        'COPILOT_BYOK_WIRE_API',
+        'COPILOT_BYOK_API_KEY',
+        'COPILOT_BYOK_BEARER_TOKEN',
+        'COPILOT_BYOK_HEADERS_JSON',
+    ];
+    if (!keys.slice(5).some((k) => resolved[k])) return null;
+    return createHmac('sha256', bindingSalt)
+        .update(JSON.stringify(keys.map((k) => resolved[k] ?? null)))
+        .digest('hex');
+}
+/** @param {string} name @param {Record<string,string|undefined>} [env] */
+export function profileTag(name, env = process.env) {
+    try {
+        return bindingTag(resolveAccount(name, env).resolved);
+    } catch {
+        return null;
+    }
+}
+/** Compare both sides of a synchronous reload without retaining either environment.
+ * @param {Record<string,string|undefined>} [env] */
+export function captureProfileReload(env = process.env) {
+    const names = createProfileScopes(env).names;
+    const before = new Map(names.map((n) => [n, profileTag(n, env)]));
+    return (now = Date.now()) => {
+        const changed = names.filter((n) => before.get(n) !== profileTag(n, env));
+        const epochs = rotations.get(env) ?? new Map();
+        for (const n of changed) {
+            epochs.set(n, now);
+            if (env === process.env) accountAllowances.clear(n);
+        }
+        rotations.set(env, epochs);
+        return changed;
     };
 }

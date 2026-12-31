@@ -1,5 +1,7 @@
 // @ts-check
+import { armReserve } from '../byok/reserve.js';
 import {
+    bindingTag,
     createProfileScopes,
     profileAllowance,
     checkProfileAccess,
@@ -20,6 +22,8 @@ export function terminalByokGuide(example) {
     const choice = example ?? '<perfil>';
     return [
         'A task retoma o último modelo. Sessões novas começam em Copilot Auto. Estes comandos funcionam sem resposta do modelo.',
+        '/byok reserve <perfil> [modelo]   Testar e reservar uma rota gratuita nesta sessão por 15 min. Em falha, usar uma vez antes do Copilot.',
+        '/byok fallback copilot   Cancelar a reserva e voltar ao retorno direto. /byok fallback off desliga a recuperação simples.',
         '/byok fallback [status|off|copilot]   Recuperação após falha BYOK. A automação avançada tem prioridade. Não repete mensagens.',
         '/byok copilot   Voltar ao Copilot na mesma sessão. Use /model auto ou /model <id> no Copilot.',
         'Várias chaves? Crie um perfil por chave com apiKeyEnv ou bearerTokenEnv próprio. Para cota comum, repita metadata.quotaGroup.',
@@ -72,6 +76,8 @@ export async function guideSelection(
     rank,
     { println, selectors, clearRuntimeSelectors, probe: test, listCandidates },
 ) {
+    const reserving = sub === 'reserve';
+    if (reserving && (!rest[0] || rest.length > 2)) return println('Uso: /byok reserve <perfil> [modelo]');
     if (rest.length > 2 || (sub === 'test' && !rest[0]) || (sub === 'list' && rest.length)) {
         println(
             'Uso: /byok plan [perfil] [modelo] · /byok list · /byok find · /byok test <perfil> [modelo] · /byok connect [perfil] [modelo]',
@@ -79,7 +85,9 @@ export async function guideSelection(
         return;
     }
 
-    const ranked = rank(sub === 'plan' || sub === 'connect' || sub === 'test' || sub === 'find' ? rest[1] : undefined);
+    const ranked = rank(
+        reserving || sub === 'plan' || sub === 'connect' || sub === 'test' || sub === 'find' ? rest[1] : undefined,
+    );
     if (sub === 'accounts') {
         if (rest.length > 1) return println('Uso: /byok accounts [provedor]');
         const scopes = createProfileScopes();
@@ -254,7 +262,7 @@ export async function guideSelection(
         return;
     }
     const inventory = await listTerminalSdkSessionInventory().catch(() => null);
-    if (sub === 'connect' && !inventory?.currentSessionId) {
+    if ((reserving || sub === 'connect') && !inventory?.currentSessionId) {
         println('Sem sessão ativa. Verifique /sdk doctor e reinicie a task terminal:llm-b.');
         return;
     }
@@ -288,6 +296,11 @@ export async function guideSelection(
             println('Faltam modelo ou provedor em ' + p.name + '. Veja /byok env.');
             continue;
         }
+        const live = inventory?.persistedByokBinding;
+        if (reserving && live?.['enabled'] === true && live['profile'] === p.name && live['model'] === model)
+            return println('A rota já está ativa. Escolha outra em /byok plan.');
+        if (reserving && (!next.automatic || !next.free || !p.baseUrl || next.covered))
+            return println('Reserva exige uma rota gratuita apta. Consulte /byok plan ' + p.name + '.');
         const manualTrial = next.trial && sub === 'test' && name === p.name;
         if (!next.canTest || (!next.automatic && !manualTrial && (!name || freeSelectionOnly()))) {
             println(p.name + ' · ' + next.status + ' · sem chamada externa. Use /byok plan ou /byok copilot.');
@@ -334,6 +347,7 @@ export async function guideSelection(
                 }
             }
             println('Testando ' + p.name + ' · ' + model + ' · até 30 s · pode consumir cota');
+            const tag = reserving ? bindingTag(candidate) : null;
             const probe = await test({
                 env: candidate,
                 profile: p.name,
@@ -368,6 +382,34 @@ export async function guideSelection(
                     impairedProviders.add(canonicalGatewayProviderId(p.preset));
                 }
                 continue;
+            }
+            if (reserving) {
+                const current = await listTerminalSdkSessionInventory().catch(() => null);
+                if (
+                    !tag ||
+                    !p.baseUrl ||
+                    !current?.currentSessionId ||
+                    current.currentSessionId !== inventory?.currentSessionId ||
+                    probe.providerAttempted === false ||
+                    !armReserve({
+                        sessionId: current.currentSessionId,
+                        profile: p.name,
+                        model,
+                        provider: p.preset,
+                        baseUrl: p.baseUrl,
+                        wireApi,
+                        tag,
+                    })
+                )
+                    return println('Reserva não confirmada. Confira a sessão e a configuração com /byok status.');
+                process.env['COPILOT_BYOK_FAILURE_FALLBACK'] = 'copilot';
+                return println(
+                    'Reserva aprovada · ' +
+                        p.name +
+                        ' · ' +
+                        model +
+                        ' · 15 min, um uso. Sessão atual preservada. /byok fallback mostra o estado. Automação avançada tem prioridade.',
+                );
             }
         } catch {
             println(p.name + ' · teste interrompido. Veja /errors 5.');

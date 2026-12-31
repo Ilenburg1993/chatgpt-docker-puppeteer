@@ -147,7 +147,7 @@ export function createAccountBackoff(records, now, scopes, authMs = MODEL_GATEWA
         if (!id) continue;
         const model = String(row['providerModel'] ?? '');
         for (const { name, at, kind, reset, retry } of accountSignals(row)) {
-            if (at > now) continue;
+            if (at > now || ((kind === 'auth' || kind === 'success') && at < scopes.changedAt(name))) continue;
             const until =
                 kind === 'auth'
                     ? at + authMs

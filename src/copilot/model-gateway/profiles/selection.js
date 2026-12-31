@@ -26,11 +26,13 @@ function retryDeadline(timestamp, evidence) {
 /** @param {Profile[]} profiles @param {(p:Profile)=>Health|null} health @param {number} [now] @param {(provider:string,model:string)=>Record<string,unknown>|null} [lookup] @param {Record<string,unknown>[]} [records] */
 export function rankTerminalProfiles(profiles, health, now = Date.now(), lookup = () => null, records = []) {
     const profileAllowance = createAllowanceLookup(process.env);
-    const backoff = createAccountBackoff(records, now, createProfileScopes());
+    const scopes = createProfileScopes();
+    const backoff = createAccountBackoff(records, now, scopes);
     return profiles
         .map((profile) => {
             const h = health(profile);
-            const success = h?.lastAgentProbeSuccessAt ?? 0;
+            const changedAt = scopes.changedAt(profile.name);
+            const success = (h?.lastAgentProbeSuccessAt ?? 0) >= changedAt ? (h?.lastAgentProbeSuccessAt ?? 0) : 0;
             const failure = Math.max(
                 h?.lastStatus === 'failed' ? (h.lastFailureAt ?? 0) : 0,
                 h?.lastAgentProbeFailureAt ?? 0,
@@ -39,9 +41,10 @@ export function rankTerminalProfiles(profiles, health, now = Date.now(), lookup 
             const chatFailure = h?.lastStatus === 'failed' ? (h.lastFailureAt ?? 0) : 0;
             const agentEvidence = h?.probes?.['agent'];
             const cooling =
-                (agentFailure > success &&
+                (agentFailure >= changedAt &&
+                    agentFailure > success &&
                     now < retryDeadline(agentFailure, agentEvidence?.lastAt === agentFailure ? agentEvidence : null)) ||
-                (chatFailure > success && now < retryDeadline(chatFailure, h));
+                (chatFailure >= changedAt && chatFailure > success && now < retryDeadline(chatFailure, h));
             const proven =
                 h?.agentProbeStatus === 'ok' && success > failure && success <= now && now - success < 86400000;
             const model = profile.model?.trim();

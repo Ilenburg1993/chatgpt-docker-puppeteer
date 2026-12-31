@@ -1,5 +1,9 @@
 // @ts-check
-import { checkProfileAccess, profileAllowance } from '../../model-gateway/account-access/profile-access.js';
+import {
+    captureProfileReload,
+    checkProfileAccess,
+    profileAllowance,
+} from '../../model-gateway/account-access/profile-access.js';
 import { probeTokenLimit } from '../../model-gateway/probes/admission.js';
 import { freeSelectionOnly, routeIsFree } from '../../model-gateway/routing/cost.js';
 /**
@@ -7645,6 +7649,13 @@ export async function cmdByok({ println, eventBus = null }, arg) {
     if (autoSelect) rest.shift();
     const sub = autoSelect ? 'connect' : alias;
     if (sub === 'fallback') return fallbackCommand(rest, println);
+    if (sub === 'reserve' && rest.length && rest.length <= 2) {
+        const policy = await readModelGatewayRuntimeAutomationEffectivePolicy().catch(() => null);
+        if (!policy || policy.enabled === true)
+            return println(
+                'Reserva não iniciada. Confira /byok auto policy. A recuperação simples exige automação avançada desativada.',
+            );
+    }
     if (
         (sub === 'use' || sub === 'connect') &&
         rest.length === 1 &&
@@ -7668,7 +7679,7 @@ export async function cmdByok({ println, eventBus = null }, arg) {
         println('A consulta não executa inferência. Ela não garante preço, cota ou suporte a ferramentas.');
         return;
     }
-    if (['list', 'accounts', 'plan', 'sync', 'find', 'connect', 'test'].includes(sub)) {
+    if (['list', 'accounts', 'plan', 'sync', 'find', 'connect', 'test', 'reserve'].includes(sub)) {
         const store = new SqliteModelGatewayCatalogStore();
         if (!['sync', 'accounts', 'list'].includes(sub)) {
             try {
@@ -8250,6 +8261,7 @@ export async function cmdByok({ println, eventBus = null }, arg) {
         const prior = new Map(
             ['COPILOT_BYOK_ENABLED', ...BYOK_RUNTIME_SELECTOR_ENV_KEYS].map((key) => [key, process.env[key]]),
         );
+        const detectRotation = captureProfileReload();
         clearRuntimeSelectors();
         const result = loadDotenv({ path: '.env.local', override: true, quiet: true });
         if (result.error || rest.includes('--keep-selection')) {
@@ -8272,6 +8284,13 @@ export async function cmdByok({ println, eventBus = null }, arg) {
                 role: 'success',
             }),
         );
+        const changed = detectRotation();
+        if (changed.length)
+            println(
+                'Credenciais ou destino alterados · ' +
+                    changed.join(', ') +
+                    ' · teste novamente com /byok test <perfil>. Para aplicar à sessão, use /byok connect <perfil>.',
+            );
         if (skipStatus) {
             println(terminalThemeRow('Status', 'omitido por solicitação; rode /byok para o cockpit final'));
             println('');

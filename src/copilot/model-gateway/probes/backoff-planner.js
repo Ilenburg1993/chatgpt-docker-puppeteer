@@ -165,7 +165,7 @@ function runtimeProbeFailureState(health, kind, nowMs, cooldownSeconds) {
  * @param {Record<string, unknown>[]} [input.healthRecords]
  * @param {string | number | Date} [input.now]
  * @param {(key:string)=>string|null} [input.accountFor]
- * @param {{sameQuota:(a:string,b:string)=>boolean,sameCredential:(a:string,b:string)=>boolean}} [input.scopes]
+ * @param {{changedAt?:(name:string)=>number,sameQuota:(a:string,b:string)=>boolean,sameCredential:(a:string,b:string)=>boolean}} [input.scopes]
  * @param {number} [input.probeFailureCooldownSeconds]
  * @returns {{
  *     ready: {
@@ -222,7 +222,15 @@ export function planModelGatewayProbeBackoff(input = {}) {
         const applies = (row) => {
             if (!account || !input.scopes || !isRecord(row)) return true;
             const source = optionalString(row['accountProfile']);
-            if (!source || source === account) return true;
+            if (!source) return true;
+            const observed = row['lastAt'] ?? row['lastFailureAt'];
+            if (
+                (row['lastFailureStatusCode'] === 401 || row['lastFailureKind'] === 'auth') &&
+                typeof observed === 'number' &&
+                observed < (input.scopes.changedAt?.(source) ?? 0)
+            )
+                return false;
+            if (source === account) return true;
             const code = row['lastFailureStatusCode'];
             const failure = row['lastFailureKind'];
             if (code === 401 || failure === 'auth') return input.scopes.sameCredential(account, source);

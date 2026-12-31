@@ -10,6 +10,7 @@ import {
 import {
     checkProfileAccess,
     createProfileScopes,
+    captureProfileReload,
     profileAllowance,
     reserveProfileAllowance,
 } from '../../../../src/copilot/model-gateway/account-access/profile-access.js';
@@ -21,6 +22,7 @@ import { routeIsFree, freeSelectionOnly } from '../../../../src/copilot/model-ga
 import {
     accountAdmission,
     createAccountSelector,
+    createAccountBackoff,
     accountCooldown,
     probeTokenLimit,
 } from '../../../../src/copilot/model-gateway/probes/admission.js';
@@ -482,4 +484,32 @@ it('reavalia vencimento entre a captura e a seleção e respeita arquivamento ex
     expect(rankTerminalProfiles(profiles, () => null, now - 1, lookup)[0]?.automatic).toBe(true);
     expect(rankTerminalProfiles(profiles, () => null, now, lookup)[0]?.automatic).toBe(false);
     expect(normalizeModelLifecycle({ lifecycle: 'retired', expiresAt, nowMs: now - 1 })['status']).toBe('retired');
+});
+
+it('a rotação libera apenas a autenticação antiga e preserva a cota compartilhada', () => {
+    const env = {
+        COPILOT_BYOK_PROFILES_JSON: JSON.stringify({
+            a: { preset: 'openrouter', model: 'openrouter/free', apiKeyEnv: 'OPENROUTER_API_KEY' },
+        }),
+        OPENROUTER_API_KEY: 'first',
+    };
+    const observe = captureProfileReload(env);
+    env.OPENROUTER_API_KEY = 'new';
+    expect(observe(1500)).toEqual(['a']);
+    const row = {
+        providerId: 'openrouter',
+        providerModel: 'm',
+        accountProfile: 'a',
+        lastStatus: 'failed',
+        lastFailureAt: 1000,
+        lastFailureStatusCode: 401,
+    };
+    const scopes = createProfileScopes(env);
+    expect(createAccountBackoff([row], 2000, scopes)('openrouter', 'a', 'm')).toBeNull();
+    expect(createAccountBackoff([{ ...row, lastFailureAt: 1600 }], 2000, scopes)('openrouter', 'a', 'm')?.reason).toBe(
+        'account_auth_cooldown',
+    );
+    expect(
+        createAccountBackoff([{ ...row, lastFailureStatusCode: 429 }], 2000, scopes)('openrouter', 'a', 'm')?.reason,
+    ).toBe('account_quota_cooldown');
 });

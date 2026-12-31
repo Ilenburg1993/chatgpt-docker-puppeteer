@@ -1,4 +1,18 @@
 // @ts-check
+import { profileTag } from '../../../../src/copilot/model-gateway/account-access/profile-access.js';
+import {
+    armReserve,
+    reserveStatus,
+    cancelReserve,
+    consumeReserve,
+} from '../../../../src/copilot/terminal/byok/reserve.js';
+vi.mock('#copilot/model-gateway', () => ({
+    SqliteModelGatewayCatalogStore: class {
+        readDefaultModelProjection() {
+            return null;
+        }
+    },
+}));
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
     shouldRecover,
@@ -13,6 +27,7 @@ vi.mock('../../../../src/copilot/terminal/byok/live/index.js', () => ({ requestT
 const expected = { sessionId: 's', profile: 'a', model: 'm', baseUrl: 'https://example.invalid', kind: 'credits' };
 const active = { currentSessionId: 's', persistedSessionId: 's', persistedByokBinding: { ...expected, enabled: true } };
 afterEach(() => {
+    cancelReserve();
     vi.unstubAllEnvs();
     vi.resetAllMocks();
 });
@@ -85,4 +100,69 @@ describe('recuperação de rota', () => {
                 .selectedRouteKey,
         ).toBe('independent');
     });
+});
+
+function prepare(group = 'separate', now = Date.now()) {
+    const model = 'openrouter/free';
+    const baseUrl = 'https://openrouter.ai/api/v1';
+    const p = { preset: 'openrouter', model, baseUrl };
+    vi.stubEnv(
+        'COPILOT_BYOK_PROFILES_JSON',
+        JSON.stringify({
+            a: { ...p, metadata: { quotaGroup: 'org' }, apiKey: 'a' },
+            b: { ...p, metadata: { quotaGroup: group }, apiKeyEnv: 'OPENROUTER_API_KEY' },
+        }),
+    );
+    vi.stubEnv('OPENROUTER_API_KEY', 'b');
+    const tag = profileTag('b');
+    if (!tag) throw new Error('missing test binding');
+    expect(
+        armReserve({ sessionId: 's', profile: 'b', model, provider: 'openrouter', baseUrl, wireApi: null, tag }, now),
+    ).toBe(true);
+}
+it('a reserva tem validade, respeita a sessão e é consumida uma única vez', async () => {
+    prepare('separate', 1000);
+    expect(reserveStatus(901000)).toBeNull();
+    prepare();
+    expect(await consumeReserve({ ...expected, sessionId: 'other' })).toBeNull();
+    expect(await consumeReserve(expected)).toMatchObject({ providerProfile: 'b', providerModel: 'openrouter/free' });
+    expect(await consumeReserve(expected)).toBeNull();
+});
+it('recusa cota compartilhada e invalida a reserva quando muda a chave', async () => {
+    prepare('org');
+    expect(await consumeReserve(expected)).toBeNull();
+    prepare();
+    vi.stubEnv('OPENROUTER_API_KEY', 'changed');
+    expect(reserveStatus()).toBeNull();
+    prepare();
+    fallbackCommand(['copilot'], vi.fn());
+    expect(reserveStatus()).toBeNull();
+});
+it('ativa somente a reserva escolhida e preserva a decisão após falha de confirmação', async () => {
+    for (const key of BYOK_RUNTIME_SELECTOR_ENV_KEYS) vi.stubEnv(key, process.env[key]);
+    vi.stubEnv('COPILOT_BYOK_PROFILE', 'a');
+    vi.stubEnv('COPILOT_BYOK_ENABLED', 'true');
+    vi.stubEnv('COPILOT_BYOK_FAILURE_FALLBACK', 'copilot');
+    inventory.mockResolvedValue(active);
+    prepare();
+    change.mockRejectedValueOnce(new Error('not committed'));
+    await returnToCopilot(vi.fn(), expected);
+    expect(change).toHaveBeenCalledTimes(1);
+    expect(process.env['COPILOT_BYOK_PROFILE']).toBe('a');
+    prepare();
+    change.mockResolvedValueOnce({ detail: 'ok' });
+    await returnToCopilot(vi.fn(), expected);
+    expect(change).toHaveBeenLastCalledWith(expect.objectContaining({ providerProfile: 'b' }), expect.anything());
+    expect(process.env['COPILOT_BYOK_PROFILE']).toBe('b');
+});
+
+it('não troca para credencial substituída enquanto o inventário está em trânsito', async () => {
+    vi.stubEnv('COPILOT_BYOK_FAILURE_FALLBACK', 'copilot');
+    prepare();
+    inventory.mockImplementationOnce(async () => {
+        vi.stubEnv('OPENROUTER_API_KEY', 'different');
+        return active;
+    });
+    await returnToCopilot(vi.fn(), expected);
+    expect(change).not.toHaveBeenCalled();
 });
