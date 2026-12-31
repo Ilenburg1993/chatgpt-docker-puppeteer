@@ -72,6 +72,7 @@ export async function consumeReserve(failed) {
             Date.now(),
             (providerId, m) => store.readDefaultModelProjection(providerId, m),
             records,
+            store.readAccountOverlays?.() ?? [],
         );
         if (!row?.automatic || !row.free || row.covered) return null;
         return {

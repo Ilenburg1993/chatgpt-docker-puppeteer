@@ -7700,6 +7700,7 @@ export async function cmdByok({ println, eventBus = null }, arg) {
                     Date.now(),
                     (provider, id) => store.readDefaultModelProjection?.(provider, id) ?? null,
                     listByokProviderModelHealth(),
+                    store.readAccountOverlays?.() ?? [],
                 ),
             {
                 println,

@@ -9728,7 +9728,10 @@ describe('model-gateway foundation', () => {
             35,
         );
         const account = requireFixtureIndex(snapshot.accountOverlays, 0, 'account');
-        assert.deepEqual(account['providerMetadata']['freeModelDailyRequests'], { limit: 50, used: 49, remaining: 1 });
+        assert.deepEqual(
+            requireFixtureRecord(account['providerMetadata'], 'account metadata')['freeModelDailyRequests'],
+            { limit: 50, used: 49, remaining: 1 },
+        );
         assert.equal(JSON.stringify(snapshot).includes('repo-agent-key'), false);
         assert.deepEqual(
             requireFixtureIndex(snapshot.accountOverlays, 0, 'snapshot.accountOverlays[0]')['rateLimits'],
@@ -10903,10 +10906,12 @@ describe('model-gateway foundation', () => {
         /** @type {string[]} */
         const requestUrls = [];
         const fakeFetch = /** @type {CatalogFetch} */ (
-            async (url) => {
+            async (url, init) => {
                 requestUrls.push(String(url));
                 const parsedUrl = new URL(String(url));
-                assert.equal(parsedUrl.searchParams.get('key'), secret);
+                assert.equal(parsedUrl.searchParams.has('key'), false);
+                assert.equal(new Headers(init?.headers).get('x-goog-api-key'), secret);
+                assert.equal(init?.redirect, 'error');
                 if (parsedUrl.pathname.endsWith('/models') && !parsedUrl.searchParams.get('pageToken')) {
                     return {
                         ok: true,
@@ -11019,7 +11024,7 @@ describe('model-gateway foundation', () => {
                 requireFixtureIndex(snapshot.accountOverlays, 0, 'snapshot.accountOverlays[0]')['providerMetadata'],
                 'providerMetadata must be a record',
             )['authPlacement'],
-            'query_key',
+            'x-goog-api-key',
         );
         assert.equal(byModel.get('gemini:gemini-2.5-flash:displayName'), 'Gemini 2.5 Flash Latest');
         assert.equal(byModel.get('gemini:gemini-2.5-flash:limits.contextWindowTokens'), 1048576);

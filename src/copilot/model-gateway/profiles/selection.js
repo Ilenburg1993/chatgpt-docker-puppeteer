@@ -1,4 +1,5 @@
 // @ts-check
+import { createCatalogLimits } from '../account-access/catalog-limits.js';
 import { evaluateModelGatewayModelLifecycle } from '../contracts/model-lifecycle.js';
 import { canonicalGatewayProviderId } from '../providers/endpoints/index.js';
 import { createAllowanceLookup, createProfileScopes } from '../account-access/profile-access.js';
@@ -23,10 +24,18 @@ function retryDeadline(timestamp, evidence) {
     return timestamp + (typeof wait === 'number' && Number.isFinite(wait) && wait >= 0 ? wait * 1000 : 900000);
 }
 
-/** @param {Profile[]} profiles @param {(p:Profile)=>Health|null} health @param {number} [now] @param {(provider:string,model:string)=>Record<string,unknown>|null} [lookup] @param {Record<string,unknown>[]} [records] */
-export function rankTerminalProfiles(profiles, health, now = Date.now(), lookup = () => null, records = []) {
+/** @param {Profile[]} profiles @param {(p:Profile)=>Health|null} health @param {number} [now] @param {(provider:string,model:string)=>Record<string,unknown>|null} [lookup] @param {Record<string,unknown>[]} [records] @param {Record<string,unknown>[]} [overlays] */
+export function rankTerminalProfiles(
+    profiles,
+    health,
+    now = Date.now(),
+    lookup = () => null,
+    records = [],
+    overlays = [],
+) {
     const profileAllowance = createAllowanceLookup(process.env);
     const scopes = createProfileScopes();
+    const catalog = createCatalogLimits(overlays, now, scopes);
     const backoff = createAccountBackoff(records, now, scopes);
     return profiles
         .map((profile) => {
@@ -68,13 +77,18 @@ export function rankTerminalProfiles(profiles, health, now = Date.now(), lookup 
                     ['inactive', 'disabled'].includes(String(lifecycle.status)));
             const noTools = caps && typeof caps === 'object' && 'tools' in caps && caps.tools === false;
             const allowance = profileAllowance(profile.name, model ?? '');
-            const routeBlock = allowance?.blocked
-                ? allowance.detail
-                : invalidRoute
-                  ? 'modelo inativo no catálogo'
-                  : noTools
-                    ? 'modelo sem suporte a ferramentas'
-                    : null;
+            const catalogReason = catalog(provider, profile.name).reason;
+            const routeBlock = catalogReason
+                ? catalogReason === 'account_rate_limited'
+                    ? 'limite ativo no catálogo · /byok gateway catalog refresh'
+                    : 'credencial recusada no catálogo · /byok gateway catalog refresh'
+                : allowance?.blocked
+                  ? allowance.detail
+                  : invalidRoute
+                    ? 'modelo inativo no catálogo'
+                    : noTools
+                      ? 'modelo sem suporte a ferramentas'
+                      : null;
             const covered = cost === false && allowance?.covered === true;
             const automatic = configured && !routeBlock && (free || covered) && !cooling && !blocked && !accountBlocked;
             // A free pool can route around an unavailable individual model. Never trust the label without a live test.

@@ -8,6 +8,7 @@
  * @module copilot/model-gateway/catalog/default-importers
  */
 
+import { createProfileScopes } from '../account-access/profile-access.js';
 import {
     createAnthropicDocsModelsImporter,
     createAnthropicModelsImporter,
@@ -263,6 +264,32 @@ export function createDefaultModelGatewayCatalogImporters(options = {}) {
                 secretRef: zaiSecret.key,
             }),
         );
+    }
+    const scopes = createProfileScopes(env);
+    const secrets = new Map(
+        Object.entries({
+            openai: openAiSecret,
+            cerebras: cerebrasSecret,
+            openrouter: openRouterSecret,
+            kilo: kiloSecret,
+            'cloudflare-workers-ai': cloudflareSecret,
+            mistral: mistralSecret,
+            anthropic: anthropicSecret,
+            gemini: geminiSecret,
+            groq: groqSecret,
+            huggingface: huggingFaceSecret,
+            opencode: openCodeSecret,
+            'nvidia-nim': nvidiaSecret,
+            chutes: chutesSecret,
+            zai: zaiSecret,
+        }),
+    );
+    for (const importer of importers) {
+        const ref = secrets.get(importer.providerId)?.key;
+        if (!ref || !importer.requiresAuth) continue;
+        importer.accountSecretRef = ref;
+        const binding = scopes.catalogBinding(importer.providerId, ref, importer.url ?? '');
+        if (binding) importer.catalogBinding = binding;
     }
     return importers;
 }

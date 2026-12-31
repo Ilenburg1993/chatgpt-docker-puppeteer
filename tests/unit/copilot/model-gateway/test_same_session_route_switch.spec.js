@@ -210,6 +210,7 @@ describe('model gateway same-session route switch', () => {
             const sessionId = 'same-test';
             const previousRoute = { providerId: 'a', providerModel: 'old' };
             const targetRoute = { providerId: 'b', providerModel: 'new' };
+            /** @type {unknown[]} */
             const applied = [];
             const result = await executeModelGatewayRuntimeRouteSwitch({
                 sessionId,

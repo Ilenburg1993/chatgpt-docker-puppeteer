@@ -312,6 +312,32 @@ Abra `terminal:llm-b` e consulte `/byok accounts`. O terminal avisa sobre data i
 
 **Catálogo.** O importador de falhas usa accountScope default e secretRef. O planejador de sondas aplica o limite por provedor. Uma referência à variável pode ter mudado de titular desde a coleta. Mantivemos o bloqueio conservador até existir atribuição confiável do evento à conta de origem. A separação de cotas de runtime não resolve esse limite do catálogo.
 
+### Rodada de 31 de dezembro de 2026 — limites de catálogo por conta
+
+#### Diagnóstico e implementação
+
+| ID | Defeito | Correção e limite |
+| --- | --- | --- |
+| BUG-083 | A primeira variável aceita pelo importador podia ser registrada no lugar da variável realmente escolhida após uma falha. | A composição padrão informa a referência efetiva. Um importador sem informação suficiente não presume qual das várias variáveis usou. |
+| BUG-084 | O planejador filtrava os limites por provedor depois de escolher a conta. Um projeto esgotado podia eliminar outra conta antes da sonda. | A seleção verifica as restrições antes de escolher. O planejador, a avaliação, o terminal e a reserva consultam a mesma regra. Um perfil fixado permanece fixado. |
+| BUG-085 | Um 429 sem prazo podia sobreviver à validade da coleta. A primeira janela encontrada podia ser mais curta que outra ainda ativa. | Aplicar a validade do registro, respeitar um prazo explícito mais longo, considerar as janelas simultâneas e não prometer horário quando uma janela não informa o fim. |
+| BUG-086 | Um resumo antigo de falha de agente podia reintroduzir espera depois de uma sonda impedida localmente. | O registro detalhado da sonda tem precedência no planejamento. Uma tentativa explicitamente local não cria espera de rede. |
+| BUG-087 | A coleta de modelos Gemini incluía a chave na URL e podia reproduzir mensagens externas no diagnóstico. Havia risco de publicar paginação incompleta ou continuar consultando detalhes após 429. | A consulta usa o cabeçalho `x-goog-api-key`, recusa redirecionamentos, resume falhas HTTP, interrompe a coleta em limite ou recusa de chave e rejeita páginas repetidas ou incompletas. |
+
+O vínculo persistido identifica a configuração do perfil, destino, grupo e referência de ambiente. O cálculo não recebe o valor da chave. A comparação dos valores efetivos ocorre em memória, inclusive se o importador e o perfil usarem nomes diferentes. Mudança ou ambiguidade de configuração exige nova coleta para recuperar a atribuição. O operador ainda precisa informar uma troca feita com o terminal fechado. A leitura local do terminal consulta somente a tabela de limites de conta e as projeções solicitadas.
+
+Uma recusa de autenticação atribuída pode ser separada de outra chave no mesmo grupo. Para limites de projeto do Gemini, exigimos violações estruturadas de cota com identificadores por projeto e grupos declarados independentes. Um 429 genérico, misto, sem vínculo verificável ou sem grupos permanece conservador. A regra não infere independência de cobrança ou conta a partir da quantidade de chaves. Uma decisão de elegibilidade já calculada só é reavaliada por esta regra quando todas as referências apontam para evidências superadas ou inaplicáveis e as únicas exclusões são autenticação ou taxa.
+
+#### Operação e verificação
+
+1. Use um perfil por credencial e uma variável própria, por exemplo `COPILOT_BYOK_ACCOUNT_B__GEMINI_API_KEY` para o segundo perfil. Em `metadata.quotaGroup`, repita o mesmo identificador para todas as chaves do mesmo projeto. Use nomes distintos apenas quando houver cotas independentes.
+2. Na task `terminal:llm-b`, consulte `/byok accounts gemini` e `/byok plan <perfil>`. Use `/byok access <perfil>` para consultar a credencial sem inferência. A coleta padrão continua usando uma credencial por provedor. Após alterações, `/byok gateway catalog refresh` atualiza a evidência de catálogo e pode consumir cota de consultas.
+3. A ausência de bloqueio de conta não comprova preço zero. Use `/byok test <perfil>` somente quando a rota for elegível. O teste de agente pode consumir cota. Use `/byok connect <perfil>` para testar e mudar de rota.
+
+A composição local identificou vínculo para 10 dos 11 importadores autenticados. OpenCode não tinha perfil correspondente. O teste da task com SQLite isolado e respostas simuladas confirmou o bloqueio de alpha e a ausência desse bloqueio em beta. Beta continuou fora da seleção gratuita por preço desconhecido. As duas consultas reais do importador Gemini retornaram 400 e 403. As URLs e os resultados serializados dessas consultas não continham as chaves. Nenhuma inferência Gemini foi validada. Na mesma task isolada, `/byok test kilo` aprovou o agente real em `kilo-auto/free` e preservou a sessão.
+
+Passaram 554 testes em 31 arquivos, ESLint dos arquivos alterados e TypeScript estrito de src/copilot. Corrigidos quatro diagnósticos nos testes do gateway. A verificação global dos testes unitários continua com 305 diagnósticos fora de model-gateway e terminal. Não foram alterados contratos de tipagem de outros subsistemas.
+
 ### Resultado da revisão dos 36 achados
 
 As seções numeradas preservam o diagnóstico de origem para comparação. A tabela abaixo é o estado corrente. “Corrigido” delimita o comportamento descrito, sem inferir aprovação de todas as propostas associadas.
@@ -392,7 +418,8 @@ As seções numeradas preservam o diagnóstico de origem para comparação. A ta
 - [x] R6.2b.4 Validar rotação no reload mantendo o nome do perfil e o limite da conta. Testar reserva com Kilo real após falha controlada e confirmar resposta ao próximo envio.
 - [x] R6.2b.5 Registrar a rotação explícita entre processos, testar vínculos indiretos de cota e revisar a abrangência dos limites do catálogo.
 - [ ] R6.2b.6 Validar a troca com duas contas reais independentes e operacionais do mesmo provedor.
-- [ ] R6.2b.7 Atribuir limites do catálogo na coleta e validar a associação na seleção. Conservar limites globais e eventos ambíguos.
+- [x] R6.2b.7 Atribuir limites na coleta e validar a associação na seleção. Conservar limites globais e eventos ambíguos. A separação de 429 está habilitada para violações explícitas por projeto no Gemini.
+- [ ] R6.2b.8 Avaliar coleta individual por perfil sob demanda, com identificadores independentes no armazenamento e deduplicação por credencial. Exigir evidência própria de cada provedor antes de separar novos tipos de limite.
 - [ ] R6.2c Integrar um provedor que comprove cobertura de uma sonda inteira para modelo de tarifa positiva e bloqueio de excedente. Ainda não há emissor real dessas autorizações.
 - [ ] R6.2d Antes de permitir promoção de rota coberta, exigir proteção contínua no envio, no reinício e entre processos. Medir separadamente a demora de abertura observada na última execução.
 - [ ] R6.3 Medir o tamanho real do envelope por modalidade e separar pesquisa opcional do custo básico apenas quando o adaptador garantir que não a utilizará.

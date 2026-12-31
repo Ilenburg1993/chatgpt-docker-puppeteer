@@ -1,8 +1,9 @@
 // @ts-check
-import { createHmac, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { readBoundedResponseJson } from '#copilot/infra/public/platform/http-response';
 import { canonicalGatewayProviderId } from '../providers/endpoints/index.js';
 import { accountAllowances, parseFreeRequests } from './allowance.js';
+import { resolveModelGatewayProviderSecretRefs } from '../secrets/requirements.js';
 import { createModelGatewayEnvProfileStore } from '../profiles/env-profile-store.js';
 
 // Only fixed, provider-owned endpoints that require authentication. A public /models is not a credential check.
@@ -267,6 +268,9 @@ export function createProfileScopes(env = process.env) {
                 provider: canonicalGatewayProviderId(profile.providerId),
                 base,
                 secret,
+                singleAuth:
+                    !resolved['COPILOT_BYOK_HEADERS_JSON'] &&
+                    !(resolved['COPILOT_BYOK_API_KEY'] && resolved['COPILOT_BYOK_BEARER_TOKEN']),
                 group: typeof group === 'string' ? group.trim() : '',
             };
         } catch {
@@ -311,8 +315,60 @@ export function createProfileScopes(env = process.env) {
         }
         return members.has(b);
     }
+    // Identify a configured quota group, never a key. A bare variable name cannot prove ownership.
+    /** @type {Map<string,{name:string,id:string}|null>} */
+    const bindings = new Map();
+    /** @param {string} provider @param {string} ref @param {string} origin */
+    function catalogOwner(provider, ref, origin) {
+        const key = JSON.stringify([provider, ref, origin]);
+        if (bindings.has(key)) return bindings.get(key);
+        if (!resolveModelGatewayProviderSecretRefs(provider).allowedRefs.includes(ref) || !env[ref]) return null;
+        // Alias variables may resolve to one credential. Compare only in memory at both ends.
+        const matches = names.filter((name) => {
+            if (invalid.has(name)) return false;
+            const binding = get(name);
+            return (
+                binding?.singleAuth &&
+                binding.provider === provider &&
+                binding.secret === env[ref] &&
+                URL.canParse(binding.base) &&
+                new URL(binding.base).origin === origin
+            );
+        });
+        const name = matches.sort()[0];
+        const group = name && get(name)?.group;
+        const result =
+            name && matches.every((n) => get(n)?.group === group && get(n)?.base === get(name)?.base)
+                ? {
+                      name,
+                      id: createHash('sha256')
+                          .update(JSON.stringify([key, name, group, get(name)?.base]))
+                          .digest('hex'),
+                  }
+                : null;
+        bindings.set(key, result);
+        return result;
+    }
     return {
         names,
+        /** @param {string} provider @param {string} ref @param {string} url */
+        catalogBinding(provider, ref, url) {
+            if (!URL.canParse(url)) return null;
+            const origin = new URL(url).origin;
+            return catalogOwner(canonicalGatewayProviderId(provider), ref, origin)?.id ?? null;
+        },
+        /** @param {string} name @param {string} provider @param {string} ref @param {string} id @param {number} at @param {boolean} quota */
+        independentCatalogAccount(name, provider, ref, id, at, quota) {
+            if (invalid.has(name)) return false;
+            const target = get(name);
+            if (!target?.singleAuth || target.provider !== provider || !URL.canParse(target.base)) return false;
+            const owner = catalogOwner(provider, ref, new URL(target.base).origin);
+            if (!owner || owner.id !== id || get(owner.name)?.base !== target.base) return false;
+            const rotated = at < Math.max(declared.get(owner.name) ?? 0, rotations.get(env)?.get(owner.name) ?? 0);
+            if (rotated) return !quota && name === owner.name;
+            if (!quota) return !same(owner.name, name, false);
+            return Boolean(target.group && get(owner.name)?.group) && !sameQuota(owner.name, name);
+        },
         /** @param {string} name */
         invalidRotation: (name) => invalid.has(name),
         /** @param {string} name */

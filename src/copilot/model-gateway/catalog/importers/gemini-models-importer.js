@@ -117,11 +117,32 @@ async function geminiHttpError(response, operation) {
     })();
     const error = isRecord(record['error']) ? record['error'] : {};
     const details = Array.isArray(error['details']) ? error['details'].filter(isRecord) : [];
-    const reason = details.map((detail) => stringValue(detail['reason'])).find((item) => item !== null);
-    const status = stringValue(error['status']);
-    const message = stringValue(error['message']) ?? text.slice(0, 300).trim();
-    return new Error(
-        `Gemini ${operation} failed with HTTP ${response.status}${message ? `: ${message}` : ''}${status ? ` [${status}${reason ? `/${reason}` : ''}]` : ''}`,
+    // Keep only known signals. Provider messages may echo credentials or project identifiers.
+    const reasons = details.map((d) => d['reason']);
+    const invalid =
+        reasons.includes('API_KEY_INVALID') ||
+        reasons.includes('API_KEY_SERVICE_BLOCKED') ||
+        looksLikeKeyDisabled(stringValue(error['message']) ?? '') ||
+        response.status === 401;
+    const limited =
+        response.status === 429 ||
+        error['status'] === 'RESOURCE_EXHAUSTED' ||
+        looksLikeRateLimited(stringValue(error['message']) ?? '');
+    const violations = details
+        .filter((d) => d['@type'] === 'type.googleapis.com/google.rpc.QuotaFailure')
+        .flatMap((d) => (Array.isArray(d['violations']) ? d['violations'] : []));
+    const project =
+        limited &&
+        violations.length > 0 &&
+        violations.every((v) => isRecord(v) && /PerProject/u.test(stringValue(v['quotaId']) ?? ''));
+    const retry = details.find((d) => d['@type'] === 'type.googleapis.com/google.rpc.RetryInfo')?.['retryDelay'];
+    const seconds =
+        typeof retry === 'string' && /^\d+(?:\.\d+)?s$/u.test(retry) ? Math.ceil(Number(retry.slice(0, -1))) : NaN;
+    return Object.assign(
+        new Error(
+            `Gemini ${operation} failed with HTTP ${response.status}${invalid ? ' invalid API key' : ''}${limited ? ' rate limit' : ''}`,
+        ),
+        { project, retryAfterSeconds: Number.isSafeInteger(seconds) ? seconds : null },
     );
 }
 
@@ -153,28 +174,26 @@ function looksLikeRateLimited(message) {
 
 /**
  * @param {string} baseUrl
- * @param {string} apiKey
  * @param {string | null} pageToken
  * @returns {string}
  */
-function listUrl(baseUrl, apiKey, pageToken) {
+function listUrl(baseUrl, pageToken) {
     const url = new URL(baseUrl);
     url.searchParams.set('pageSize', '1000');
     if (pageToken) url.searchParams.set('pageToken', pageToken);
-    url.searchParams.set('key', apiKey);
+    url.searchParams.delete('key');
     return url.toString();
 }
 
 /**
  * @param {string} baseUrl
- * @param {string} apiKey
  * @param {string} resourceName
  * @returns {string}
  */
-function getUrl(baseUrl, apiKey, resourceName) {
-    const root = baseUrl.replace(/\/models$/u, '');
-    const url = new URL(`${root}/${resourceName}`);
-    url.searchParams.set('key', apiKey);
+function getUrl(baseUrl, resourceName) {
+    const url = new URL(baseUrl);
+    url.pathname = url.pathname.replace(/\/models$/u, '') + '/' + resourceName;
+    url.searchParams.delete('key');
     return url.toString();
 }
 
@@ -257,7 +276,9 @@ function modelEvidenceValues(row) {
  * @returns {import('../importer-runner.js').CatalogImporter}
  */
 export function createGeminiModelsImporter(options = {}) {
-    const url = options.url ?? GEMINI_MODELS_CATALOG_URL;
+    const endpoint = new URL(options.url ?? GEMINI_MODELS_CATALOG_URL);
+    endpoint.searchParams.delete('key');
+    const url = endpoint.toString();
     const apiVersion = options.apiVersion ?? GEMINI_MODELS_API_VERSION;
     const includeModelDetails = options.includeModelDetails ?? true;
     const fetchImpl = options.fetchImpl ?? globalThis.fetch;
@@ -273,20 +294,27 @@ export function createGeminiModelsImporter(options = {}) {
         async fetchRaw() {
             if (typeof fetchImpl !== 'function') throw new Error('fetch is unavailable for Gemini catalog import');
             if (!options.apiKey) throw new Error('GEMINI_API_KEY is required for Gemini catalog import');
+            /** @type {Set<string>} */
+            const pages = new Set();
             /** @type {Record<string, unknown>[]} */
             const models = [];
             /** @type {string | null} */
             let pageToken = null;
             for (let page = 0; page < 20; page += 1) {
-                const response = await fetchImpl(listUrl(url, options.apiKey, pageToken), {
-                    headers: { accept: 'application/json' },
+                const response = await fetchImpl(listUrl(url, pageToken), {
+                    headers: { accept: 'application/json', 'x-goog-api-key': options.apiKey },
+                    redirect: 'error',
                 });
                 if (!response.ok) throw await geminiHttpError(response, 'models.list');
                 const payload = await readCatalogResponseJson(response, { label: 'Gemini models page' });
-                const pageRecord = isRecord(payload) ? payload : {};
+                if (!isRecord(payload) || !Array.isArray(payload['models']) || !payload['models'].every(isRecord))
+                    throw new Error('Invalid Gemini models.list response');
+                const pageRecord = payload;
                 models.push(...parseGeminiRows(pageRecord));
                 pageToken = stringValue(pageRecord['nextPageToken']);
                 if (!pageToken) break;
+                if (pages.has(pageToken) || page === 19) throw new Error('Gemini models.list incomplete pagination');
+                pages.add(pageToken);
             }
             if (!includeModelDetails) return { models };
             /** @type {{ name: string; status: number; message?: string }[]} */
@@ -299,11 +327,18 @@ export function createGeminiModelsImporter(options = {}) {
                     detailedModels.push(model);
                     continue;
                 }
-                const response = await fetchImpl(getUrl(url, options.apiKey, resourceName), {
-                    headers: { accept: 'application/json' },
+                const response = await fetchImpl(getUrl(url, resourceName), {
+                    headers: { accept: 'application/json', 'x-goog-api-key': options.apiKey },
+                    redirect: 'error',
                 });
                 if (!response.ok) {
-                    const error = await geminiHttpError(response, `models.get ${resourceName}`);
+                    const error = await geminiHttpError(response, 'models.get');
+                    if (
+                        [401, 429].includes(response.status) ||
+                        looksLikeKeyDisabled(error.message) ||
+                        looksLikeRateLimited(error.message)
+                    )
+                        throw error;
                     detailErrors.push({ name: resourceName, status: response.status, message: error.message });
                     detailedModels.push(model);
                     continue;
@@ -374,7 +409,7 @@ export function createGeminiModelsImporter(options = {}) {
                     endpoint: '/v1beta/models',
                     semantics: 'account_visible_models',
                     apiVersion,
-                    authPlacement: 'query_key',
+                    authPlacement: 'x-goog-api-key',
                 },
             });
             return [
@@ -396,12 +431,13 @@ export function createGeminiModelsImporter(options = {}) {
             const message = errorMessage(error);
             const disabled = looksLikeKeyDisabled(message);
             const rateLimited = looksLikeRateLimited(message);
+            const retry = isRecord(error) ? error['retryAfterSeconds'] : null;
             const controls = normalizeAccountOverlayControls({
                 providerMetadata: {
                     endpoint: '/v1beta/models',
                     semantics: 'account_visible_models_failed',
                     apiVersion,
-                    authPlacement: 'query_key',
+                    authPlacement: 'x-goog-api-key',
                     catalogImportStatus: 'failed',
                     failureMessage: message,
                     apiKeyDisabled: disabled,
@@ -416,7 +452,13 @@ export function createGeminiModelsImporter(options = {}) {
                     sourceId,
                     sourceKind: 'authenticated_api',
                     confidence: MODEL_GATEWAY_CATALOG_CONFIDENCE.AUTHENTICATED_CATALOG,
-                    rateLimits: rateLimited ? { limited: true } : controls.rateLimits,
+                    rateLimits: rateLimited
+                        ? {
+                              limited: true,
+                              ...(typeof retry === 'number' ? { retryAfterSeconds: retry } : {}),
+                              ...(isRecord(error) && error['project'] === true ? { scope: 'project' } : {}),
+                          }
+                        : controls.rateLimits,
                     providerMetadata: controls.providerMetadata,
                 }),
             ];

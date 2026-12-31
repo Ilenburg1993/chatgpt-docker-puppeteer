@@ -50,7 +50,7 @@ function createProbeStore() {
             return {
                 runId,
                 probeResults: results.length,
-                redactedCount: 0,
+                skippedResults: input.skippedCount ?? 0,
                 successCount,
                 failureCount,
             };

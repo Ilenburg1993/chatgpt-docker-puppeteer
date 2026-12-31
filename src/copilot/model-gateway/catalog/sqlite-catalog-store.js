@@ -817,6 +817,11 @@ export class SqliteModelGatewayCatalogStore {
             : null;
     }
 
+    /** Read account evidence only, without materializing projections or raw payloads. */
+    readAccountOverlays() {
+        return readPayloadRows(this.#db, 'copilot_model_gateway_account_overlays', 'account_overlay_id');
+    }
+
     /**
      * @returns {Promise<ReturnType<typeof normalizeStoredCatalogSnapshot>>}
      */
@@ -840,7 +845,7 @@ export class SqliteModelGatewayCatalogStore {
             providerEvidences: readPayloadRows(this.#db, 'copilot_model_gateway_provider_evidence', 'evidence_id'),
             evidences: readPayloadRows(this.#db, 'copilot_model_gateway_model_evidence', 'evidence_id'),
             routeOptions: readPayloadRows(this.#db, 'copilot_model_gateway_route_options', 'route_key'),
-            accountOverlays: readPayloadRows(this.#db, 'copilot_model_gateway_account_overlays', 'account_overlay_id'),
+            accountOverlays: this.readAccountOverlays(),
             providerProjections: readPayloadRows(
                 this.#db,
                 'copilot_model_gateway_provider_projections',
@@ -885,11 +890,7 @@ export class SqliteModelGatewayCatalogStore {
                 generatedAt: new Date(meta.generated_at_ms).toISOString(),
                 sources: readPayloadRows(this.#db, 'copilot_model_gateway_catalog_sources', 'source_id'),
                 routeOptions: readPayloadRows(this.#db, 'copilot_model_gateway_route_options', 'route_key'),
-                accountOverlays: readPayloadRows(
-                    this.#db,
-                    'copilot_model_gateway_account_overlays',
-                    'account_overlay_id',
-                ),
+                accountOverlays: this.readAccountOverlays(),
                 providerProjections: readPayloadRows(
                     this.#db,
                     'copilot_model_gateway_provider_projections',

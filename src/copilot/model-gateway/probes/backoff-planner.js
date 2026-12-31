@@ -9,7 +9,7 @@
  */
 
 import { canonicalGatewayProviderId } from '../providers/endpoints/index.js';
-import { normalizeModelGatewayAccountLimitState } from '../account-access/limits.js';
+import { createCatalogLimits } from '../account-access/catalog-limits.js';
 
 const DEFAULT_RUNTIME_PROBE_FAILURE_COOLDOWN_SECONDS = 15 * 60;
 
@@ -71,15 +71,6 @@ export function recommendationIdentity(row) {
 }
 
 /**
- * @param {Record<string, unknown>} overlay
- * @param {string} providerId
- * @returns {boolean}
- */
-function overlayMatchesProvider(overlay, providerId) {
-    return canonicalGatewayProviderId(overlay['providerId']) === canonicalGatewayProviderId(providerId);
-}
-
-/**
  * @param {Record<string, unknown>} health
  * @param {{ providerId: string; providerModel: string; routeProfile: string }} identity
  * @returns {boolean}
@@ -136,6 +127,7 @@ function runtimeProbeFailureState(health, kind, nowMs, cooldownSeconds) {
     const failed =
         (probe?.['ok'] === false && probe['providerAttempted'] !== false) ||
         (kind === 'agent' &&
+            !probe &&
             optionalString(health['agentProbeStatus']) === 'failed' &&
             (dateMs(health['lastAgentProbeFailureAt']) ?? 0) >= (dateMs(health['lastAgentProbeSuccessAt']) ?? 0));
     if (!failed) return { active: false, probeKind: kind, retryAfterSeconds: null, resetAt: null };
@@ -165,7 +157,7 @@ function runtimeProbeFailureState(health, kind, nowMs, cooldownSeconds) {
  * @param {Record<string, unknown>[]} [input.healthRecords]
  * @param {string | number | Date} [input.now]
  * @param {(key:string)=>string|null} [input.accountFor]
- * @param {{changedAt?:(name:string)=>number,sameQuota:(a:string,b:string)=>boolean,sameCredential:(a:string,b:string)=>boolean}} [input.scopes]
+ * @param {{independentCatalogAccount?:(name:string,provider:string,ref:string,id:string,at:number,quota:boolean)=>boolean,changedAt?:(name:string)=>number,sameQuota:(a:string,b:string)=>boolean,sameCredential:(a:string,b:string)=>boolean}} [input.scopes]
  * @param {number} [input.probeFailureCooldownSeconds]
  * @returns {{
  *     ready: {
@@ -194,6 +186,7 @@ export function planModelGatewayProbeBackoff(input = {}) {
     const probeFailureCooldownSeconds =
         finiteNumber(input.probeFailureCooldownSeconds) ?? DEFAULT_RUNTIME_PROBE_FAILURE_COOLDOWN_SECONDS;
     const overlays = Array.isArray(input.accountOverlays) ? input.accountOverlays.filter(isRecord) : [];
+    const catalog = createCatalogLimits(overlays, nowMs, input.scopes);
     const healthRecords = Array.isArray(input.healthRecords) ? input.healthRecords.filter(isRecord) : [];
     const ready = [];
     const deferred = [];
@@ -203,20 +196,17 @@ export function planModelGatewayProbeBackoff(input = {}) {
         const probeKinds = Array.isArray(recommendation['probeKinds'])
             ? recommendation['probeKinds'].map(optionalString).filter((kind) => kind !== null)
             : [];
-        const providerOverlays = overlays.filter((overlay) => overlayMatchesProvider(overlay, identity.providerId));
-        const overlayLimit = providerOverlays
-            .map((overlay) => normalizeModelGatewayAccountLimitState(overlay, { now: nowMs }))
-            .find((limits) => limits.rateLimited);
-        if (overlayLimit) {
+        const account = input.accountFor?.(identity.key);
+        const limit = catalog(identity.providerId, account ?? null);
+        if (limit.reason) {
             deferred.push({
                 ...identity,
-                reason: 'account_rate_limited',
-                retryAfterSeconds: overlayLimit.retryAfterSeconds,
-                resetAt: overlayLimit.resetAt,
+                reason: limit.reason,
+                retryAfterSeconds: limit.rate?.retryAfterSeconds ?? null,
+                resetAt: limit.rate?.resetAt ?? null,
             });
             continue;
         }
-        const account = input.accountFor?.(identity.key);
         /** Unattributed and model-wide failures remain conservative.
          * @param {unknown} row */
         const applies = (row) => {
@@ -256,7 +246,12 @@ export function planModelGatewayProbeBackoff(input = {}) {
             .filter((health) => healthMatchesRecommendation(health, identity))
             .flatMap((health) =>
                 probeKinds
-                    .filter((kind) => applies(isRecord(health['probes']) ? health['probes'][kind] : null))
+                    .filter((kind) =>
+                        applies(
+                            (isRecord(health['probes']) ? health['probes'][kind] : null) ??
+                                (kind === 'agent' ? health : null),
+                        ),
+                    )
                     .map((kind) => runtimeProbeFailureState(health, kind, nowMs, probeFailureCooldownSeconds)),
             )
             .find((state) => state.active);

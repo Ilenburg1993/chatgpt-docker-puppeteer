@@ -27,6 +27,7 @@ export function terminalByokGuide(example) {
         '/byok fallback [status|off|copilot]   Recuperação após falha BYOK. A automação avançada tem prioridade. Não repete mensagens.',
         '/byok copilot   Voltar ao Copilot na mesma sessão. Use /model auto ou /model <id> no Copilot.',
         'Várias chaves? Crie um perfil por chave com apiKeyEnv ou bearerTokenEnv próprio. Para cota comum, repita metadata.quotaGroup.',
+        'No Gemini, use o mesmo quotaGroup por projeto. Só declare grupos distintos para cotas independentes. Um 429 sem escopo continua global.',
         'Ao trocar uma chave com o terminal fechado, registre metadata.credentialChangedAt em UTC (ISO 8601 com Z).',
         '/byok accounts [provedor]   Ver perfis por provedor, chaves repetidas e grupos de cota sem chamar a API.',
         '/byok list   Ver perfis, modelos, custo indicado e saúde.',

@@ -188,8 +188,17 @@ export function createAccountBackoff(records, now, scopes, authMs = MODEL_GATEWA
  * @param {(name:string,model:string)=>{blocked:boolean}|null} allowance
  * @param {string|undefined} [active]
  * @param {ReturnType<typeof createProfileScopes>} [scopes]
+ * @param {ReturnType<typeof import('../account-access/catalog-limits.js').createCatalogLimits>} [catalog]
  */
-export function createAccountSelector(profiles, records, now, allowance, active, scopes = createProfileScopes()) {
+export function createAccountSelector(
+    profiles,
+    records,
+    now,
+    allowance,
+    active,
+    scopes = createProfileScopes(),
+    catalog,
+) {
     const backoff = createAccountBackoff(records, now, scopes);
     /** @type {Map<string,(ReturnType<typeof accountAdmission> & {endpoint:string|null})[]>} */
     const cache = new Map();
@@ -213,7 +222,12 @@ export function createAccountSelector(profiles, records, now, allowance, active,
         if (choices.length > 1 && new Set(choices.map((e) => e.endpoint)).size > 1)
             return accountAdmission(profiles, provider);
         const available = choices.find(
-            (e) => !e.reason && e.profile && !backoff(id, e.profile, model) && !allowance(e.profile, model)?.blocked,
+            (e) =>
+                !e.reason &&
+                e.profile &&
+                !backoff(id, e.profile, model) &&
+                !allowance(e.profile, model)?.blocked &&
+                !catalog?.(id, e.profile).reason,
         );
         const first = available ?? choices.find((e) => !e.reason) ?? choices[0];
         if (!first) return accountAdmission([], provider, pin);
@@ -224,7 +238,11 @@ export function createAccountSelector(profiles, records, now, allowance, active,
             requiredTokens: first.requiredTokens,
             providerAttempted: first.providerAttempted,
         };
-        if (!available) decision.reason ??= backoff(id, first.profile ?? '', model)?.reason ?? 'account_access_blocked';
+        if (!available)
+            decision.reason ??=
+                backoff(id, first.profile ?? '', model)?.reason ??
+                catalog?.(id, first.profile).reason ??
+                'account_access_blocked';
         return decision;
     };
 }

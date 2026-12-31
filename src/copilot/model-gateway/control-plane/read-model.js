@@ -1,4 +1,5 @@
 // @ts-check
+import { createCatalogLimits } from '../account-access/catalog-limits.js';
 import { canonicalGatewayProviderId } from '../providers/endpoints/index.js';
 import { createAllowanceLookup, createProfileScopes } from '../account-access/profile-access.js';
 import { freeSelectionOnly, routeIsFree } from '../routing/cost.js';
@@ -681,13 +682,16 @@ export class ModelGatewayReadControlPlane {
         const freeOnly = freeSelectionOnly(this.#env);
         const allowance = createAllowanceLookup(this.#env);
         const { records } = await readHydratedByokProviderHealthSnapshot({ refresh: true });
+        const scopes = createProfileScopes(this.#env);
+        const catalog = createCatalogLimits(snapshot.accountOverlays ?? [], startedAtMs, scopes);
         const selectAccount = createAccountSelector(
             profiles,
             records,
             startedAtMs,
             allowance,
             this.#env['COPILOT_BYOK_PROFILE'],
-            createProfileScopes(this.#env),
+            scopes,
+            catalog,
         );
         /** @param {Record<string,unknown>} model */
         const admissionFor = (model) =>
@@ -718,6 +722,7 @@ export class ModelGatewayReadControlPlane {
                 routeProfile: input.taskProfile,
                 runtimeHealthRecords: records,
                 includeRuntimeOnlyCandidates: false,
+                accountLimitsFor: (model) => catalog(String(model['providerId']), admissionFor(model).profile),
                 selectionBlocker: (model) => {
                     const key = String(model['providerId']) + ':' + String(model['providerModel']);
                     if (
@@ -882,18 +887,30 @@ export class ModelGatewayReadControlPlane {
         const profiles = this.#profileStore.listTerminalSummaries?.() ?? [];
         const freeOnly = freeSelectionOnly(this.#env);
         const allowance = createAllowanceLookup(this.#env);
+        const scopes = createProfileScopes(this.#env);
+        const catalog = createCatalogLimits(snapshot.accountOverlays ?? [], this.#now(), scopes);
         const selectAccount = createAccountSelector(
             profiles,
             runtimeHealthRecords,
             this.#now(),
             allowance,
             this.#env['COPILOT_BYOK_PROFILE'],
-            createProfileScopes(this.#env),
+            scopes,
+            catalog,
         );
         const evaluated = candidates
             .map((candidate) =>
                 scoreGatewayModelCandidate(candidate, profile, {
                     routeProfile: input.taskProfile,
+                    accountLimitsFor: (model) =>
+                        catalog(
+                            String(model['providerId']),
+                            selectAccount(
+                                String(model['providerId']),
+                                String(model['providerModel']),
+                                optionalString(model['providerProfile']),
+                            ).profile,
+                        ),
                     selectionBlocker: (model) => {
                         const provider = String(model['providerId']);
                         return (
@@ -1110,6 +1127,7 @@ export class ModelGatewayReadControlPlane {
             createAllowanceLookup(this.#env),
             this.#env['COPILOT_BYOK_PROFILE'],
             scopes,
+            createCatalogLimits(snapshot.accountOverlays ?? [], this.#now(), scopes),
         );
         const admissions = recommendations.map(recommendationIdentity).map((item) => ({
             key: item.key,

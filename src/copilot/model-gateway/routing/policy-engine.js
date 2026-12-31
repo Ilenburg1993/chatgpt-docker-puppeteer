@@ -608,6 +608,7 @@ function buildScoreBreakdown(reasons, rejectedReasons, baseScore, finalScore) {
  * @property {string[]} [requiredProbeKinds]
  * @property {string[]} [blockFailedProbeKinds]
  * @property {(model:Record<string,unknown>)=>string|null} [selectionBlocker]
+ * @property {(model:Record<string,unknown>)=>ReturnType<ReturnType<typeof import('../account-access/catalog-limits.js').createCatalogLimits>>} [accountLimitsFor]
  * @property {boolean} [includeRuntimeOnlyCandidates]
  * @property {boolean} [allowLocalProviders]
  * @property {boolean} [excludeLocalProvidersByDefault]
@@ -1652,23 +1653,40 @@ function findEligibilityDecisionForModelInIndex(model, index) {
  * @returns {Record<string, unknown> | null}
  */
 function resolveCandidateEligibility(model, profile, options = {}) {
-    if (isEligibilityDecisionIndex(options.eligibilityDecisionIndex)) {
-        const indexed = findEligibilityDecisionForModelInIndex(model, options.eligibilityDecisionIndex);
-        if (indexed) return indexed;
-    }
-    const precomputed = findEligibilityDecisionForModel(
-        model,
-        profile,
-        Array.isArray(options.eligibilityDecisions) ? options.eligibilityDecisions : [],
-        options,
-    );
-    if (precomputed) return precomputed;
-    if (options.evaluateEligibility !== true) return null;
+    const scoped = options.accountLimitsFor?.(model);
+    const indexed = isEligibilityDecisionIndex(options.eligibilityDecisionIndex)
+        ? findEligibilityDecisionForModelInIndex(model, options.eligibilityDecisionIndex)
+        : null;
+    const precomputed =
+        indexed ??
+        findEligibilityDecisionForModel(
+            model,
+            profile,
+            Array.isArray(options.eligibilityDecisions) ? options.eligibilityDecisions : [],
+            options,
+        );
+    if (precomputed) {
+        // Re-evaluate only a decision whose entire rejection can be traced to superseded or inapplicable account evidence.
+        const refs = precomputed['overlayRefs'];
+        const reasons = precomputed['hardExclusions'];
+        if (
+            !scoped?.reconsider.length ||
+            !Array.isArray(refs) ||
+            !refs.length ||
+            !refs.every(
+                (ref) => typeof ref === 'string' && scoped.reconsider.some((row) => row['accountOverlayId'] === ref),
+            ) ||
+            !Array.isArray(reasons) ||
+            !reasons.length ||
+            !reasons.every((r) => r === 'account_key_disabled' || r === 'account_rate_limited')
+        )
+            return precomputed;
+    } else if (options.evaluateEligibility !== true) return null;
     return evaluateModelGatewayEligibility({
         projection: model,
         routeOption:
             findRouteOptionForModel(model, Array.isArray(options.routeOptions) ? options.routeOptions : []) ?? model,
-        accountOverlays: Array.isArray(options.accountOverlays) ? options.accountOverlays : [],
+        accountOverlays: scoped?.overlays ?? (Array.isArray(options.accountOverlays) ? options.accountOverlays : []),
         secretRegistry: options.secretRegistry,
         policy: {
             ...(isRecord(options.eligibilityPolicy) ? options.eligibilityPolicy : {}),

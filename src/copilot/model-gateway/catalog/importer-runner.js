@@ -64,6 +64,8 @@ import { createModelGatewayCatalogSnapshotId } from './json-catalog-store.js';
  * @property {string} [url]
  * @property {string} [command]
  * @property {string[]} [envRequirements]
+ * @property {string} [accountSecretRef]
+ * @property {string} [catalogBinding]
  * @property {string} [refreshPolicy]
  * @property {number} [ttlSeconds]
  * @property {() => Promise<TRaw> | TRaw} fetchRaw
@@ -184,7 +186,10 @@ function createSourceForImporter(importer) {
  * @returns {string | null}
  */
 function defaultSecretRef(importer) {
-    return importer.envRequirements?.find((item) => typeof item === 'string' && item.trim()) ?? null;
+    return (
+        importer.accountSecretRef ??
+        (importer.envRequirements?.length === 1 ? (importer.envRequirements[0] ?? null) : null)
+    );
 }
 
 /**
@@ -527,6 +532,20 @@ export async function runCatalogImporters(input = {}) {
             });
         }
 
+        // Bind the exact reference chosen at composition, including failed imports using an alias.
+        accountOverlays = accountOverlays.map((overlay) => {
+            if (
+                !importer.accountSecretRef ||
+                overlay.providerId !== importer.providerId ||
+                overlay.secretRef !== importer.accountSecretRef ||
+                !importer.catalogBinding
+            )
+                return overlay;
+            return {
+                ...overlay,
+                providerMetadata: { ...overlay.providerMetadata, catalogBinding: importer.catalogBinding },
+            };
+        });
         snapshot = {
             ...snapshot,
             sources: upsertMany(snapshot.sources, [source], (item) => String(item['id'])),
