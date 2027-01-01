@@ -376,6 +376,37 @@ Em seguida, executar `model_gateway_workflow_plan`. Copiar os argumentos da etap
 - Validação focada concluída com 571 testes em 33 arquivos, TypeScript estrito de src/copilot, ESLint e Prettier nos JavaScript alterados.
 - As observações de acesso são locais ao processo. O lote não cria snapshots persistentes de catálogo por perfil. A comparação de cotas compartilhadas e aliases foi verificada com respostas controladas. Duas contas reais independentes seguem pendentes.
 
+### 2027-01-01 — Evidência por conta, seleção final e recuperação de streaming
+
+| Achado | Efeito | Correção |
+| --- | --- | --- |
+| BUG-093 | Uma prova de A podia promover B por tarefa exata ou pelo fallback global. Uma falha 401 podia bloquear outra credencial. | O planejamento e a avaliação indexam as observações por provedor e perfil escolhido durante uma decisão. Chat, agente e sondas dedicadas têm atribuições independentes. A verificação ocorre antes de calcular o bônus e os bloqueios. |
+| BUG-094 | A leitura SQLite projetava sondas de outras modalidades sobre a última chamada de chat. | Separar os resumos de chat e agente, recuperar o perfil e a falha estruturada e preservar um registro mais recente. |
+| BUG-095 | O seletor final perdia o perfil e deduplicava contas diferentes. A troca entre contas do mesmo provedor parecia uma simples troca de modelo. | Preservar providerProfile na auditoria, no trace, na chave das alternativas, no ambiente da sonda e na gravação da saúde. Requerer nova vinculação quando a conta muda. |
+| BUG-096 | Uma rota com agente comprovado e streaming omitido ficava sem uma próxima ação específica. | O workflow oferece verify_unknown_streaming em modo plan se a omissão for o único bloqueio da candidata e houver orçamento de sondas. A rota permanece bloqueada. Uma negativa explícita não recebe essa sugestão. |
+| BUG-097 | A leitura por run_id ainda varria o histórico para lotes. | Gravar as chaves geradas na mesma transação e consultá-las por chave primária com conferência de run_id e ordenação temporal. Preservar a consulta anterior para formatos antigos e chaves personalizadas. |
+
+#### Política e limites da prova
+
+A conta selecionada deve ter sua própria prova recente. Para perfis nomeados, uma rotação invalida sucessos anteriores. Uma observação positiva sem titular só é aproveitada quando existe um único perfil configurado para o provedor e nenhuma rotação conhecida. O seletor final exige observações atuais para confirmar uma rota nomeada. Um booleano histórico da linha principal não prova a alternativa. O bloqueio de autenticação acompanha a credencial e os limites 402/429 acompanham o grupo de cota. Falhas gerais do serviço continuam relevantes para as demais contas.
+
+A persistência ainda guarda a última observação por modelo, tarefa e modalidade. Se B sobrescrever a prova de A, A poderá precisar de nova sonda. O filtro evita a promoção indevida. A retenção simultânea das duas provas exige outra etapa.
+
+#### Procedimento para a LLM-B e o operador
+
+1. Na task terminal:llm-b, usar `/byok plan openrouter-free` para conferir o filtro local e `/byok test kilo` para testar o agente sem trocar a sessão.
+2. Na ferramenta `model_gateway_workflow_plan`, solicitar `repo_agent`, provedor `kilo`, modelo `kilo-auto/free`, prova obrigatória e custo máximo zero. Conferir o perfil e os motivos de rejeição.
+3. Se aparecer `verify_unknown_streaming`, copiar os argumentos para `model_gateway_probe_execute`. Conferir plan, conta, tarefa e custo. Somente após admissão usar apply com confirmação e a mesma chave da operação. Se houver bloqueio, preservar a sessão. Uma tentativa nova após expiração requer nova chave.
+4. Recalcular o workflow. Para `switch_recommended`, conferir o plano de troca na sessão ativa, o perfil de destino e a necessidade de rebind. Confirmar o resultado após o turno. O plano por si só não demonstra a troca.
+
+#### Evidência desta rodada
+
+- Validação focada com 574 testes aprovados em 33 arquivos, TypeScript estrito de src/copilot, ESLint e Prettier nos JavaScript alterados.
+- Task isolada pronta. OpenRouter respondeu HTTP 200 com 50/50 solicitações gratuitas restantes. A sonda Kilo de agente passou e a sessão foi preservada.
+- Banco de trabalho com snapshot de 28/12/2026. O workflow apontou missing_capability:streaming apesar da prova de agente. A ferramenta de execução admitiu e completou a sonda dedicada com o perfil kilo, orçamento zero e dois deltas. O workflow passou de attention_required para planned_switch_recommended com o mesmo perfil nas etapas de planejamento e aplicação. Não foi executada uma troca na sessão do usuário. Persistem os avisos de standby ausente ou inválido e rebind direto sem comprovação nesse runtime.
+- SQLite em memória, 50.000 linhas de fundo, 10 resultados e 21 leituras por formato. Mediana de 0,112 ms com manifesto e 1,998 ms no formato legado. Ensaio local sem extrapolação para disco ou concorrência. Nenhum índice adicional no banco de trabalho.
+- Perfis independentes, cotas compartilhadas, rotação e a nova sugestão de recuperação foram exercitados em testes controlados. Continua pendente uma troca real entre duas contas independentes do mesmo provedor.
+
 ### Resultado da revisão dos 36 achados
 
 As seções numeradas preservam o diagnóstico de origem para comparação. A tabela abaixo é o estado corrente. “Corrigido” delimita o comportamento descrito, sem inferir aprovação de todas as propostas associadas.
@@ -459,7 +490,10 @@ As seções numeradas preservam o diagnóstico de origem para comparação. A ta
 - [x] R6.2b.7 Atribuir limites na coleta e validar a associação na seleção. Conservar limites globais e eventos ambíguos. A separação de 429 está habilitada para violações explícitas por projeto no Gemini.
 - [x] R6.2b.8a Consultar contas sob demanda no terminal e nas ferramentas, deduplicar por credencial e preservar o perfil até a execução da sonda.
 - [ ] R6.2b.8b Separar identificadores persistentes do catálogo por perfil. Exigir evidência própria de cada provedor antes de separar novos tipos de limite.
-- [ ] R6.2b.9 Medir a leitura de lotes e históricos legados antes de alterar índices de bancos já povoados.
+- [x] R6.2b.9 Medir lotes e formato legado em banco isolado e acelerar novas execuções sem migração de índices.
+- [x] R6.2b.10 Isolar provas antes do ranking, preservar a conta na seleção final e oferecer diagnóstico para streaming desconhecido.
+- [ ] R6.2b.11 Manter provas simultâneas por conta na persistência e medir releitura após A → B → A sem duplicar sondas.
+- [ ] R6.2b.12 Verificar standby e rebind após o turno em runtime isolado com duas credenciais independentes.
 - [ ] R6.2c Integrar um provedor que comprove cobertura de uma sonda inteira para modelo de tarifa positiva e bloqueio de excedente. Ainda não há emissor real dessas autorizações.
 - [ ] R6.2d Antes de permitir promoção de rota coberta, exigir proteção contínua no envio, no reinício e entre processos. Medir separadamente a demora de abertura observada na última execução.
 - [ ] R6.3 Medir o tamanho real do envelope por modalidade e separar pesquisa opcional do custo básico apenas quando o adaptador garantir que não a utilizará.

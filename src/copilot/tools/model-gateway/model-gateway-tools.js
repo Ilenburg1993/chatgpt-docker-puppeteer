@@ -817,6 +817,55 @@ export const modelGatewayWorkflowPlanTool = buildTool({
 
         /** @type {string[]} */
         const runtimeProofStepIds = [];
+        // A missing declaration can be tested, but it must never qualify the route for a switch.
+        const streamingTarget =
+            selectionDecision.status === 'blocked' &&
+            args.maxProbeCount > 0 &&
+            args.objective !== 'catalog_refresh' &&
+            Array.isArray(routeData['rejected'])
+                ? routeData['rejected']
+                      .map(asRecord)
+                      .find(
+                          (row) =>
+                              row['streamingUnknown'] === true &&
+                              Array.isArray(row['rejectedReasons']) &&
+                              row['rejectedReasons'].length === 1 &&
+                              row['rejectedReasons'][0] === 'missing_capability:streaming' &&
+                              optionalWorkflowString(row['providerId']) &&
+                              optionalWorkflowString(row['providerModel']),
+                      )
+                : null;
+        if (streamingTarget) {
+            const providerId = String(streamingTarget['providerId']);
+            const modelId = String(streamingTarget['providerModel']);
+            const profileId = optionalWorkflowString(streamingTarget['providerProfile']);
+            steps.push(
+                workflowStep(
+                    order++,
+                    'verify_unknown_streaming',
+                    'model_gateway_probe_execute',
+                    'plan',
+                    'Streaming ausente no catálogo. Verifique a admissão sem custo. Só execute se o plano autorizar e depois recalcule o workflow.',
+                    {
+                        mode: 'plan',
+                        confirm: false,
+                        providerId,
+                        modelId,
+                        profileId,
+                        routeProfile: args.taskProfile,
+                        probeKind: 'streaming',
+                        maxEstimatedCostUsd: 0,
+                        unknownCostPolicy: 'skip',
+                        timeoutMs: 60000,
+                        idempotencyKey: workflowIdempotencyKey(
+                            args.idempotencyKeyPrefix,
+                            `stream-${args.taskProfile}-${providerId}-${modelId}-${profileId ?? 'default'}`,
+                        ),
+                    },
+                    ['route_plan'],
+                ),
+            );
+        }
         if (shouldPlanProbes && firstProbeCandidate) {
             const candidateRank = Number(firstProbeCandidate['rank'] ?? 1);
             const candidateProviderId = String(firstProbeCandidate['providerId']);
@@ -1147,7 +1196,16 @@ export const modelGatewayWorkflowPlanTool = buildTool({
                     selectionGoal,
                     probeStrategy,
                     maxRuntimeProofAgeHours,
-                    selectionDecision,
+                    selectionDecision: streamingTarget
+                        ? {
+                              ...selectionDecision,
+                              nextAction: 'verify_unknown_streaming',
+                              operatorExplanation: {
+                                  ...selectionDecision['operatorExplanation'],
+                                  next: 'Use verify_unknown_streaming para planejar a sonda dedicada e recalcule o workflow após a execução.',
+                              },
+                          }
+                        : selectionDecision,
                     selectedRoute,
                     selectedProviderId,
                     selectedModelId,
@@ -1167,25 +1225,26 @@ export const modelGatewayWorkflowPlanTool = buildTool({
                     evidenceDetail: args.includeDetailedEvidence ? 'detailed' : 'compact',
                     detailedEvidence,
                 },
-                warnings,
+                warnings: [...new Set(warnings)],
                 errors,
-                nextActions:
-                    errors.length > 0
+                nextActions: streamingTarget
+                    ? ['verify_unknown_streaming', 'review_probe_admission_before_apply', 'rerun_workflow_plan']
+                    : errors.length > 0
+                      ? [
+                            'inspect_rejected_reasons_and_probe_admission',
+                            'keep_current_or_return_to_copilot',
+                            'rerun_workflow_plan',
+                        ]
+                      : selectionDecision.status === 'probe_required'
                         ? [
-                              'inspect_rejected_reasons_and_probe_admission',
-                              'keep_current_or_return_to_copilot',
-                              'rerun_workflow_plan',
+                              'probe_current_top_ranked_candidate',
+                              'rerun_workflow_plan_after_every_probe_result',
+                              'continue_automatically_to_new_top_candidate_when_needed',
+                              'do_not_create_new_session',
                           ]
-                        : selectionDecision.status === 'probe_required'
-                          ? [
-                                'probe_current_top_ranked_candidate',
-                                'rerun_workflow_plan_after_every_probe_result',
-                                'continue_automatically_to_new_top_candidate_when_needed',
-                                'do_not_create_new_session',
-                            ]
-                          : selectionDecision.status === 'switch_recommended'
-                            ? ['review_same_session_switch_plan', 'apply_confirmed_switch', 'do_not_create_new_session']
-                            : ['continue_with_current_route', 'do_not_create_new_session'],
+                        : selectionDecision.status === 'switch_recommended'
+                          ? ['review_same_session_switch_plan', 'apply_confirmed_switch', 'do_not_create_new_session']
+                          : ['continue_with_current_route', 'do_not_create_new_session'],
             }),
         );
     },

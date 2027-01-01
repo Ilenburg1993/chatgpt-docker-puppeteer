@@ -1,4 +1,9 @@
 // @ts-check
+import {
+    buildModelGatewayRuntimeSelectorPlan,
+    buildModelGatewayRuntimeSelectorProbeEnv,
+} from '../../../../src/copilot/model-gateway/routing/runtime-selector.js';
+import { createAccountHealthIndexLookup } from '../../../../src/copilot/model-gateway/routing/health-routing.js';
 import { planModelGatewayProbeBackoff } from '../../../../src/copilot/model-gateway/probes/backoff-planner.js';
 import { describe, expect, it } from 'vitest';
 import { rankTerminalProfiles } from '../../../../src/copilot/model-gateway/profiles/selection.js';
@@ -581,4 +586,95 @@ it('propaga cotas entre aliases sem confundir autenticação ou atravessar prove
     expect(
         createAccountBackoff([{ ...row, lastFailureStatusCode: 401 }], 2000, scopes)('openrouter', 'd', 'm'),
     ).toBeNull();
+});
+
+it('isolates exact, global and dedicated proofs across profiles, rotations and shared quota', () => {
+    const p = { preset: 'kilo', model: route.providerModel, metadata: { quotaGroup: 'g' } };
+    const env = {
+        COPILOT_BYOK_PROFILES_JSON: JSON.stringify({
+            a: { ...p, apiKey: 'a' },
+            b: { ...p, apiKey: 'b' },
+            c: {
+                ...p,
+                apiKey: 'c',
+                metadata: { quotaGroup: 'other', credentialChangedAt: '1970-01-01T00:00:01.500Z' },
+            },
+        }),
+    };
+    const profiles = readModelGatewayByokProfileSummaries(env);
+    const scopes = createProfileScopes(env);
+    const success = { ok: true, lastAt: 1200, accountProfile: 'a' };
+    const global = { ...route, agentProbeStatus: 'ok', lastAgentProbeSuccessAt: 1200, probes: { agent: success } };
+    const exact = {
+        ...route,
+        routeProfile: 'repo_agent',
+        accountProfile: 'a',
+        lastStatus: 'ok',
+        lastSuccessAt: 1200,
+        probes: { streaming: success },
+    };
+    /** @param {string} name @param {Record<string,unknown>[]} rows */
+    function score(name, rows) {
+        const runtimeHealthIndexFor = createAccountHealthIndexLookup(rows, profiles, scopes, () => ({ profile: name }));
+        expect(runtimeHealthIndexFor(route)).toBe(runtimeHealthIndexFor(route));
+        return scoreGatewayModelCandidate(
+            route,
+            { id: 'repo_agent' },
+            { now: 2000, routeProfile: 'repo_agent', requireAgentProbeOk: true, runtimeHealthIndexFor },
+        );
+    }
+    expect(score('b', [global, exact]).runtimeProof?.hasFreshProof).toBe(false);
+    expect(score('a', [global, exact]).runtimeProof).toMatchObject({
+        agentFresh: true,
+        chatFresh: true,
+        freshProbeKinds: ['agent', 'streaming'],
+    });
+    expect(
+        score('b', [{ ...exact, probes: { agent: { ...success, accountProfile: 'b' } } }]).runtimeProof,
+    ).toMatchObject({ agentFresh: true, chatFresh: false });
+    for (const accountProfile of [null, 'c'])
+        expect(
+            score('c', [{ ...global, probes: { agent: { ...success, accountProfile } } }]).runtimeProof?.agentFresh,
+        ).toBe(false);
+    const denied = { ...exact, lastStatus: 'failed', lastFailureAt: 1400, lastFailureStatusCode: 401 };
+    expect(score('b', [denied]).rejectedReasons).not.toContain('chat_health_failed');
+    expect(score('a', [denied]).rejectedReasons).toContain('chat_health_failed');
+    const limited = { ...denied, lastFailureStatusCode: 429, lastFailureKind: 'rate-limit' };
+    expect(score('b', [limited]).rejectedReasons).toContain('chat_health_failed');
+    expect(score('c', [limited]).rejectedReasons).not.toContain('chat_health_failed');
+    expect(
+        score('a', [{ ...global, probes: { agent: { ...success, providerAttempted: false } } }]).runtimeProof
+            ?.agentFresh,
+    ).toBe(false);
+});
+
+it('keeps two accounts for one model and binds the alternate with its own proof', () => {
+    const p = { preset: 'kilo', model: route.providerModel };
+    const env = { COPILOT_BYOK_PROFILES_JSON: JSON.stringify({ a: { ...p, apiKey: 'a' }, b: { ...p, apiKey: 'b' } }) };
+    const selected = { ...route, providerProfile: 'a' };
+    const input = {
+        rows: [
+            {
+                profileId: 'repo_agent',
+                selected,
+                hasRuntimeProof: true,
+                candidateAlternates: [{ ...route, providerProfile: 'b' }],
+            },
+        ],
+    };
+    const options = { env, requireRuntimeProof: true, now: 2000 };
+    expect(buildModelGatewayRuntimeSelectorPlan(input, options).routes[0]?.selected).toBeNull();
+    const plan = buildModelGatewayRuntimeSelectorPlan(input, {
+        ...options,
+        runtimeHealthRecords: [
+            {
+                ...route,
+                routeProfile: 'repo_agent',
+                probes: { agent: { ok: true, lastAt: 1000, accountProfile: 'b' } },
+            },
+        ],
+    });
+    const target = plan.routes[0]?.selected ?? null;
+    expect(target).toMatchObject({ providerProfile: 'b', hasRuntimeProof: true });
+    expect(buildModelGatewayRuntimeSelectorProbeEnv(target, env)['COPILOT_BYOK_PROFILE']).toBe('b');
 });

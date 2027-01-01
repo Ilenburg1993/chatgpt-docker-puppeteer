@@ -135,6 +135,61 @@ const {
 } = await import('../../../../src/copilot/tools/model-gateway/index.js');
 
 describe('model_gateway_workflow_plan', () => {
+    it('offers a plan-only streaming recovery exclusively for an unknown capability', async () => {
+        inspectOverview.mockResolvedValue(result({ operation: 'overview' }));
+        for (const streamingUnknown of [true, false]) {
+            planRoute.mockResolvedValue(
+                result({
+                    operation: 'route.plan',
+                    data: {
+                        candidates: [],
+                        rejected: [
+                            {
+                                providerId: 'kilo',
+                                providerModel: 'kilo-auto/free',
+                                providerProfile: 'team-b',
+                                streamingUnknown,
+                                rejectedReasons: ['missing_capability:streaming'],
+                            },
+                        ],
+                    },
+                }),
+            );
+            const raw = await modelGatewayWorkflowPlanTool.handler({
+                objective: 'same_session_route_switch',
+                taskProfile: 'repo_agent',
+                runtimeId: null,
+                providerId: 'kilo',
+                candidateModelIds: ['kilo-auto/free'],
+                preferredProbeKinds: ['agent'],
+                maxSnapshotAgeHours: 24,
+                maxCandidates: 5,
+                maxProbeCount: 1,
+                maxEstimatedCostUsd: 0,
+                idempotencyKeyPrefix: 'recovery',
+                includeCatalogRefreshPlan: false,
+                includeRouteSwitchPlan: true,
+                requireRuntimeProof: true,
+            });
+            const data = JSON.parse(String(raw)).data;
+            expect(data.selectionDecision.status).toBe('blocked');
+            const steps = /** @type {Record<string,unknown>[]} */ (data.steps);
+            expect(steps.some((s) => s['mode'] === 'apply')).toBe(false);
+            const recovery = steps.find((s) => s['id'] === 'verify_unknown_streaming');
+            if (streamingUnknown)
+                expect(recovery).toMatchObject({
+                    tool: 'model_gateway_probe_execute',
+                    args: {
+                        probeKind: 'streaming',
+                        profileId: 'team-b',
+                        routeProfile: 'repo_agent',
+                        confirm: false,
+                        maxEstimatedCostUsd: 0,
+                    },
+                });
+            else expect(recovery).toBeUndefined();
+        }
+    });
     afterEach(() => {
         setModelGatewayRuntimeControl(null);
         inspectOverview.mockReset();

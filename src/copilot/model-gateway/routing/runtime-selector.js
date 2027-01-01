@@ -8,6 +8,8 @@ import { randomUUID } from 'node:crypto';
  * sanitized health and route-decision outcomes without moving provider payloads into canonical metadata.
  */
 
+import { createProfileScopes } from '../account-access/profile-access.js';
+import { readModelGatewayByokProfileSummaries } from '../profiles/env-profile-store.js';
 import { resolveModelGatewayAccountResetWindow } from '../account-access/reset-windows.js';
 import { classifyByokProviderFailure } from '../health/provider-failure.js';
 import {
@@ -30,6 +32,7 @@ import {
     resolveModelGatewayProviderSecretRefs,
 } from '../secrets/requirements.js';
 import {
+    createAccountHealthIndexLookup,
     createGatewayRuntimeHealthIndex,
     evaluateGatewayModelHealthRoute,
     evaluateGatewayProviderHealthCooldown,
@@ -395,7 +398,8 @@ function routeKey(route) {
     const providerId = optionalString(route['providerId']);
     const providerModel = optionalString(route['providerModel']);
     if (!providerId || !providerModel) return null;
-    return `${providerId}:${providerModel}`;
+    const profile = optionalString(route['providerProfile']);
+    return profile ? JSON.stringify([providerId, providerModel, profile]) : `${providerId}:${providerModel}`;
 }
 
 /**
@@ -684,6 +688,7 @@ function runtimeRoute(route) {
         id: `${providerId}:${providerModel}`,
         providerId,
         providerModel,
+        providerProfile: optionalString(route['providerProfile']),
         selectorSyntax: optionalString(route['selectorSyntax']) ?? providerModel,
         routeCandidateId: optionalString(route['routeCandidateId']),
         canonicalModelId: optionalString(route['canonicalModelId']),
@@ -1395,18 +1400,33 @@ export function buildModelGatewayRuntimeSelectorPlan(selectionPolicyOrTrace, opt
     const requireRuntimeEnvReady = options.requireRuntimeEnvReady === true;
     const preferProviderDiversity = options.preferProviderDiversity === true;
     const avoidDuplicateRoutes = options.avoidDuplicateRoutes === true || preferProviderDiversity;
-    const runtimeHealthSource =
+    const sharedIndex =
         options.runtimeHealthIndex ??
         (Array.isArray(options.runtimeHealthRecords)
             ? createGatewayRuntimeHealthIndex(options.runtimeHealthRecords)
             : null);
+    /** @type {ReturnType<typeof createAccountHealthIndexLookup>|undefined} */
+    let scopedIndexFor;
+    /** @param {Record<string,unknown>} selected */
+    function scopedIndex(selected) {
+        const env = options.env ?? process.env;
+        scopedIndexFor ??= createAccountHealthIndexLookup(
+            sharedIndex?.records ?? [],
+            readModelGatewayByokProfileSummaries(env),
+            createProfileScopes(env),
+            (m) => ({ profile: optionalString(m['providerProfile']) }),
+        );
+        return scopedIndexFor(selected);
+    }
     const selectedRouteKeysForPlan = new Set();
     const selectedProviderIdsForPlan = new Set();
     const routes = rows.map((row) => {
         const profileId = optionalString(row['profileId']) ?? 'unknown';
         const candidateEvaluations = selectedCandidatesFromPolicyRow(row).map(({ label, selected: rawSelected }) => {
             const selected = runtimeRoute(rawSelected);
-            const historicalRuntimeProof = row['hasRuntimeProof'] === true || selected?.['hasRuntimeProof'] === true;
+            const runtimeHealthSource = selected?.['providerProfile'] ? scopedIndex(selected) : sharedIndex;
+            const historicalRuntimeProof =
+                (label === 'selected' && row['hasRuntimeProof'] === true) || selected?.['hasRuntimeProof'] === true;
             const runtimeEnv = selected ? evaluateModelGatewayRuntimeSelectorRouteEnv(selected, options.env) : null;
             const runtimeHealth =
                 selected && runtimeHealthSource
@@ -1752,6 +1772,7 @@ export async function executeModelGatewayRuntimeSelectorPlan(plan, options = {})
     const probeEnv = buildModelGatewayRuntimeSelectorProbeEnv(selected, options.env);
     const identity = {
         routeProfile: route.profileId,
+        accountProfile: optionalString(selected['providerProfile']),
         providerId: optionalString(selected['providerId']),
         providerModel,
     };

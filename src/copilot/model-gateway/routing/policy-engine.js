@@ -617,6 +617,7 @@ function buildScoreBreakdown(reasons, rejectedReasons, baseScore, finalScore) {
  * @property {boolean} [requireKnownEligibility]
  * @property {boolean} [ignoreRuntimeHealth]
  * @property {Record<string, unknown>[]} [runtimeHealthRecords]
+ * @property {(model:Record<string,unknown>)=>ReturnType<typeof createGatewayRuntimeHealthIndex>} [runtimeHealthIndexFor]
  * @property {ReturnType<typeof createGatewayRuntimeHealthIndex>} [runtimeHealthIndex]
  * @property {string | number | Date} [now]
  * @property {number} [maxRuntimeProofAgeMs]
@@ -853,6 +854,10 @@ export function scoreGatewayModelCandidate(model, profile, options = {}) {
         }
     }
 
+    const scopedIndex =
+        options.ignoreRuntimeHealth === true
+            ? undefined
+            : (options.runtimeHealthIndexFor?.(model) ?? options.runtimeHealthIndex);
     const healthDecision =
         options.ignoreRuntimeHealth === true
             ? { include: true, reason: 'runtime_health_ignored', health: null, runtimeProof: null }
@@ -862,7 +867,7 @@ export function scoreGatewayModelCandidate(model, profile, options = {}) {
                   ...(Array.isArray(options.runtimeHealthRecords)
                       ? { runtimeHealthRecords: options.runtimeHealthRecords }
                       : {}),
-                  ...(options.runtimeHealthIndex ? { runtimeHealthIndex: options.runtimeHealthIndex } : {}),
+                  ...(scopedIndex ? { runtimeHealthIndex: scopedIndex } : {}),
                   ...(options.now !== undefined ? { now: options.now } : {}),
                   ...(typeof options.maxRuntimeProofAgeMs === 'number'
                       ? { maxRuntimeProofAgeMs: options.maxRuntimeProofAgeMs }
@@ -873,8 +878,7 @@ export function scoreGatewayModelCandidate(model, profile, options = {}) {
                   requireAgentProbeOk: options.requireAgentProbeOk ?? profile['requireAgentProbeOk'] === true,
               });
     const runtimeHealthSource =
-        options.runtimeHealthIndex ??
-        (Array.isArray(options.runtimeHealthRecords) ? options.runtimeHealthRecords : null);
+        scopedIndex ?? (Array.isArray(options.runtimeHealthRecords) ? options.runtimeHealthRecords : null);
     const providerCooldownDecision =
         options.ignoreRuntimeHealth === true || !runtimeHealthSource
             ? null

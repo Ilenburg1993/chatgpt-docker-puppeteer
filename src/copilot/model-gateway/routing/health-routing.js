@@ -8,6 +8,7 @@
  * @module copilot/model-gateway/routing/health-routing
  */
 
+import { canonicalGatewayProviderId } from '../providers/endpoints/index.js';
 import { isCapabilityOnlyProbeFailure } from '../probes/attribution.js';
 import {
     byokProviderHealthRecordLastObservedAt,
@@ -841,5 +842,91 @@ export function evaluateGatewayModelHealthRoute(model, options = {}) {
         reason: runtimeProof.stale ? 'health_allowed_runtime_proof_stale' : 'health_allowed',
         health: effectiveHealth,
         runtimeProof,
+    };
+}
+
+/**
+ * Project each independent slot before indexing. A global task fallback and provider cooldown
+ * must see the same evidence as the exact route. Cache only for this routing snapshot.
+ * @param {Record<string,unknown>[]} records
+ * @param {{preset:string|null,name:string}[]} profiles
+ * @param {ReturnType<typeof import('../account-access/profile-access.js').createProfileScopes>} scopes
+ * @param {(model:Record<string,unknown>)=>{profile:string|null}} admissionFor
+ */
+export function createAccountHealthIndexLookup(records, profiles, scopes, admissionFor) {
+    const all = createGatewayRuntimeHealthIndex(records);
+    /** @type {Map<string,ReturnType<typeof createGatewayRuntimeHealthIndex>>} */
+    const cache = new Map();
+    /** @param {Record<string,unknown>} model */
+    return (model) => {
+        const name = admissionFor(model).profile;
+        const provider = optionalString(model['providerId']);
+        if (!name || !provider) return all;
+        const key = JSON.stringify([provider, name]);
+        const cached = cache.get(key);
+        if (cached) return cached;
+        const changed = scopes.changedAt(name);
+        const legacy =
+            !changed &&
+            profiles.filter((p) => canonicalGatewayProviderId(p.preset) === canonicalGatewayProviderId(provider))
+                .length === 1;
+        /** @param {Record<string,unknown>} slot @param {unknown} at @param {boolean} ok */
+        function keep(slot, at, ok) {
+            if (!name) return false;
+            const owner = optionalString(slot['accountProfile']);
+            const code = slot['lastFailureStatusCode'];
+            const kind = slot['lastFailureKind'];
+            if (!ok && (code === 429 || code === 402 || kind === 'credits' || kind === 'rate-limit'))
+                return !owner || owner === name || scopes.sameQuota(name, owner);
+            if (!ok && code !== 401 && kind !== 'auth') return true;
+            if (!owner) return legacy;
+            if (owner !== name && (ok || !scopes.sameCredential(name, owner))) return false;
+            const cutoff = owner === name ? changed : Math.max(changed, scopes.changedAt(owner));
+            return !cutoff || (typeof at === 'number' && at >= cutoff);
+        }
+        const rows = (all.provider.get(provider) ?? []).map((row) => {
+            const slots = isRecord(row['probes']) ? row['probes'] : {};
+            const probes = Object.fromEntries(
+                Object.entries(slots).filter(
+                    ([, p]) =>
+                        isRecord(p) && p['providerAttempted'] !== false && keep(p, p['lastAt'], p['ok'] === true),
+                ),
+            );
+            const agent = isRecord(probes['agent']) ? probes['agent'] : null;
+            const legacyAgent = legacy && !slots['agent'];
+            const ok = row['lastStatus'] === 'ok';
+            const chat = row['lastStatus'] && keep(row, ok ? row['lastSuccessAt'] : row['lastFailureAt'], ok);
+            return {
+                ...row,
+                probes,
+                lastStatus: chat ? row['lastStatus'] : null,
+                lastSuccessAt: chat && ok ? row['lastSuccessAt'] : null,
+                lastFailureAt: chat && !ok ? row['lastFailureAt'] : null,
+                agentProbeStatus: agent
+                    ? agent['ok']
+                        ? 'ok'
+                        : 'failed'
+                    : legacyAgent
+                      ? row['agentProbeStatus']
+                      : null,
+                lastAgentProbeSuccessAt: agent
+                    ? agent['ok']
+                        ? agent['lastAt']
+                        : null
+                    : legacyAgent
+                      ? row['lastAgentProbeSuccessAt']
+                      : null,
+                lastAgentProbeFailureAt: agent
+                    ? !agent['ok']
+                        ? agent['lastAt']
+                        : null
+                    : legacyAgent
+                      ? row['lastAgentProbeFailureAt']
+                      : null,
+            };
+        });
+        const index = createGatewayRuntimeHealthIndex(rows);
+        cache.set(key, index);
+        return index;
     };
 }

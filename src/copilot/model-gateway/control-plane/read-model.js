@@ -3,6 +3,7 @@ import { createCatalogLimits } from '../account-access/catalog-limits.js';
 import { canonicalGatewayProviderId } from '../providers/endpoints/index.js';
 import { createAllowanceLookup, createProfileScopes } from '../account-access/profile-access.js';
 import { freeSelectionOnly, routeIsFree } from '../routing/cost.js';
+import { createAccountHealthIndexLookup } from '../routing/health-routing.js';
 import { createAccountSelector } from '../probes/admission.js';
 /**
  * Read-only Model Gateway application service.
@@ -271,9 +272,16 @@ function buildSessionTransitionPlan(byok, selectedModel, bindingDecision = null)
             nextAction: nextActions[0] ?? 'review_binding_strategy',
         };
     }
-    const sameProviderBoundary = activeProviderId !== null && activeProviderId === selectedProviderId;
+    const selectedProfile = optionalString(selectedModel?.['providerProfile']);
+    const activeProfile = optionalString(active.profile);
+    const sameProviderBoundary =
+        activeProviderId !== null &&
+        activeProviderId === selectedProviderId &&
+        (!selectedProfile || selectedProfile === activeProfile);
     return {
         status: 'live_route_switch_candidate',
+        activeProfile,
+        selectedProfile,
         activeProviderId,
         activeModelId,
         selectedProviderId,
@@ -720,7 +728,7 @@ export class ModelGatewayReadControlPlane {
             input.taskProfile,
             {
                 routeProfile: input.taskProfile,
-                runtimeHealthRecords: records,
+                runtimeHealthIndexFor: createAccountHealthIndexLookup(records, profiles, scopes, admissionFor),
                 includeRuntimeOnlyCandidates: false,
                 accountLimitsFor: (model) => catalog(String(model['providerId']), admissionFor(model).profile),
                 selectionBlocker: (model) => {
@@ -810,7 +818,7 @@ export class ModelGatewayReadControlPlane {
             : null;
         const bindingDecision = isRecord(selectedRoute?.['bindingDecision']) ? selectedRoute['bindingDecision'] : null;
         const bindingBlocked = bindingDecision?.['strategy'] === 'blocked';
-        const sessionTransition = buildSessionTransitionPlan(byok, route.selected?.model ?? null, bindingDecision);
+        const sessionTransition = buildSessionTransitionPlan(byok, selectedRouteBase, bindingDecision);
         const latency = latencyObservation(startedAtMs, this.#now(), MODEL_GATEWAY_READ_LATENCY_BUDGET_MS.routePlan);
         return createModelGatewayControlPlaneResult({
             operation: 'route.plan',
@@ -833,7 +841,9 @@ export class ModelGatewayReadControlPlane {
                 candidates: explanation.candidateSummaries
                     .slice(0, input.maxCandidates)
                     .map((c) => ({ ...c, providerProfile: admissionFor(c).profile })),
-                rejected: explanation.rejectedSummaries.slice(0, input.maxCandidates),
+                rejected: explanation.rejectedSummaries
+                    .slice(0, input.maxCandidates)
+                    .map((c) => ({ ...c, providerProfile: admissionFor(c).profile })),
                 rejectedReasonCounts: explanation.rejectedReasonCounts,
                 fallbackChain: explanation.fallbackChain.slice(0, input.maxCandidates),
             },
@@ -900,27 +910,27 @@ export class ModelGatewayReadControlPlane {
             scopes,
             catalog,
         );
+        /** @param {Record<string,unknown>} model */
+        const admissionFor = (model) =>
+            selectAccount(
+                String(model['providerId']),
+                String(model['providerModel']),
+                optionalString(model['providerProfile']),
+            );
+        const runtimeHealthIndexFor = createAccountHealthIndexLookup(
+            runtimeHealthRecords,
+            profiles,
+            scopes,
+            admissionFor,
+        );
         const evaluated = candidates
             .map((candidate) =>
                 scoreGatewayModelCandidate(candidate, profile, {
                     routeProfile: input.taskProfile,
-                    accountLimitsFor: (model) =>
-                        catalog(
-                            String(model['providerId']),
-                            selectAccount(
-                                String(model['providerId']),
-                                String(model['providerModel']),
-                                optionalString(model['providerProfile']),
-                            ).profile,
-                        ),
+                    accountLimitsFor: (model) => catalog(String(model['providerId']), admissionFor(model).profile),
                     selectionBlocker: (model) => {
-                        const provider = String(model['providerId']);
                         return (
-                            selectAccount(
-                                provider,
-                                String(model['providerModel']),
-                                optionalString(model['providerProfile']),
-                            ).reason ??
+                            admissionFor(model).reason ??
                             (freeOnly && routeIsFree(model) !== true
                                 ? routeIsFree(model) === false
                                     ? 'metered_route'
@@ -928,7 +938,7 @@ export class ModelGatewayReadControlPlane {
                                 : null)
                         );
                     },
-                    runtimeHealthRecords,
+                    runtimeHealthIndexFor,
                     routeOptions: snapshot.routeOptions,
                     accountOverlays: snapshot.accountOverlays,
                     eligibilityDecisions: snapshot.modelEligibilityDecisions,
@@ -953,6 +963,7 @@ export class ModelGatewayReadControlPlane {
                 included: item.include,
                 free: routeIsFree(item.model),
                 runtimeProofAt: item.runtimeProof?.latestProofAt ?? null,
+                providerProfile: admissionFor(item.model).profile,
                 freshAgentProof: item.runtimeProof?.agentFresh ?? false,
                 positiveReasons: item.reasons,
                 rejectedReasons: item.rejectedReasons,

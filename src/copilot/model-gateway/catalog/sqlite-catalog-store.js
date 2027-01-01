@@ -637,8 +637,21 @@ function mergeRuntimeProbeIntoHealthRecord(record, probe) {
     const kind = optionalString(probe['kind']) ?? optionalString(probe['probeKind']);
     if (!kind) return record;
     const observedAt = optionalInteger(probe['runtimeObservedAtMs']) ?? dateMs(probe['lastAt']) ?? Date.now();
+    const existing = isRecord(record['probes']) ? record['probes'][kind] : null;
+    if (isRecord(existing) && (probe['providerAttempted'] === false || (dateMs(existing['lastAt']) ?? 0) > observedAt))
+        return record;
+    const failure = isRecord(probe['providerFailure']) ? probe['providerFailure'] : {};
     const probeRecord = {
         ...probe,
+        accountProfile: optionalString(probe['accountProfile']) ?? optionalString(probe['profile']),
+        lastFailureKind:
+            optionalString(probe['lastFailureKind']) ??
+            optionalString(probe['failureKind']) ??
+            optionalString(failure['kind']),
+        lastFailureStatusCode:
+            optionalInteger(probe['lastFailureStatusCode']) ??
+            optionalInteger(probe['statusCode']) ??
+            optionalInteger(failure['statusCode']),
         kind,
         lastAt: observedAt,
         ok: probe['ok'] === true,
@@ -653,10 +666,25 @@ function mergeRuntimeProbeIntoHealthRecord(record, probe) {
         dateMs(record['lastFailureAt']) ?? 0,
         optionalInteger(record['runtimeObservedAtMs']) ?? 0,
     );
-    const probeIsNewer = observedAt >= healthObservedAt;
+    const attempted = probe['providerAttempted'] !== false;
+    const probeIsNewer = attempted && kind === 'chat' && observedAt >= healthObservedAt;
+    const agentNewer =
+        attempted &&
+        kind === 'agent' &&
+        observedAt >=
+            Math.max(dateMs(record['lastAgentProbeSuccessAt']) ?? 0, dateMs(record['lastAgentProbeFailureAt']) ?? 0);
     return {
         ...record,
         probes,
+        ...(agentNewer
+            ? {
+                  agentProbeStatus: probeRecord.ok ? 'ok' : 'failed',
+                  [probeRecord.ok ? 'lastAgentProbeSuccessAt' : 'lastAgentProbeFailureAt']: observedAt,
+              }
+            : {}),
+        ...(probeIsNewer
+            ? { accountProfile: probeRecord.accountProfile, lastFailureStatusCode: probeRecord.lastFailureStatusCode }
+            : {}),
         ...(probeIsNewer && probe['ok'] === true
             ? {
                   lastStatus: 'ok',
@@ -670,7 +698,7 @@ function mergeRuntimeProbeIntoHealthRecord(record, probe) {
                   lastFailureAt: observedAt,
                   lastMessage: optionalString(probe['message']) ?? optionalString(probe['status']),
                   lastErrorContext: optionalString(probe['errorContext']) ?? `runtime_probe:${kind}`,
-                  lastFailureKind: optionalString(probe['failureKind']) ?? optionalString(probe['status']),
+                  lastFailureKind: probeRecord.lastFailureKind ?? optionalString(probe['status']),
               }
             : {}),
     };
@@ -2277,6 +2305,8 @@ export class SqliteModelGatewayCatalogStore {
                     skippedResults,
                 }),
             );
+            /** @type {string[]} */
+            const resultKeys = [];
             writableResults.forEach((result, index) => {
                 const probeKind = runtimeProbeKind(result) ?? 'unknown';
                 const provider = runtimeProbeProviderId(result) ?? 'unknown-provider';
@@ -2291,6 +2321,7 @@ export class SqliteModelGatewayCatalogStore {
                 const resultKey =
                     optionalString(result['resultKey']) ??
                     runtimeProbeResultKey(runId, `${route}|${provider}|${model}|${probeKind}|${index}`, probeKind);
+                resultKeys.push(resultKey);
                 insertProbe.run(
                     resultKey,
                     runId,
@@ -2328,6 +2359,9 @@ export class SqliteModelGatewayCatalogStore {
                     ...(isRecord(input.payload) ? input.payload : {}),
                     source: optionalString(input.payload?.['source']) ?? 'direct-runtime-probe',
                     resultCount: writableResults.length,
+                    resultKeys: resultKeys.every((key) => /^runtime-probe:[a-f0-9]{40}$/u.test(key))
+                        ? resultKeys
+                        : null,
                     skippedResults,
                 }),
             );
@@ -2383,13 +2417,32 @@ export class SqliteModelGatewayCatalogStore {
                   )
                   .get(resultKey, runId)
             : null;
+        const keys = payload['resultKeys'];
+        delete payload['resultKeys'];
+        const indexed =
+            !exact &&
+            Array.isArray(keys) &&
+            keys.length === payload['resultCount'] &&
+            keys.every((k) => typeof k === 'string' && /^runtime-probe:[a-f0-9]{40}$/u.test(k)) &&
+            new Set(keys).size === keys.length
+                ? this.#db
+                      .prepare(
+                          `
+                SELECT p.payload_json FROM json_each(?) AS k
+                CROSS JOIN copilot_model_gateway_runtime_probe_results AS p ON p.result_key=k.value
+                WHERE p.run_id=? ORDER BY p.observed_at_ms ASC,p.result_key ASC
+            `,
+                      )
+                      .all(JSON.stringify(keys), runId)
+                : null;
         const rows = exact
             ? [exact]
-            : this.#db
+            : (indexed ??
+              this.#db
                   .prepare(
                       'SELECT payload_json FROM copilot_model_gateway_runtime_probe_results WHERE run_id = ? ORDER BY observed_at_ms ASC, result_key ASC',
                   )
-                  .all(runId);
+                  .all(runId));
         const results = rows.map((result) =>
             parsePayload(/** @type {{ payload_json: string }} */ (result).payload_json),
         );

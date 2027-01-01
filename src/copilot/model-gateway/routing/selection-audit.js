@@ -113,6 +113,7 @@ function selectedSummary(selected) {
     return {
         id: optionalString(model['id']),
         providerId: optionalString(model['providerId']),
+        providerProfile: optionalString(model['providerProfile']),
         providerModel: optionalString(model['providerModel']) ?? optionalString(model['id']),
         routeCandidateId: optionalString(model['routeCandidateId']),
         canonicalModelId: optionalString(model['canonicalModelId']),

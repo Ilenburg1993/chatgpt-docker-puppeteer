@@ -80,6 +80,7 @@ function summarizeSelectedRoute(route) {
     const accountAccess = optionalRecord(record['accountAccess']);
     return {
         providerId: optionalString(record['providerId']),
+        providerProfile: optionalString(record['providerProfile']),
         providerModel: optionalString(record['providerModel']),
         selectorSyntax: optionalString(record['selectorSyntax']) ?? optionalString(record['providerModel']),
         routeCandidateId: optionalString(record['routeCandidateId']),
@@ -173,6 +174,7 @@ function selectedRouteKey(selected) {
         optionalString(selected['providerId']) ?? 'provider:none',
         optionalString(selected['providerModel']) ?? 'model:none',
         optionalString(selected['selectorKind']) ?? 'selector:none',
+        ...(optionalString(selected['providerProfile']) ? [selected['providerProfile']] : []),
     ].join(':');
 }
 

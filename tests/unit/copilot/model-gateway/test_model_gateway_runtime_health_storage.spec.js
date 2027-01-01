@@ -761,8 +761,53 @@ it('reads a single probe by its existing primary key and preserves multi-result 
         };
         await store.writeRuntimeProbeRun({ runId: 'single', payload: { result }, results: [result] });
         expect((await store.readRuntimeProbeRunRecord('single'))?.['results']).toMatchObject([result]);
-        await store.writeRuntimeProbeRun({ runId: 'multi', results: [result, { ...result, kind: 'chat' }] });
-        expect((await store.readRuntimeProbeRunRecord('multi'))?.['results']).toHaveLength(2);
+        const now = Date.now() + 1000;
+        await store.writeRuntimeProbeRun({
+            runId: 'multi',
+            results: [
+                { ...result, observedAtMs: now + 1 },
+                { ...result, kind: 'chat', profile: 'team-a', observedAtMs: now },
+            ],
+        });
+        const batch = await store.readRuntimeProbeRunRecord('multi');
+        expect(batch?.['results']).toMatchObject([{ kind: 'chat' }, { kind: 'agent' }]);
+        expect(batch?.['payload']).not.toHaveProperty('resultKeys');
+        expect((await store.listLatestRuntimeHealthRecords())[0]).toMatchObject({
+            accountProfile: 'team-a',
+            lastSuccessAt: now,
+            agentProbeStatus: 'ok',
+            lastAgentProbeSuccessAt: now + 1,
+            probes: { agent: { accountProfile: 'team-b' } },
+        });
+        expect(
+            db
+                .prepare(
+                    "SELECT json_array_length(payload_json,'$.resultKeys') AS n FROM copilot_model_gateway_runtime_probe_runs WHERE run_id='multi'",
+                )
+                .get(),
+        ).toEqual({ n: 2 });
+        db.prepare(
+            "UPDATE copilot_model_gateway_runtime_probe_runs SET payload_json=json_remove(payload_json,'$.resultKeys') WHERE run_id='multi'",
+        ).run();
+        expect(await store.readRuntimeProbeRunRecord('multi')).toEqual(batch);
+        await store.writeRuntimeProbeRun({
+            runId: 'denied',
+            results: [
+                {
+                    ...result,
+                    ok: false,
+                    status: 'failed',
+                    observedAtMs: now + 2,
+                    providerFailure: { kind: 'auth', statusCode: 401 },
+                },
+            ],
+        });
+        expect((await store.listLatestRuntimeHealthRecords())[0]).toMatchObject({
+            accountProfile: 'team-a',
+            lastStatus: 'ok',
+            agentProbeStatus: 'failed',
+            probes: { agent: { accountProfile: 'team-b', lastFailureKind: 'auth', lastFailureStatusCode: 401 } },
+        });
     } finally {
         db.close();
     }
