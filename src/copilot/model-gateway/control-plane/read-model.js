@@ -409,7 +409,12 @@ function buildReadiness(diagnostics, maxSnapshotAgeHours, now) {
         optionalString(standby['status']) === 'ready' &&
         typeof standby['routeCount'] === 'number' &&
         standby['routeCount'] > 0 &&
-        optionalString(standby['selectedRouteKey']) !== null;
+        optionalString(standby['selectedRouteKey']) !== null &&
+        typeof standby['runtimeProofCount'] === 'number' &&
+        standby['runtimeProofCount'] > 0 &&
+        typeof standby['generatedAtMs'] === 'number' &&
+        standby['generatedAtMs'] <= now &&
+        now - standby['generatedAtMs'] < 86400000;
     const live = isRecord(diagnostics['latestLiveScenarioRun']) ? diagnostics['latestLiveScenarioRun'] : {};
     const liveReady = live['ok'] === true;
     const structuralReasons = [];

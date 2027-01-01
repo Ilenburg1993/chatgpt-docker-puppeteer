@@ -390,7 +390,7 @@ Em seguida, executar `model_gateway_workflow_plan`. Copiar os argumentos da etap
 
 A conta selecionada deve ter sua própria prova recente. Para perfis nomeados, uma rotação invalida sucessos anteriores. Uma observação positiva sem titular só é aproveitada quando existe um único perfil configurado para o provedor e nenhuma rotação conhecida. O seletor final exige observações atuais para confirmar uma rota nomeada. Um booleano histórico da linha principal não prova a alternativa. O bloqueio de autenticação acompanha a credencial e os limites 402/429 acompanham o grupo de cota. Falhas gerais do serviço continuam relevantes para as demais contas.
 
-A persistência ainda guarda a última observação por modelo, tarefa e modalidade. Se B sobrescrever a prova de A, A poderá precisar de nova sonda. O filtro evita a promoção indevida. A retenção simultânea das duas provas exige outra etapa.
+Na primeira revisão, a última observação de B podia substituir a de A. A rodada seguinte implementou a retenção por conta descrita abaixo.
 
 #### Procedimento para a LLM-B e o operador
 
@@ -406,6 +406,33 @@ A persistência ainda guarda a última observação por modelo, tarefa e modalid
 - Banco de trabalho com snapshot de 28/12/2026. O workflow apontou missing_capability:streaming apesar da prova de agente. A ferramenta de execução admitiu e completou a sonda dedicada com o perfil kilo, orçamento zero e dois deltas. O workflow passou de attention_required para planned_switch_recommended com o mesmo perfil nas etapas de planejamento e aplicação. Não foi executada uma troca na sessão do usuário. Persistem os avisos de standby ausente ou inválido e rebind direto sem comprovação nesse runtime.
 - SQLite em memória, 50.000 linhas de fundo, 10 resultados e 21 leituras por formato. Mediana de 0,112 ms com manifesto e 1,998 ms no formato legado. Ensaio local sem extrapolação para disco ou concorrência. Nenhum índice adicional no banco de trabalho.
 - Perfis independentes, cotas compartilhadas, rotação e a nova sugestão de recuperação foram exercitados em testes controlados. Continua pendente uma troca real entre duas contas independentes do mesmo provedor.
+
+### 2027-01-01 — Retorno à conta anterior e persistência de standby
+
+| Achado | Consequência | Correção verificada |
+| --- | --- | --- |
+| BUG-098 | A troca de conta substituía provas válidas de chat, agente e streaming da conta anterior. | Manter a observação mais recente por conta e modalidade no registro de saúde, inclusive durante a mesclagem sob bloqueio de escrita. |
+| BUG-099 | O planejamento de sondas e o ranking aplicavam regras diferentes ao histórico. | Ambos consultam a mesma projeção por conta. Uma falha de autenticação mais recente de A continua visível após o sucesso de B. |
+| BUG-100 | A ordenação para descarte considerava só o chat e podia retirar do histórico uma rota com sonda recente. | Ordenar pelos horários de chamada, agente e demais sondas, calculados uma vez por registro. |
+| BUG-101 | A serialização compacta do seletor descartava providerProfile. A recomendação de standby podia trocar apenas o modelo e manter a credencial anterior. | Propagar a conta pelo JSON compacto, exibir a conta no terminal e gerar comandos test e connect com perfil e modelo. Distinguir uma conta alternativa de outro modelo no mesmo provedor. |
+| BUG-102 | O armazenamento buscava routeKey em linhas que produzem selectedRouteKey. Um plano com provas podia ficar sem chave. | Gravar a chave estruturada da rota comprovada no payload e na coluna consultada pelo diagnóstico. Manter leitura do formato anterior. |
+| BUG-103 | A presença de chave genérica e a disponibilidade de um perfil nomeado podiam divergir. | Consultar a prontidão do perfil no provedor canônico. Quando o terminal ou CLI fornece o ambiente e o histórico, resolver a conta antes de avaliar as provas da seleção final. |
+
+#### Persistência e invalidação
+
+O campo opcional `accountEvidence` preserva até 64 observações por combinação de provedor, modelo e tarefa. Uma chamada normal e uma sonda dedicada de chat ocupam posições diferentes. O registro compacto contém identificadores, modalidade, horário, resultado e dados de falha ou espera. Não copia mensagens, cabeçalhos nem respostas. Em empate de horário a falha prevalece. Uma tentativa sem contato com o provedor não cria prova. As verificações de idade, rotação de credencial e grupo de cota continuam em vigor.
+
+O ledger em arquivo é a origem das observações simultâneas. O espelho SQLite preserva o campo e a leitura combina a prova espelhada com a sonda direta mais recente. A alteração é aditiva, sem migração de índices ou recuperação retroativa de dados já substituídos. Registros fora do limite podem exigir outra sonda. O diagnóstico de standby exige plano com menos de 24 horas, chave, rota e prova. A idade do plano não substitui a reavaliação da prova antes de trocar.
+
+#### Resultados e reprodução
+
+- A ferramenta real `model_gateway_workflow_plan` usou o catálogo de trabalho e um ledger temporário gravado por outro processo com perfis simulados. A sequência test-a → test-b → test-a levou 477, 389 e 396 ms, respectivamente. As três respostas recomendaram o perfil solicitado, com zero etapas de execução de sonda. Os tempos são observações individuais de planejamento local.
+- Testes de reinício confirmaram os horários originais das provas de cada conta. Dois processos gravaram a mesma modalidade na mesma rota com contas distintas. Outra verificação combinou uma prova espelhada de A e uma sonda direta de B no SQLite em memória.
+- A task `terminal:llm-b` iniciou em ambiente isolado. `/byok plan kilo` identificou o pool gratuito e `/byok test kilo` passou com a sessão preservada.
+- O banco de trabalho continha planos de agosto de 2026. O novo plano para repo_agent foi gerado com prova obrigatória. A leitura direta confirmou estado ready, conta kilo e comando `/byok connect kilo kilo-auto/free`. Existe uma rota e nenhuma alternativa nesse plano. O workflow deixou de emitir standby_plan_missing_or_invalid. Ainda informa necessidade de rebind sem comprovação direta no runtime.
+- Validação focada com 577 testes em 33 arquivos, TypeScript estrito de src/copilot, ESLint e Prettier no código alterado.
+
+Para recalcular sem chamar provedores, executar `npm run model-gateway:auto:standby -- --profile=repo_agent --selection-policy=require_runtime_proof --limit=12`. Conferir a conta, a prova e a quantidade de alternativas. Usar `--write-sqlite` para gravar o plano revisado. No terminal, consultar `/byok auto standby persisted profile:repo_agent 12`. A LLM-B deve recalcular o workflow e verificar o perfil nas etapas de planejamento e aplicação antes da troca. A confirmação após o turno é necessária para demonstrar a troca efetiva.
 
 ### Resultado da revisão dos 36 achados
 
@@ -492,8 +519,10 @@ As seções numeradas preservam o diagnóstico de origem para comparação. A ta
 - [ ] R6.2b.8b Separar identificadores persistentes do catálogo por perfil. Exigir evidência própria de cada provedor antes de separar novos tipos de limite.
 - [x] R6.2b.9 Medir lotes e formato legado em banco isolado e acelerar novas execuções sem migração de índices.
 - [x] R6.2b.10 Isolar provas antes do ranking, preservar a conta na seleção final e oferecer diagnóstico para streaming desconhecido.
-- [ ] R6.2b.11 Manter provas simultâneas por conta na persistência e medir releitura após A → B → A sem duplicar sondas.
-- [ ] R6.2b.12 Verificar standby e rebind após o turno em runtime isolado com duas credenciais independentes.
+- [x] R6.2b.11 Manter provas simultâneas por conta na persistência e medir releitura após A → B → A sem duplicar sondas.
+- [x] R6.2b.12a Validar o standby persistido e o perfil na recomendação real da ferramenta.
+- [ ] R6.2b.12b Verificar rebind após o turno em runtime isolado com duas credenciais independentes e comprovar uma rota alternativa após falha.
+- [ ] R6.2b.13 Distinguir a idade do plano da expiração individual das provas no diagnóstico persistido e consultar standby por tarefa.
 - [ ] R6.2c Integrar um provedor que comprove cobertura de uma sonda inteira para modelo de tarifa positiva e bloqueio de excedente. Ainda não há emissor real dessas autorizações.
 - [ ] R6.2d Antes de permitir promoção de rota coberta, exigir proteção contínua no envio, no reinício e entre processos. Medir separadamente a demora de abertura observada na última execução.
 - [ ] R6.3 Medir o tamanho real do envelope por modalidade e separar pesquisa opcional do custo básico apenas quando o adaptador garantir que não a utilizará.

@@ -15,6 +15,7 @@ import {
     MODEL_GATEWAY_SQLITE_SCHEMA_VERSION,
     MODEL_GATEWAY_SQLITE_TABLES,
 } from '#copilot/infra/public/database/sqlite/model-gateway-schema';
+import { accountEvidence } from '../health/account-evidence.js';
 import { normalizeModelGatewayAccountLimitState } from '../account-access/limits.js';
 import {
     auditModelGatewayValueRedaction,
@@ -675,6 +676,7 @@ function mergeRuntimeProbeIntoHealthRecord(record, probe) {
             Math.max(dateMs(record['lastAgentProbeSuccessAt']) ?? 0, dateMs(record['lastAgentProbeFailureAt']) ?? 0);
     return {
         ...record,
+        accountEvidence: accountEvidence(record, { probes: { [kind]: probeRecord } }),
         probes,
         ...(agentNewer
             ? {
@@ -3516,7 +3518,21 @@ export class SqliteModelGatewayCatalogStore {
             for (const plan of writable) {
                 const summary = isRecord(plan['summary']) ? plan['summary'] : {};
                 const routes = Array.isArray(plan['routes']) ? plan['routes'].filter(isRecord) : [];
-                const selectedRoute = routes.find((route) => route['source'] === 'selected') ?? routes[0];
+                const available = routes.filter(
+                    (route) =>
+                        route['hasRuntimeProof'] === true &&
+                        route['runtimeEnvStatus'] === 'ready' &&
+                        optionalString(route['selectedRouteKey']),
+                );
+                const selectedRoute =
+                    available.find((route) => route['source'] === 'selected') ??
+                    available[0] ??
+                    routes.find((route) => route['source'] === 'selected') ??
+                    routes[0];
+                const selectedRouteKey =
+                    optionalString(plan['selectedRouteKey']) ??
+                    optionalString(selectedRoute?.['selectedRouteKey']) ??
+                    optionalString(selectedRoute?.['routeKey']);
                 const generatedAtMs =
                     dateMs(plan['generatedAt']) ??
                     optionalInteger(plan['generatedAtMs']) ??
@@ -3534,7 +3550,10 @@ export class SqliteModelGatewayCatalogStore {
                 const runtimeProofCount =
                     optionalInteger(summary['runtimeProofCount']) ??
                     routes.filter((route) => route['hasRuntimeProof'] === true).length;
-                const status = optionalString(plan['status']) ?? (plan['ok'] === false ? 'blocked' : 'ready');
+                const status =
+                    plan['ready'] === false || plan['ok'] === false || !selectedRouteKey || !runtimeProofCount
+                        ? 'blocked'
+                        : (optionalString(plan['status']) ?? 'ready');
                 insert.run(
                     optionalString(plan['standbyPlanId']) ?? createStandbyPlanId(generatedAtMs),
                     routeProfile,
@@ -3542,11 +3561,12 @@ export class SqliteModelGatewayCatalogStore {
                     routeCount,
                     providerCount,
                     runtimeProofCount,
-                    optionalString(plan['selectedRouteKey']) ?? optionalString(selectedRoute?.['routeKey']),
+                    selectedRouteKey,
                     generatedAtMs,
                     optionalString(plan['source']) ?? 'unknown',
                     operationalPayloadJson({
                         ...plan,
+                        selectedRouteKey,
                         routeProfile,
                         status,
                         generatedAtMs,

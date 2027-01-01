@@ -8,7 +8,8 @@ import { randomUUID } from 'node:crypto';
  * sanitized health and route-decision outcomes without moving provider payloads into canonical metadata.
  */
 
-import { createProfileScopes } from '../account-access/profile-access.js';
+import { createAccountSelector } from '../probes/admission.js';
+import { createAllowanceLookup, createProfileScopes } from '../account-access/profile-access.js';
 import { readModelGatewayByokProfileSummaries } from '../profiles/env-profile-store.js';
 import { resolveModelGatewayAccountResetWindow } from '../account-access/reset-windows.js';
 import { classifyByokProviderFailure } from '../health/provider-failure.js';
@@ -574,6 +575,7 @@ export function buildModelGatewayRuntimeSelectorProbeEnv(selected, baseEnv = pro
 /**
  * @param {Record<string, unknown> | null} selected
  * @param {Record<string, string | undefined>} [baseEnv]
+ * @param {ReturnType<typeof readModelGatewayByokProfileSummaries>} [profiles]
  * @returns {{
  *     providerId: string | null;
  *     providerModel: string | null;
@@ -585,10 +587,26 @@ export function buildModelGatewayRuntimeSelectorProbeEnv(selected, baseEnv = pro
  *     missingRecommendedKeys: string[];
  * }}
  */
-export function evaluateModelGatewayRuntimeSelectorRouteEnv(selected, baseEnv = process.env) {
+export function evaluateModelGatewayRuntimeSelectorRouteEnv(selected, baseEnv = process.env, profiles) {
     const env = buildModelGatewayRuntimeSelectorProbeEnv(selected, baseEnv);
     const providerId = optionalString(selected?.['providerId']);
-    const requirement = providerId ? evaluateModelGatewayProviderEnvRequirements({ env, providerId })[0] : null;
+    const profile = optionalString(selected?.['providerProfile']);
+    const account = profile
+        ? (profiles ?? readModelGatewayByokProfileSummaries(baseEnv)).find(
+              (p) =>
+                  p.name === profile && canonicalGatewayProviderId(p.preset) === canonicalGatewayProviderId(providerId),
+          )
+        : null;
+    const requirement = profile
+        ? {
+              status: account?.ready ? /** @type {const} */ ('ready') : /** @type {const} */ ('missing'),
+              configuredKeys: account?.ready ? ['COPILOT_BYOK_PROFILE'] : [],
+              missingRequiredKeys: account?.ready ? [] : ['COPILOT_BYOK_PROFILE'],
+              missingRecommendedKeys: [],
+          }
+        : providerId
+          ? evaluateModelGatewayProviderEnvRequirements({ env, providerId })[0]
+          : null;
     return {
         providerId,
         providerModel: optionalString(selected?.['providerModel']),
@@ -888,6 +906,7 @@ function candidateBlockReasons(candidate) {
  *     rejectionReasonCounts: Record<string, number>;
  *     topBlockedRoutes: {
  *         label: string;
+ *         providerProfile:string|null;
  *         providerId: string | null;
  *         providerModel: string | null;
  *         reasons: string[];
@@ -909,6 +928,7 @@ function summarizeRuntimeSelectorAlternatives(candidateEvaluations) {
         if (topBlockedRoutes.length < 24) {
             topBlockedRoutes.push({
                 label: optionalString(candidate['label']) ?? 'candidate',
+                providerProfile: optionalString(selected?.['providerProfile']),
                 providerId,
                 providerModel: optionalString(selected?.['providerModel']),
                 reasons,
@@ -958,13 +978,16 @@ export function buildModelGatewayRuntimeProofCommands(alternativeSummary, option
             ? row['reasons'].map(optionalString).filter((item) => item !== null)
             : [];
         const needsAgentProbe = reasons.some((reason) =>
-            /agent_probe_(?:missing|not_verified|failed)|runtime_probe_failed:agent/iu.test(reason),
+            /agent_probe_(?:missing|not_verified|failed|stale)|runtime_probe_failed:agent/iu.test(reason),
         );
         const needsChatProbe = reasons.some((reason) => /chat_health_failed|health_unknown/iu.test(reason));
         if (!needsAgentProbe && !needsChatProbe) continue;
+        const profile = optionalString(row?.['providerProfile']);
         /** @type {'agent' | 'chat'} */
-        const mode = needsAgentProbe ? 'agent' : 'chat';
-        const command = `/byok probe ${mode} provider:${providerId} model:${providerModel} timeout:${timeoutMs}`;
+        const mode = needsAgentProbe || profile ? 'agent' : 'chat';
+        const command = profile
+            ? `/byok test ${profile} ${providerModel}`
+            : `/byok probe ${mode} provider:${providerId} model:${providerModel} timeout:${timeoutMs}`;
         if (seen.has(command)) continue;
         seen.add(command);
         commands.push({ mode, providerId, providerModel, command, reasons });
@@ -1001,6 +1024,16 @@ function runtimeSelectorStandbyCommands(selected, timeoutMs) {
     const providerId = optionalString(selected?.['providerId']);
     const providerModel = optionalString(selected?.['providerModel']);
     const model = runtimeSelectorRouteModel(selected);
+    const account = optionalString(selected?.['providerProfile']);
+    if (account && providerModel)
+        return {
+            probeAgent: `/byok test ${account} ${providerModel}`,
+            probeChat: null,
+            liveModel: null,
+            provider: `/byok connect ${account} ${providerModel}`,
+            persistProvider: null,
+            explicitNewSession: '/session sdk next new',
+        };
     return {
         probeAgent:
             providerId && providerModel
@@ -1020,10 +1053,10 @@ function runtimeSelectorStandbyCommands(selected, timeoutMs) {
 /**
  * @param {{
  *     hasRuntimeProof: boolean;
- *     standbyClass: 'selected_route' | 'new_model_same_provider' | 'new_provider';
+ *     standbyClass: 'selected_route' | 'new_model_same_provider' | 'new_account' | 'new_provider';
  *     commands: ReturnType<typeof runtimeSelectorStandbyCommands>;
  * }} row
- * @returns {{ action: 'probe_agent' | 'live_model' | 'unavailable'; command: string | null }}
+ * @returns {{ action: 'probe_agent' | 'live_model' | 'connect_profile' | 'unavailable'; command: string | null }}
  */
 function runtimeSelectorStandbyRecommendation(row) {
     if (!row.hasRuntimeProof) {
@@ -1032,6 +1065,8 @@ function runtimeSelectorStandbyRecommendation(row) {
             command: row.commands.probeAgent,
         };
     }
+    if (!row.commands.liveModel && row.commands.provider)
+        return { action: 'connect_profile', command: row.commands.provider };
     return {
         action: row.commands.liveModel ? 'live_model' : 'unavailable',
         command: row.commands.liveModel,
@@ -1047,6 +1082,7 @@ function runtimeSelectorStandbyRecommendation(row) {
  *     source: 'selected' | 'candidate_alternative';
  *     selectedRouteKey: string | null;
  *     providerId: string | null;
+ *     providerProfile:string|null;
  *     providerModel: string | null;
  *     selectorSyntax: string | null;
  *     routeLayer: string | null;
@@ -1055,8 +1091,8 @@ function runtimeSelectorStandbyRecommendation(row) {
  *     score: number | null;
  *     hasRuntimeProof: boolean;
  *     needsProbe: boolean;
- *     standbyClass: 'selected_route' | 'new_model_same_provider' | 'new_provider';
- *     recommendedAction: 'probe_agent' | 'live_model' | 'unavailable';
+ *     standbyClass: 'selected_route' | 'new_model_same_provider' | 'new_account' | 'new_provider';
+ *     recommendedAction: 'probe_agent' | 'live_model' | 'connect_profile' | 'unavailable';
  *     recommendedCommand: string | null;
  *     runtimeEnvStatus: string | null;
  *     reasons: string[];
@@ -1076,6 +1112,7 @@ export function buildModelGatewayRuntimeStandbyRoutes(runtimeSelectorPlan, optio
     const rows = [];
     for (const route of runtimeSelectorPlan.routes) {
         const selectedProviderId = optionalString(optionalRecord(route.selected)?.['providerId']);
+        const selectedAccount = optionalString(optionalRecord(route.selected)?.['providerProfile']);
         const candidates = [
             ...(includeSelected && route.selected
                 ? [
@@ -1105,12 +1142,14 @@ export function buildModelGatewayRuntimeStandbyRoutes(runtimeSelectorPlan, optio
             const providerId = optionalString(selected['providerId']);
             const hasRuntimeProof = candidate.hasRuntimeProof === true;
             rank += 1;
-            /** @type {'selected_route' | 'new_model_same_provider' | 'new_provider'} */
+            /** @type {'selected_route' | 'new_model_same_provider' | 'new_account' | 'new_provider'} */
             const standbyClass =
                 candidate.source === 'selected'
                     ? 'selected_route'
                     : providerId && selectedProviderId && providerId === selectedProviderId
-                      ? 'new_model_same_provider'
+                      ? optionalString(selected['providerProfile']) !== selectedAccount
+                          ? 'new_account'
+                          : 'new_model_same_provider'
                       : 'new_provider';
             const commands = runtimeSelectorStandbyCommands(selected, timeoutMs);
             const recommendation = runtimeSelectorStandbyRecommendation({
@@ -1124,6 +1163,7 @@ export function buildModelGatewayRuntimeStandbyRoutes(runtimeSelectorPlan, optio
                 source: candidate.source,
                 selectedRouteKey: optionalString(candidate.selectedRouteKey) ?? routeKey(selected),
                 providerId,
+                providerProfile: optionalString(selected['providerProfile']),
                 providerModel: optionalString(selected['providerModel']),
                 selectorSyntax: runtimeSelectorRouteModel(selected),
                 routeLayer: routeMetadataString(selected, 'routeLayer'),
@@ -1170,6 +1210,7 @@ export function buildModelGatewayRuntimeStandbyRoutes(runtimeSelectorPlan, optio
  *         needsProbeCount: number;
  *         providerCount: number;
  *         selectedRouteCount: number;
+ *         newAccountCount:number;
  *         newModelSameProviderCount: number;
  *         newProviderCount: number;
  *         sameBoundaryCommandCount: number;
@@ -1196,7 +1237,9 @@ export function buildModelGatewayRuntimeStandbyPlan(runtimeSelectorPlan, options
     return {
         schema: 'model-gateway-runtime-standby-plan',
         ok: routes.length > 0 && runtimeSelectorPlan.ready === true,
-        ready: routes.some((row) => row.hasRuntimeProof && !row.needsProbe),
+        ready:
+            runtimeSelectorPlan.ready === true &&
+            routes.some((row) => row.hasRuntimeProof && row.runtimeEnvStatus === 'ready' && row.selectedRouteKey),
         generatedAt: new Date().toISOString(),
         profileId: optionalString(options.profileId),
         selectorOk: runtimeSelectorPlan.ok === true,
@@ -1209,6 +1252,7 @@ export function buildModelGatewayRuntimeStandbyPlan(runtimeSelectorPlan, options
             needsProbeCount: routes.filter((row) => row.needsProbe).length,
             providerCount: new Set(routes.map((row) => row.providerId).filter(Boolean)).size,
             selectedRouteCount: routes.filter((row) => row.standbyClass === 'selected_route').length,
+            newAccountCount: routes.filter((row) => row.standbyClass === 'new_account').length,
             newModelSameProviderCount: routes.filter((row) => row.standbyClass === 'new_model_same_provider').length,
             newProviderCount: routes.filter((row) => row.standbyClass === 'new_provider').length,
             sameBoundaryCommandCount: routes.filter((row) => row.commands.liveModel).length,
@@ -1405,17 +1449,27 @@ export function buildModelGatewayRuntimeSelectorPlan(selectionPolicyOrTrace, opt
         (Array.isArray(options.runtimeHealthRecords)
             ? createGatewayRuntimeHealthIndex(options.runtimeHealthRecords)
             : null);
+    const env = options.env ?? process.env;
+    const profiles = readModelGatewayByokProfileSummaries(env);
+    const scopes = createProfileScopes(env);
+    const selectAccount =
+        options.env && sharedIndex && profiles.length
+            ? createAccountSelector(
+                  profiles,
+                  sharedIndex.records,
+                  dateMs(options.now) ?? Date.now(),
+                  createAllowanceLookup(env),
+                  env['COPILOT_BYOK_PROFILE'],
+                  scopes,
+              )
+            : null;
     /** @type {ReturnType<typeof createAccountHealthIndexLookup>|undefined} */
     let scopedIndexFor;
     /** @param {Record<string,unknown>} selected */
     function scopedIndex(selected) {
-        const env = options.env ?? process.env;
-        scopedIndexFor ??= createAccountHealthIndexLookup(
-            sharedIndex?.records ?? [],
-            readModelGatewayByokProfileSummaries(env),
-            createProfileScopes(env),
-            (m) => ({ profile: optionalString(m['providerProfile']) }),
-        );
+        scopedIndexFor ??= createAccountHealthIndexLookup(sharedIndex?.records ?? [], profiles, scopes, (m) => ({
+            profile: optionalString(m['providerProfile']),
+        }));
         return scopedIndexFor(selected);
     }
     const selectedRouteKeysForPlan = new Set();
@@ -1423,11 +1477,17 @@ export function buildModelGatewayRuntimeSelectorPlan(selectionPolicyOrTrace, opt
     const routes = rows.map((row) => {
         const profileId = optionalString(row['profileId']) ?? 'unknown';
         const candidateEvaluations = selectedCandidatesFromPolicyRow(row).map(({ label, selected: rawSelected }) => {
-            const selected = runtimeRoute(rawSelected);
+            const rawRoute = runtimeRoute(rawSelected);
+            const account =
+                rawRoute && selectAccount
+                    ? selectAccount(rawRoute.providerId, rawRoute.providerModel, rawRoute.providerProfile)
+                    : null;
+            const selected =
+                rawRoute && account?.profile ? { ...rawRoute, providerProfile: account.profile } : rawRoute;
             const runtimeHealthSource = selected?.['providerProfile'] ? scopedIndex(selected) : sharedIndex;
             const historicalRuntimeProof =
                 (label === 'selected' && row['hasRuntimeProof'] === true) || selected?.['hasRuntimeProof'] === true;
-            const runtimeEnv = selected ? evaluateModelGatewayRuntimeSelectorRouteEnv(selected, options.env) : null;
+            const runtimeEnv = selected ? evaluateModelGatewayRuntimeSelectorRouteEnv(selected, env, profiles) : null;
             const runtimeHealth =
                 selected && runtimeHealthSource
                     ? evaluateGatewayModelHealthRoute(selected, {
@@ -1466,7 +1526,8 @@ export function buildModelGatewayRuntimeSelectorPlan(selectionPolicyOrTrace, opt
                       })
                     : null;
             const runtimeEnvBlocked = requireRuntimeEnvReady && runtimeEnv?.status !== 'ready';
-            const accountAccessBlocked = selected !== null && !routeAccountCanAttempt(selected);
+            const accountAccessBlocked =
+                Boolean(account?.reason) || (selected !== null && !routeAccountCanAttempt(selected));
             const runtimeHealthBlocked = runtimeHealth?.include === false;
             const providerCooldownBlocked = providerCooldown?.include === false;
             const failedProbeKinds = Array.isArray(options.blockFailedProbeKinds)

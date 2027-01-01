@@ -1,5 +1,10 @@
 // @ts-check
 
+import {
+    createAccountHealthIndexLookup,
+    evaluateGatewayModelHealthRoute,
+} from '../../../../src/copilot/model-gateway/routing/health-routing.js';
+import { planModelGatewayProbeBackoff } from '../../../../src/copilot/model-gateway/probes/backoff-planner.js';
 import { createAccountBackoff } from '../../../../src/copilot/model-gateway/probes/admission.js';
 import { createProfileScopes } from '../../../../src/copilot/model-gateway/account-access/profile-access.js';
 import { execFile } from 'node:child_process';
@@ -76,6 +81,7 @@ describe('BYOK provider chat health state', () => {
             await writeFile(base+id,'ready');
             while(!await access(base+(id==='1'?'2':'1')).then(()=>true,()=>false)) await pause(5);
             const target={providerId:'fixture',providerModel:'shared'};
+            h.recordByokProviderModelAgentProbeSuccess({...target,accountProfile:id,providerModel:'dual'});
             if(id==='1') h.recordByokProviderModelAgentProbeSuccess(target);
             else h.recordByokProviderModelCallSuccess(target);
             h.recordByokProviderModelCallSuccess({...target,providerModel:id});
@@ -100,9 +106,88 @@ describe('BYOK provider chat health state', () => {
             lastStatus: 'ok',
             agentProbeStatus: 'ok',
         });
+        const dual = readByokProviderModelHealth({ providerId: 'fixture', providerModel: 'dual' });
+        expect(dual?.accountEvidence?.map((f) => f.accountProfile).sort()).toEqual(['1', '2']);
         for (const id of ['1', '2'])
             expect(readByokProviderModelHealth({ providerId: 'fixture', providerModel: id })?.lastStatus).toBe('ok');
     }, 15000);
+
+    it('restaura A e B sem transferir provas e mantém a falha da conta após reinício', async () => {
+        await useTempHealthPath();
+        const target = { providerId: 'openrouter', providerModel: 'openrouter/free', routeProfile: 'repo_agent' };
+        const profiles = ['a', 'b'].map((name) => ({ name, preset: 'openrouter' }));
+        const scopes = createProfileScopes({
+            COPILOT_BYOK_PROFILES_JSON: JSON.stringify(
+                Object.fromEntries(
+                    profiles.map((p) => [p.name, { preset: p.preset, apiKey: p.name, model: target.providerModel }]),
+                ),
+            ),
+        });
+        async function reload() {
+            await flushByokProviderHealth();
+            resetByokProviderHealthForTests();
+            return (await readHydratedByokProviderHealthSnapshot({ refresh: true })).records;
+        }
+        for (const [accountProfile, timestamp] of Object.entries({ a: 1000, b: 2000 })) {
+            const id = { ...target, accountProfile, timestamp };
+            recordByokProviderModelCallSuccess(id);
+            recordByokProviderModelAgentProbeSuccess(id);
+            recordByokProviderModelProbeResult({
+                ...id,
+                probeKind: 'streaming',
+                status: 'ok',
+                ok: true,
+                providerAttempted: true,
+            });
+            await reload();
+        }
+        const records = await reload();
+        /** @param {string} profile @param {typeof records} rows */
+        function decision(profile, rows) {
+            const index = createAccountHealthIndexLookup(rows, profiles, scopes, () => ({ profile }));
+            return evaluateGatewayModelHealthRoute(target, {
+                runtimeHealthIndex: index(target),
+                routeProfile: target.routeProfile,
+                now: 4000,
+                requireAgentProbeOk: true,
+            });
+        }
+        for (const profile of ['a', 'b', 'a']) {
+            const result = decision(profile, records);
+            expect(result.include).toBe(true);
+            expect(result.runtimeProof).toMatchObject({
+                chatFresh: true,
+                agentFresh: true,
+                latestProofAt: profile === 'a' ? 1000 : 2000,
+                freshProbeKinds: ['agent', 'streaming'],
+            });
+        }
+        recordByokProviderModelProbeResult({
+            ...target,
+            accountProfile: 'a',
+            timestamp: 3000,
+            probeKind: 'agent',
+            status: 'failed',
+            ok: false,
+            providerAttempted: true,
+            failureStatusCode: 401,
+            failureKind: 'auth',
+            message: 'discard-me',
+        });
+        recordByokProviderModelAgentProbeSuccess({ ...target, accountProfile: 'b', timestamp: 3500 });
+        const after = await reload();
+        expect(decision('a', after).include).toBe(false);
+        expect(decision('b', after).include).toBe(true);
+        expect(JSON.stringify(after[0]?.accountEvidence)).not.toContain('discard-me');
+        const opts = {
+            recommendations: [{ ...target, probeKinds: ['agent'] }],
+            now: 4000,
+            scopes,
+            healthRecords: after,
+        };
+        expect(planModelGatewayProbeBackoff({ ...opts, accountFor: () => 'a' }).deferred).toHaveLength(1);
+        expect(planModelGatewayProbeBackoff({ ...opts, accountFor: () => 'b' }).ready).toHaveLength(1);
+    });
 
     it('atualiza um leitor aberto após escrita externa e remoção sem perder alterações locais', async () => {
         const file = await useTempHealthPath();

@@ -327,6 +327,7 @@ export async function buildTerminalByokGatewayAutoStatus(rest, options = {}) {
     const policyResolution = resolveModelGatewaySelectionPolicy(comparison, { mode: 'prefer_runtime_proved' });
     const runtimeSelectorPlan = buildModelGatewayRuntimeSelectorPlan(policyResolution, {
         source: 'terminal-byok-auto-status',
+        env: process.env,
         runtimeHealthRecords: healthRecords,
     });
     const inventory = await readTerminalSdkSessionInventoryForAutomation();

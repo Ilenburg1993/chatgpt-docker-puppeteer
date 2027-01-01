@@ -8,6 +8,7 @@
  * @module copilot/model-gateway/routing/health-routing
  */
 
+import { accountHealthView } from '../health/account-evidence.js';
 import { canonicalGatewayProviderId } from '../providers/endpoints/index.js';
 import { isCapabilityOnlyProbeFailure } from '../probes/attribution.js';
 import {
@@ -314,10 +315,9 @@ function healthRecordMatchesProviderModel(record, identity) {
 function latestHealthRecordsFirst(records) {
     return records
         .filter((record) => record && typeof record === 'object' && !Array.isArray(record))
-        .sort(
-            (left, right) =>
-                byokProviderHealthRecordLastObservedAt(right) - byokProviderHealthRecordLastObservedAt(left),
-        );
+        .map((row) => ({ row, at: byokProviderHealthRecordLastObservedAt(row) }))
+        .sort((a, b) => b.at - a.at)
+        .map((item) => item.row);
 }
 
 /**
@@ -870,61 +870,7 @@ export function createAccountHealthIndexLookup(records, profiles, scopes, admiss
             !changed &&
             profiles.filter((p) => canonicalGatewayProviderId(p.preset) === canonicalGatewayProviderId(provider))
                 .length === 1;
-        /** @param {Record<string,unknown>} slot @param {unknown} at @param {boolean} ok */
-        function keep(slot, at, ok) {
-            if (!name) return false;
-            const owner = optionalString(slot['accountProfile']);
-            const code = slot['lastFailureStatusCode'];
-            const kind = slot['lastFailureKind'];
-            if (!ok && (code === 429 || code === 402 || kind === 'credits' || kind === 'rate-limit'))
-                return !owner || owner === name || scopes.sameQuota(name, owner);
-            if (!ok && code !== 401 && kind !== 'auth') return true;
-            if (!owner) return legacy;
-            if (owner !== name && (ok || !scopes.sameCredential(name, owner))) return false;
-            const cutoff = owner === name ? changed : Math.max(changed, scopes.changedAt(owner));
-            return !cutoff || (typeof at === 'number' && at >= cutoff);
-        }
-        const rows = (all.provider.get(provider) ?? []).map((row) => {
-            const slots = isRecord(row['probes']) ? row['probes'] : {};
-            const probes = Object.fromEntries(
-                Object.entries(slots).filter(
-                    ([, p]) =>
-                        isRecord(p) && p['providerAttempted'] !== false && keep(p, p['lastAt'], p['ok'] === true),
-                ),
-            );
-            const agent = isRecord(probes['agent']) ? probes['agent'] : null;
-            const legacyAgent = legacy && !slots['agent'];
-            const ok = row['lastStatus'] === 'ok';
-            const chat = row['lastStatus'] && keep(row, ok ? row['lastSuccessAt'] : row['lastFailureAt'], ok);
-            return {
-                ...row,
-                probes,
-                lastStatus: chat ? row['lastStatus'] : null,
-                lastSuccessAt: chat && ok ? row['lastSuccessAt'] : null,
-                lastFailureAt: chat && !ok ? row['lastFailureAt'] : null,
-                agentProbeStatus: agent
-                    ? agent['ok']
-                        ? 'ok'
-                        : 'failed'
-                    : legacyAgent
-                      ? row['agentProbeStatus']
-                      : null,
-                lastAgentProbeSuccessAt: agent
-                    ? agent['ok']
-                        ? agent['lastAt']
-                        : null
-                    : legacyAgent
-                      ? row['lastAgentProbeSuccessAt']
-                      : null,
-                lastAgentProbeFailureAt: agent
-                    ? !agent['ok']
-                        ? agent['lastAt']
-                        : null
-                    : legacyAgent
-                      ? row['lastAgentProbeFailureAt']
-                      : null,
-            };
-        });
+        const rows = (all.provider.get(provider) ?? []).map((row) => accountHealthView(row, name, scopes, legacy));
         const index = createGatewayRuntimeHealthIndex(rows);
         cache.set(key, index);
         return index;

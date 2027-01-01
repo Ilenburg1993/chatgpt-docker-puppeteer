@@ -1,4 +1,5 @@
 // @ts-check
+import { accountHealthView } from '../health/account-evidence.js';
 /**
  * Backoff-aware pre-runtime probe planning.
  *
@@ -207,30 +208,12 @@ export function planModelGatewayProbeBackoff(input = {}) {
             });
             continue;
         }
-        /** Unattributed and model-wide failures remain conservative.
-         * @param {unknown} row */
-        const applies = (row) => {
-            if (!account || !input.scopes || !isRecord(row)) return true;
-            const source = optionalString(row['accountProfile']);
-            if (!source) return true;
-            const observed = row['lastAt'] ?? row['lastFailureAt'];
-            if (
-                (row['lastFailureStatusCode'] === 401 || row['lastFailureKind'] === 'auth') &&
-                typeof observed === 'number' &&
-                observed < (input.scopes.changedAt?.(source) ?? 0)
-            )
-                return false;
-            if (source === account) return true;
-            const code = row['lastFailureStatusCode'];
-            const failure = row['lastFailureKind'];
-            if (code === 401 || failure === 'auth') return input.scopes.sameCredential(account, source);
-            if (code === 402 || code === 429 || failure === 'credits' || failure === 'rate-limit')
-                return input.scopes.sameQuota(account, source);
-            return true;
-        };
-        const runtimeLimit = healthRecords
-            .filter(applies)
+        const relevant = healthRecords
             .filter((health) => healthMatchesRecommendation(health, identity))
+            .map((health) =>
+                account && input.scopes ? accountHealthView(health, account, input.scopes, true) : health,
+            );
+        const runtimeLimit = relevant
             .map((health) => runtimeRateLimitState(health, nowMs))
             .find((limits) => limits.active);
         if (runtimeLimit) {
@@ -242,17 +225,9 @@ export function planModelGatewayProbeBackoff(input = {}) {
             });
             continue;
         }
-        const runtimeProbeCooldown = healthRecords
-            .filter((health) => healthMatchesRecommendation(health, identity))
+        const runtimeProbeCooldown = relevant
             .flatMap((health) =>
-                probeKinds
-                    .filter((kind) =>
-                        applies(
-                            (isRecord(health['probes']) ? health['probes'][kind] : null) ??
-                                (kind === 'agent' ? health : null),
-                        ),
-                    )
-                    .map((kind) => runtimeProbeFailureState(health, kind, nowMs, probeFailureCooldownSeconds)),
+                probeKinds.map((kind) => runtimeProbeFailureState(health, kind, nowMs, probeFailureCooldownSeconds)),
             )
             .find((state) => state.active);
         if (runtimeProbeCooldown) {

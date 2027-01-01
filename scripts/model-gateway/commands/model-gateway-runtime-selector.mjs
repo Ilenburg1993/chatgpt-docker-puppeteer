@@ -679,6 +679,7 @@ function compactSelectedRoute(/** @type {unknown} */ selected) {
         id: typeof row['id'] === 'string' ? row['id'] : null,
         providerId: typeof row['providerId'] === 'string' ? row['providerId'] : null,
         providerModel: typeof row['providerModel'] === 'string' ? row['providerModel'] : null,
+        providerProfile: typeof row['providerProfile'] === 'string' ? row['providerProfile'] : null,
         selectorSyntax: typeof row['selectorSyntax'] === 'string' ? row['selectorSyntax'] : null,
         routeProfile: typeof row['routeProfile'] === 'string' ? row['routeProfile'] : null,
         routeLayer: typeof row['routeLayer'] === 'string' ? row['routeLayer'] : null,

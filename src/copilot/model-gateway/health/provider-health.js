@@ -10,6 +10,7 @@
  * @module copilot/model-gateway/health/provider-health
  */
 
+import { accountEvidence } from './account-evidence.js';
 import { accountSignals } from './account-signals.js';
 import { createConfiguredFsGrant, createConfiguredFsIo } from '#copilot/infra/public/composition/filesystem/configured';
 import { redactSecretText } from '#copilot/infra/public/observability/redaction';
@@ -23,6 +24,7 @@ const DEFAULT_BYOK_PROVIDER_HEALTH_PATH = join(process.cwd(), 'data', 'copilot-t
 
 /**
  * @typedef {object} ByokProviderHealthRecord
+ * @property {ReturnType<typeof accountEvidence>} [accountEvidence]
  * @property {ReturnType<typeof accountSignals>} [accountSignals]
  * @property {string|null} [accountProfile]
  * @property {string} key
@@ -458,6 +460,7 @@ function normalizeRecord(value) {
     }
     const record = {
         key: healthKey(identity),
+        accountEvidence: accountEvidence(value),
         accountSignals: accountSignals(value),
         accountProfile: normalizePart(typeof value['accountProfile'] === 'string' ? value['accountProfile'] : null),
         routeProfile: identity.routeProfile,
@@ -514,6 +517,11 @@ export function byokProviderHealthRecordKey(value) {
 export function byokProviderHealthRecordLastObservedAt(value) {
     const record = normalizeRecord(value);
     if (!record) return 0;
+    return observedAt(record);
+}
+
+/** @param {ByokProviderHealthRecord} record */
+function observedAt(record) {
     const direct = Math.max(
         record.lastFailureAt ?? 0,
         record.lastSuccessAt ?? 0,
@@ -542,11 +550,7 @@ export function mergeByokProviderHealthRecords(...recordSets) {
 
 function pruneByokProviderHealth() {
     if (_byokProviderHealthByKey.size <= MAX_BYOK_PROVIDER_HEALTH_RECORDS) return;
-    const entries = [..._byokProviderHealthByKey.values()].sort((a, b) => {
-        const aTime = Math.max(a.lastFailureAt ?? 0, a.lastSuccessAt ?? 0);
-        const bTime = Math.max(b.lastFailureAt ?? 0, b.lastSuccessAt ?? 0);
-        return bTime - aTime;
-    });
+    const entries = listByokProviderModelHealth();
     _byokProviderHealthByKey.clear();
     for (const entry of entries.slice(0, MAX_BYOK_PROVIDER_HEALTH_RECORDS)) {
         _byokProviderHealthByKey.set(entry.key, entry);
@@ -623,6 +627,7 @@ function mergeObservations(disk, local) {
         if ((probe.lastAt ?? 0) >= (probes[kind]?.lastAt ?? 0)) probes[kind] = probe;
     return {
         ...chat,
+        accountEvidence: accountEvidence(disk, local),
         accountSignals: accountSignals(disk, local),
         probes,
         agentProbeStatus: agent.agentProbeStatus,
@@ -847,6 +852,7 @@ export function recordByokProviderModelCallFailure(input) {
     _byokProviderHealthByKey.set(key, {
         key,
         ...identity,
+        accountEvidence: accountEvidence(previous),
         accountSignals: accountSignals(previous),
         accountProfile: input.accountProfile ?? null,
         lastStatus: 'failed',
@@ -898,6 +904,7 @@ export function recordByokProviderModelCallSuccess(input) {
     _byokProviderHealthByKey.set(key, {
         key,
         ...identity,
+        accountEvidence: accountEvidence(previous),
         accountSignals: accountSignals(previous),
         accountProfile: input.accountProfile ?? null,
         lastStatus: 'ok',
@@ -928,6 +935,7 @@ export function recordByokProviderModelCallSuccess(input) {
 
 /**
  * @param {{
+ *     accountProfile?:string|null;
  *     routeProfile?: string | null;
  *     providerId?: string | null;
  *     providerModel?: string | null;
@@ -953,6 +961,7 @@ export function recordByokProviderModelAgentProbeFailure(input) {
 
 /**
  * @param {{
+ *     accountProfile?:string|null;
  *     routeProfile?: string | null;
  *     providerId?: string | null;
  *     providerModel?: string | null;
@@ -1026,6 +1035,7 @@ export function recordByokProviderModelProbeResult(input) {
     _byokProviderHealthByKey.set(key, {
         key,
         ...identity,
+        accountEvidence: accountEvidence(previous),
         accountSignals: accountSignals(previous),
         accountProfile: previous?.accountProfile ?? null,
         lastStatus: previous?.lastStatus ?? null,
@@ -1083,21 +1093,10 @@ export function readByokProviderModelHealth(input) {
  * @returns {ByokProviderHealthRecord[]}
  */
 export function listByokProviderModelHealth() {
-    return [..._byokProviderHealthByKey.values()].sort((a, b) => {
-        const aTime = Math.max(
-            a.lastFailureAt ?? 0,
-            a.lastSuccessAt ?? 0,
-            a.lastAgentProbeFailureAt ?? 0,
-            a.lastAgentProbeSuccessAt ?? 0,
-        );
-        const bTime = Math.max(
-            b.lastFailureAt ?? 0,
-            b.lastSuccessAt ?? 0,
-            b.lastAgentProbeFailureAt ?? 0,
-            b.lastAgentProbeSuccessAt ?? 0,
-        );
-        return bTime - aTime;
-    });
+    return [..._byokProviderHealthByKey.values()]
+        .map((record) => ({ record, at: observedAt(record) }))
+        .sort((a, b) => b.at - a.at)
+        .map((item) => item.record);
 }
 
 /**

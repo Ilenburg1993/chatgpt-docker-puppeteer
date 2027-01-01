@@ -2,6 +2,8 @@
 
 import { adaptBetterSqliteDatabase } from '#copilot/infra/public/testing/database/sqlite';
 import {
+    buildModelGatewayRuntimeSelectorPlan,
+    buildModelGatewayRuntimeStandbyPlan,
     MODEL_GATEWAY_SQLITE_SCHEMA_SQL,
     MODEL_GATEWAY_SQLITE_SCHEMA_VERSION,
     SqliteModelGatewayCatalogStore,
@@ -58,6 +60,42 @@ describe('Model Gateway runtime-health SQLite storage', () => {
     afterEach(() => {
         restoreByokProviderHealthPersistenceStoreForTests();
         resetByokProviderHealthForTests();
+    });
+
+    it('mantém a prova espelhada de A ao sobrepor uma sonda direta de B no SQLite', async () => {
+        const db = await memoryDatabase();
+        try {
+            const store = new SqliteModelGatewayCatalogStore({ db: adaptBetterSqliteDatabase(db) });
+            const target = { providerId: 'kilo', providerModel: 'kilo-auto/free', routeProfile: 'repo_agent' };
+            await store.writeRuntimeHealthRecords([
+                {
+                    ...target,
+                    agentProbeStatus: 'ok',
+                    lastAgentProbeSuccessAt: 1000,
+                    probes: {
+                        agent: {
+                            kind: 'agent',
+                            status: 'ok',
+                            ok: true,
+                            accountProfile: 'a',
+                            providerAttempted: true,
+                            lastAt: 1000,
+                        },
+                    },
+                },
+            ]);
+            await store.writeRuntimeProbeRun({
+                runId: 'b',
+                results: [{ ...target, kind: 'agent', status: 'ok', ok: true, profile: 'b', observedAtMs: 2000 }],
+            });
+            const [row] = await store.listLatestRuntimeHealthRecords();
+            expect(row?.['accountEvidence']).toMatchObject([
+                { accountProfile: 'b', kind: 'agent', lastAt: 2000 },
+                { accountProfile: 'a', kind: 'agent', lastAt: 1000 },
+            ]);
+        } finally {
+            db.close();
+        }
     });
 
     it('mirrors only changed BYOK identities after the initial delta batch', async () => {
@@ -808,6 +846,64 @@ it('reads a single probe by its existing primary key and preserves multi-result 
             agentProbeStatus: 'failed',
             probes: { agent: { accountProfile: 'team-b', lastFailureKind: 'auth', lastFailureStatusCode: 401 } },
         });
+    } finally {
+        db.close();
+    }
+});
+
+it('preserva a conta, a chave e o comando de recuperação do standby até o SQLite', async () => {
+    const db = await memoryDatabase();
+    try {
+        const store = new SqliteModelGatewayCatalogStore({ db: adaptBetterSqliteDatabase(db) });
+        const route = { providerId: 'kilo', providerModel: 'kilo-auto/free' };
+        const preset = { preset: 'kilo', model: route.providerModel };
+        const env = {
+            COPILOT_BYOK_PROFILE: 'a',
+            COPILOT_BYOK_PROFILES_JSON: JSON.stringify({
+                a: { ...preset, apiKey: 'fixture' },
+                b: { ...preset, apiKey: 'fixture-b' },
+            }),
+        };
+        const input = {
+            rows: [
+                { profileId: 'repo_agent', selected: route, candidateAlternates: [{ ...route, providerProfile: 'b' }] },
+            ],
+        };
+        const plan = buildModelGatewayRuntimeSelectorPlan(input, {
+            env,
+            now: 4000,
+            requireRuntimeProof: true,
+            runtimeHealthRecords: [
+                {
+                    ...route,
+                    routeProfile: 'repo_agent',
+                    probes: { agent: { ok: true, lastAt: 3000, accountProfile: 'a' } },
+                    accountEvidence: [{ kind: 'agent', accountProfile: 'b', ok: true, lastAt: 2000 }],
+                },
+            ],
+        });
+        const standby = buildModelGatewayRuntimeStandbyPlan(plan, { profileId: 'repo_agent' });
+        expect(plan.routes[0]?.runtimeEnv?.status).toBe('ready');
+        expect(standby.routes).toMatchObject([
+            { providerProfile: 'a', recommendedCommand: '/byok connect a kilo-auto/free' },
+            { providerProfile: 'b', standbyClass: 'new_account', recommendedCommand: '/byok connect b kilo-auto/free' },
+        ]);
+        expect(standby.ready).toBe(true);
+        expect(standby.summary.newAccountCount).toBe(1);
+        await store.writeStandbyPlanRecords([{ ...standby, generatedAtMs: 1000 }]);
+        const key = standby.routes[0]?.selectedRouteKey;
+        expect(key).toBeTruthy();
+        expect((await store.readStorageDiagnostics()).latestStandbyPlan).toMatchObject({
+            selectedRouteKey: key,
+            status: 'ready',
+        });
+        expect((await store.readStandbyPlanRecords({ profileId: 'repo_agent' }))[0]).toMatchObject({
+            selectedRouteKey: key,
+        });
+        await store.writeStandbyPlanRecords([
+            { ...standby, generatedAt: new Date(Date.now() + 5000).toISOString(), ready: false },
+        ]);
+        expect((await store.readStorageDiagnostics()).latestStandbyPlan.status).toBe('blocked');
     } finally {
         db.close();
     }

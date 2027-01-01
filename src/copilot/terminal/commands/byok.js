@@ -3511,7 +3511,7 @@ async function renderByokGatewayOperatorReady(println, rest) {
         println(
             terminalThemeWrappedRow(
                 `Standby ${index + 1}`,
-                `${row.providerId}:${row.providerModel} · ${renderByokSourceLabel(row.source)} · classe ${renderByokTokenLabel(row.standbyClass)} · sonda ${yesNo(row.needsProbe)} · prova ${yesNo(row.hasRuntimeProof)} · env ${renderByokTokenLabel(row.runtimeEnvStatus)}`,
+                `${row.providerId}:${row.providerModel} · conta ${row.providerProfile ?? '-'} · ${renderByokSourceLabel(row.source)} · classe ${renderByokTokenLabel(row.standbyClass)} · sonda ${yesNo(row.needsProbe)} · prova ${yesNo(row.hasRuntimeProof)} · env ${renderByokTokenLabel(row.runtimeEnvStatus)}`,
                 { role: row.needsProbe ? 'warn' : 'success', columns: 112 },
             ),
         );
@@ -5482,7 +5482,7 @@ async function renderByokGatewayAutoStandby(println, rest) {
         println(
             terminalThemeWrappedRow(
                 `${index + 1}. Rota`,
-                `${row.providerId}:${row.providerModel} · ${renderByokSourceLabel(row.source)} · classe ${renderByokTokenLabel(row.standbyClass)} · precisa sonda ${yesNo(row.needsProbe)} · perfil ${row.profileId} · prova ${yesNo(row.hasRuntimeProof)} · env ${renderByokTokenLabel(row.runtimeEnvStatus)} · pontuação ${row.score ?? '-'}`,
+                `${row.providerId}:${row.providerModel} · conta ${row.providerProfile ?? '-'} · ${renderByokSourceLabel(row.source)} · classe ${renderByokTokenLabel(row.standbyClass)} · precisa sonda ${yesNo(row.needsProbe)} · perfil ${row.profileId} · prova ${yesNo(row.hasRuntimeProof)} · env ${renderByokTokenLabel(row.runtimeEnvStatus)} · pontuação ${row.score ?? '-'}`,
                 { role: row.needsProbe ? 'warn' : 'success', columns: 112 },
             ),
         );
