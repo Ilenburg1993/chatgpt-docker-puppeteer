@@ -594,3 +594,6 @@ export {
     toCopilotModelInfoList,
     toCopilotRouteModelInfoList,
 } from './session/index.js';
+
+export { inspectGatewayAccounts } from './account-access/profile-access.js';
+export { canonicalGatewayProviderId } from './providers/endpoints/index.js';

@@ -107,6 +107,7 @@ vi.mock('#copilot/model-gateway', () => ({
     createModelGatewaySameSessionRouteSwitchOperationId: (/** @type {string} */ key) => `route-switch:${key}`,
     executeModelGatewayProbe: vi.fn(),
     materializeModelGatewayActiveByokProfileEnv: (/** @type {NodeJS.ProcessEnv} */ env) => ({ env }),
+    canonicalGatewayProviderId: (/** @type {string} */ id) => (id === 'kilo-code' ? 'kilo' : id),
     readModelGatewayProbeOperation: vi.fn(() => null),
     redactModelGatewayAuditedValue: (/** @type {unknown} */ value) => value,
     removeModelGatewayByokProfileEnv: vi.fn(),
@@ -124,6 +125,7 @@ vi.mock('#copilot/model-gateway', () => ({
 const {
     modelGatewayControlPlaneGuideTool,
     modelGatewayOverviewTool,
+    modelGatewayProbeExecuteTool,
     modelGatewayReadTools,
     modelGatewayRouteSwitchTool,
     modelGatewayRuntimeReconcileTool,
@@ -455,6 +457,7 @@ describe('model_gateway_workflow_plan', () => {
 
     it('mantém probe_required sem route switch até existir prova funcional fresca', async () => {
         const discoveryRoute = {
+            providerProfile: 'project-b',
             providerId: 'gemini',
             providerModel: 'gemini-3.6-flash',
             providerType: 'openai',
@@ -538,13 +541,17 @@ describe('model_gateway_workflow_plan', () => {
         expect(probePlanStep).toMatchObject({
             args: {
                 routeProfile: 'repo_agent',
-                idempotencyKey: 'workflow-probe-required:probe-repo_agent-r1-agent-gemini-gemini-3.6-flash',
+                profileId: 'project-b',
+                idempotencyKey:
+                    'workflow-probe-required:probe-repo_agent-r1-agent-gemini-gemini-3.6-flash:account:project-b',
             },
         });
         expect(probeApplyStep).toMatchObject({
             args: {
                 routeProfile: 'repo_agent',
-                idempotencyKey: 'workflow-probe-required:probe-repo_agent-r1-agent-gemini-gemini-3.6-flash',
+                profileId: 'project-b',
+                idempotencyKey:
+                    'workflow-probe-required:probe-repo_agent-r1-agent-gemini-gemini-3.6-flash:account:project-b',
             },
         });
         expect(planRoute).toHaveBeenNthCalledWith(
@@ -664,6 +671,9 @@ it('não trata o mesmo modelo em outro provedor ou perfil como a rota viva', asy
         candidates: [route],
     };
     expect(buildWorkflowSelectionDecision(request).status).toBe('use_current');
+    expect(
+        buildWorkflowSelectionDecision({ ...request, candidates: [{ ...route, providerProfile: 'other' }] }).status,
+    ).toBe('probe_required');
     expect(buildWorkflowSelectionDecision({ ...request, currentProviderId: 'another' }).status).toBe(
         'switch_recommended',
     );
@@ -693,4 +703,54 @@ it('preserva a melhor posição para nomes repetidos e respeita o id exato e a p
         providerId: 'b',
         rank: 1,
     });
+});
+
+it('aceita alias do provedor mas bloqueia substituição de perfil no plano', async () => {
+    const args = {
+        mode: 'plan',
+        confirm: false,
+        providerId: 'kilo-code',
+        modelId: 'kilo-auto/free',
+        profileId: 'kilo',
+        routeProfile: 'repo_agent',
+        probeKind: 'agent',
+        maxEstimatedCostUsd: 0,
+        unknownCostPolicy: 'skip',
+        timeoutMs: 30000,
+        idempotencyKey: 'test-kilo-plan',
+    };
+    planProbes.mockResolvedValue(
+        result({
+            data: {
+                execution: {
+                    routes: [
+                        {
+                            kind: 'agent',
+                            route: { providerId: 'kilo', providerModel: 'kilo-auto/free', providerProfile: 'kilo' },
+                        },
+                    ],
+                },
+            },
+        }),
+    );
+    expect(JSON.parse(String(await modelGatewayProbeExecuteTool.handler(args))).status).toBe('planned');
+    expect(JSON.parse(String(await modelGatewayProbeExecuteTool.handler({ ...args, profileId: 'other' }))).status).toBe(
+        'blocked_by_probe_plan',
+    );
+});
+it('preserva identidades de contas em chaves longas e no ranking', async () => {
+    const { workflowIdempotencyKey, buildWorkflowProbeCandidateChain } =
+        await import('../../../../src/copilot/tools/model-gateway/workflow-planning.js');
+    const prefix = 'x'.repeat(190);
+    expect(workflowIdempotencyKey(prefix, 'probe-agent-account-b')).not.toBe(
+        workflowIdempotencyKey(prefix, 'probe-agent-account-a'),
+    );
+    const candidates = ['a', 'b', 'a'].map((providerProfile) => ({
+        providerProfile,
+        providerId: 'gemini',
+        providerModel: 'same',
+    }));
+    expect(
+        buildWorkflowProbeCandidateChain({ candidates }, { maxCandidates: 3 }).map((c) => c['providerProfile']),
+    ).toEqual(['a', 'b']);
 });

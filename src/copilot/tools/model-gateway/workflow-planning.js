@@ -1,4 +1,5 @@
 // @ts-check
+import { createHash } from 'node:crypto';
 /**
  * Pure planning helpers shared by the Model Gateway LLM-B workflow tool.
  *
@@ -65,7 +66,16 @@ export function cleanWorkflowKeyPart(value) {
  * @returns {string}
  */
 export function workflowIdempotencyKey(prefix, suffix) {
-    return `${prefix}:${cleanWorkflowKeyPart(suffix)}`.slice(0, 200);
+    const key = `${prefix}:${cleanWorkflowKeyPart(suffix)}`;
+    if (key.length <= 200) return key;
+    return (
+        key.slice(0, 167) +
+        ':' +
+        createHash('sha256')
+            .update(JSON.stringify([prefix, suffix]))
+            .digest('hex')
+            .slice(0, 32)
+    );
 }
 
 /**
@@ -200,6 +210,7 @@ function normalizeWorkflowCandidate(candidate, rank) {
     const failedProbes = Array.isArray(probes['failedProbes']) ? probes['failedProbes'].map(String) : [];
     return {
         rank,
+        providerProfile: optionalWorkflowString(candidate['providerProfile']),
         id: optionalWorkflowString(candidate['id']) ?? `${providerId}:${providerModel}`,
         providerId,
         providerModel,
@@ -258,7 +269,7 @@ export function buildWorkflowProbeCandidateChain(routeData, input) {
     const unique = [];
     const seen = new Set();
     for (const candidate of candidates) {
-        const key = `${candidate['providerId']}:${candidate['providerModel']}`;
+        const key = JSON.stringify([candidate['providerId'], candidate['providerModel'], candidate['providerProfile']]);
         if (seen.has(key)) continue;
         seen.add(key);
         unique.push({ ...candidate, rank: unique.length + 1 });
@@ -289,7 +300,11 @@ export function buildWorkflowSelectionDecision(input) {
     const discoveryModel = optionalWorkflowString(discoveryCandidate?.['providerModel']);
     const provedProvider = optionalWorkflowString(input.provedRoute?.['providerId']);
     const provedModel = optionalWorkflowString(input.provedRoute?.['providerModel']);
+    const discoveryProfile =
+        optionalWorkflowString(discoveryCandidate?.['providerProfile']) ??
+        optionalWorkflowString(input.discoveryRoute?.['providerProfile']);
     const discoveryMatchesProved =
+        (!discoveryProfile || discoveryProfile === optionalWorkflowString(input.provedRoute?.['providerProfile'])) &&
         discoveryProvider !== null &&
         discoveryModel !== null &&
         discoveryProvider === provedProvider &&
@@ -330,7 +345,8 @@ export function buildWorkflowSelectionDecision(input) {
         input.candidates.find(
             (candidate) =>
                 optionalWorkflowString(candidate?.['providerId']) === provedProvider &&
-                optionalWorkflowString(candidate?.['providerModel']) === provedModel,
+                optionalWorkflowString(candidate?.['providerModel']) === provedModel &&
+                (!candidate?.['providerProfile'] || candidate['providerProfile'] === provedProfile),
         ) ?? null;
     /** @param {Record<string, any> | null | undefined} candidate */
     const proofAgeHours = (candidate) => {

@@ -745,3 +745,25 @@ describe('Model Gateway runtime-health SQLite storage', () => {
         }
     });
 });
+
+it('reads a single probe by its existing primary key and preserves multi-result reads', async () => {
+    const db = await memoryDatabase();
+    try {
+        const store = new SqliteModelGatewayCatalogStore({ db: adaptBetterSqliteDatabase(db) });
+        const result = {
+            providerId: 'kilo',
+            providerModel: 'kilo-auto/free',
+            routeProfile: 'repo_agent',
+            kind: 'agent',
+            ok: true,
+            profile: 'team-b',
+            status: 'ok',
+        };
+        await store.writeRuntimeProbeRun({ runId: 'single', payload: { result }, results: [result] });
+        expect((await store.readRuntimeProbeRunRecord('single'))?.['results']).toMatchObject([result]);
+        await store.writeRuntimeProbeRun({ runId: 'multi', results: [result, { ...result, kind: 'chat' }] });
+        expect((await store.readRuntimeProbeRunRecord('multi'))?.['results']).toHaveLength(2);
+    } finally {
+        db.close();
+    }
+});

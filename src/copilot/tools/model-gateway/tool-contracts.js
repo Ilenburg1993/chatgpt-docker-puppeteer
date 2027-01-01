@@ -48,7 +48,7 @@ export const MODEL_GATEWAY_CONTROL_PLANE_TOOL_MATRIX = Object.freeze([
     {
         phase: 'byok-profile',
         tools: ['model_gateway_profile_manage'],
-        purpose: 'Gerir perfis BYOK com segredos por referência de env, nunca inline.',
+        purpose: 'Consultar access ou access_peers sem inferência e gerir perfis BYOK com referências de ambiente.',
     },
     {
         phase: 'operations',

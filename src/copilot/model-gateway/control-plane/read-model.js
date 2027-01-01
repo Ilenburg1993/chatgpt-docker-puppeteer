@@ -830,7 +830,9 @@ export class ModelGatewayReadControlPlane {
                 summary: explanation.summary,
                 snapshotContext: route.snapshotContext,
                 decisionLayers: explanation.decisionLayers,
-                candidates: explanation.candidateSummaries.slice(0, input.maxCandidates),
+                candidates: explanation.candidateSummaries
+                    .slice(0, input.maxCandidates)
+                    .map((c) => ({ ...c, providerProfile: admissionFor(c).profile })),
                 rejected: explanation.rejectedSummaries.slice(0, input.maxCandidates),
                 rejectedReasonCounts: explanation.rejectedReasonCounts,
                 fallbackChain: explanation.fallbackChain.slice(0, input.maxCandidates),

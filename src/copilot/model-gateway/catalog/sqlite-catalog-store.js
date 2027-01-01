@@ -2361,17 +2361,38 @@ export class SqliteModelGatewayCatalogStore {
                 .get(runId)
         );
         if (!row) return null;
-        const results = this.#db
-            .prepare(
-                `
-                    SELECT payload_json
-                    FROM copilot_model_gateway_runtime_probe_results
-                    WHERE run_id = ?
-                    ORDER BY observed_at_ms ASC, result_key ASC
-                `,
-            )
-            .all(runId)
-            .map((result) => parsePayload(/** @type {{ payload_json: string }} */ (result).payload_json));
+        const payload = parsePayload(String(row['payload_json'] ?? '{}'));
+        // A disposable probe has one deterministic result. Use its existing primary key even on large legacy stores.
+        const single = payload['resultCount'] === 1 && isRecord(payload['result']) ? payload['result'] : null;
+        const kind = single && runtimeProbeKind(single);
+        const provider = single && runtimeProbeProviderId(single);
+        const model = single && runtimeProbeProviderModel(single);
+        const resultKey =
+            single && kind && provider && model
+                ? (optionalString(single['resultKey']) ??
+                  runtimeProbeResultKey(
+                      runId,
+                      `${runtimeProbeRouteProfile(single)}|${provider}|${model}|${kind}|0`,
+                      kind,
+                  ))
+                : null;
+        const exact = resultKey
+            ? this.#db
+                  .prepare(
+                      'SELECT payload_json FROM copilot_model_gateway_runtime_probe_results WHERE result_key = ? AND run_id = ?',
+                  )
+                  .get(resultKey, runId)
+            : null;
+        const rows = exact
+            ? [exact]
+            : this.#db
+                  .prepare(
+                      'SELECT payload_json FROM copilot_model_gateway_runtime_probe_results WHERE run_id = ? ORDER BY observed_at_ms ASC, result_key ASC',
+                  )
+                  .all(runId);
+        const results = rows.map((result) =>
+            parsePayload(/** @type {{ payload_json: string }} */ (result).payload_json),
+        );
         return {
             runId: optionalString(row['run_id']),
             probeProfile: optionalString(row['probe_profile']),
@@ -2383,7 +2404,7 @@ export class SqliteModelGatewayCatalogStore {
             successCount: optionalInteger(row['success_count']) ?? 0,
             failureCount: optionalInteger(row['failure_count']) ?? 0,
             skippedCount: optionalInteger(row['skipped_count']) ?? 0,
-            payload: parsePayload(String(row['payload_json'] ?? '{}')),
+            payload,
             results,
         };
     }

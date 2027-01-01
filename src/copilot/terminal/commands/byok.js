@@ -2,6 +2,7 @@
 import {
     captureProfileReload,
     checkProfileAccess,
+    inspectGatewayAccounts,
     profileAllowance,
 } from '../../model-gateway/account-access/profile-access.js';
 import { probeTokenLimit } from '../../model-gateway/probes/admission.js';
@@ -7673,6 +7674,14 @@ export async function cmdByok({ println, eventBus = null }, arg) {
     const { envKeys, models, profiles, summary } = projection;
     if (sub === 'access') {
         const name = rest[0];
+        if (name && rest.length === 2 && rest[1] === '--peers') {
+            const batch = await inspectGatewayAccounts(name, { peers: true, apply: true }).catch(() => null);
+            if (!batch) return println('Perfil indisponível. Veja /byok accounts.');
+            for (const row of batch.entries) println([row.profileId, ...row.aliases].join(', ') + ' · ' + row.detail);
+            return println(
+                batch.calls + (batch.calls === 1 ? ' consulta' : ' consultas') + ' · sem inferência · /byok plan',
+            );
+        }
         if (!name || rest.length !== 1 || !profiles.some((p) => p.name === name))
             return println('Uso: /byok access <perfil> · veja /byok list');
         println(await checkProfileAccess(name).catch(() => 'Não foi possível ler o perfil. Confira /byok env.'));

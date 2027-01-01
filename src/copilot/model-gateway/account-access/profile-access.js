@@ -126,8 +126,9 @@ export function reserveProfileAllowance(name, model, candidate) {
  * @param {string} name
  * @param {Record<string,string|undefined>} [env]
  * @param {typeof fetch} [request]
+ * @param {boolean} [allowTrial]
  */
-export async function checkProfileAccess(name, env = process.env, request = fetch) {
+export async function checkProfileAccess(name, env = process.env, request = fetch, allowTrial = true) {
     const { profile, resolved } = resolveAccount(name, env);
     const provider = profile?.providerId ?? '';
     const base = checks.get(provider);
@@ -135,6 +136,12 @@ export async function checkProfileAccess(name, env = process.env, request = fetc
         return 'Sem verificação autenticada para este endpoint. Nenhuma chamada enviada.';
     const secret = resolved['COPILOT_BYOK_API_KEY'] || resolved['COPILOT_BYOK_BEARER_TOKEN'];
     if (!secret) return 'Falta credencial própria do perfil. Confira /byok env.';
+    if (
+        resolved['COPILOT_BYOK_HEADERS_JSON'] ||
+        (resolved['COPILOT_BYOK_API_KEY'] && resolved['COPILOT_BYOK_BEARER_TOKEN'])
+    )
+        return 'Autenticação composta. Nenhuma chamada enviada.';
+    const tag = bindingTag(resolved);
     const commit = accountAllowances.begin({ profile: name, provider, baseUrl: base, secret });
     const url =
         provider === 'openrouter'
@@ -154,6 +161,7 @@ export async function checkProfileAccess(name, env = process.env, request = fetc
         const body = await readBoundedResponseJson(response, { maxBytes: 4194304 }).catch(() => null);
         // One explicit trial is a local attempt budget. The catalog never attests a balance.
         const trial =
+            allowTrial &&
             provider === 'cerebras' &&
             response.status === 200 &&
             profile?.model &&
@@ -166,6 +174,9 @@ export async function checkProfileAccess(name, env = process.env, request = fetc
             body['data'].some((x) => record(x) && x['id'] === profile.model)
                 ? profile.model
                 : null;
+        if (tag !== profileTag(name, env)) return 'Perfil alterado durante a consulta. Repita /byok access.';
+        if (response.status === 200 && (!record(body) || (provider === 'openrouter' && !record(body['data']))))
+            return 'HTTP 200 · resposta inconclusiva.';
         commit(response.status, body, null, trial);
         const http = 'HTTP ' + response.status + ' · ';
         if (!response.ok) {
@@ -424,4 +435,94 @@ export function captureProfileReload(env = process.env) {
         rotations.set(env, epochs);
         return changed;
     };
+}
+
+/** One authenticated GET per distinct credential. Only the named single-profile command can enable a trial.
+ * @param {string} anchor
+ * @param {{peers?:boolean,apply?:boolean,env?:Record<string,string|undefined>,request?:typeof fetch}} [options]
+ */
+export async function inspectGatewayAccounts(
+    anchor,
+    { peers = false, apply = false, env = process.env, request = fetch } = {},
+) {
+    const store = createModelGatewayEnvProfileStore({ env });
+    const all = store.list();
+    const first = all.find((p) => p.name === anchor);
+    if (!first?.providerId) throw new Error('MODEL_GATEWAY_PROFILE_NOT_FOUND');
+    const providerId = canonicalGatewayProviderId(first.providerId);
+    const scopes = createProfileScopes(env);
+    const candidates = [
+        first,
+        ...(peers
+            ? all.filter((p) => p.name !== anchor && canonicalGatewayProviderId(p.providerId) === providerId)
+            : []),
+    ];
+    /** @type {{name:string,model:string|null,aliases:string[],tag:string|null}[]} */
+    const groups = [];
+    for (const p of candidates) {
+        const existing = groups.find((g) => scopes.sameCredential(g.name, p.name));
+        if (existing) {
+            existing.aliases.push(p.name);
+            continue;
+        }
+        groups.push({
+            name: p.name,
+            model: p.model,
+            aliases: [],
+            tag: profileTag(p.name, env),
+        });
+    }
+    let calls = 0;
+    const observations = [];
+    for (const g of groups) {
+        const shared = groups
+            .filter((other) => other !== g && scopes.sameQuota(g.name, other.name))
+            .map((other) => other.name);
+        let statusCode = null;
+        let attempted = false;
+        let detail = null;
+        if (apply) {
+            if (!g.tag || profileTag(g.name, env) !== g.tag)
+                detail = 'Credencial ausente ou alterada. Confira /byok env.';
+            else if (calls >= 3) detail = 'Limite do lote. Consulte este perfil individualmente.';
+            else {
+                try {
+                    detail = await checkProfileAccess(
+                        g.name,
+                        env,
+                        async (url, init) => {
+                            calls++;
+                            attempted = true;
+                            const response = await request(url, init);
+                            statusCode = response.status;
+                            return response;
+                        },
+                        !peers,
+                    );
+                } catch {
+                    detail = 'Falha local ao resolver perfil.';
+                }
+            }
+        }
+        observations.push({
+            profileId: g.name,
+            aliases: g.aliases,
+            sharedQuotaWith: shared,
+            attempted,
+            statusCode,
+            detail,
+            model: g.model,
+        });
+    }
+    const lookup = createAllowanceLookup(env);
+    const entries = observations.map(({ model, ...row }) => {
+        const observation = lookup(row.profileId, model ?? '');
+        return {
+            ...row,
+            blocked: observation?.blocked ?? null,
+            scope: observation?.scope ?? null,
+            limitDetail: observation?.detail ?? null,
+        };
+    });
+    return { providerId, entries, calls, maxCalls: peers ? 3 : 1, inference: false };
 }

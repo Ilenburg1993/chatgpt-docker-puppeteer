@@ -1,7 +1,10 @@
 // @ts-check
 
 import {
+    canonicalGatewayProviderId,
     buildModelGatewayRuntimeSelectorProbeEnv,
+    inspectGatewayAccounts,
+    materializeModelGatewayActiveByokProfileEnv,
     classifyModelGatewayDeferredRouteOperation,
     collectModelGatewaySecretAuditEnvValues,
     createModelGatewayCatalogControlPlane,
@@ -511,7 +514,8 @@ export const modelGatewayControlPlaneGuideTool = buildTool({
                         'model_gateway_control_plane_guide',
                         'model_gateway_overview',
                         'model_gateway_workflow_plan: read selectionDecision first',
-                        'when probe_required: model_gateway_probe_execute:plan for current top candidate',
+                        'model_gateway_profile_manage: access or access_peers with profileName, plan then confirmed apply for account diagnostics',
+                        'when probe_required: model_gateway_probe_execute:plan for current top candidate with the same profileId',
                         'model_gateway_probe_execute:apply',
                         'rerun model_gateway_workflow_plan after every probe result',
                         'continue automatically with the newly top-ranked candidate when still probe_required',
@@ -644,6 +648,12 @@ export const modelGatewayWorkflowPlanTool = buildTool({
         const firstProbeCandidate = probeCandidates[0] ?? null;
         const providerForProbe = optionalWorkflowString(firstProbeCandidate?.['providerId']);
         const probeModelId = optionalWorkflowString(firstProbeCandidate?.['providerModel']);
+        const probeProfile =
+            optionalWorkflowString(firstProbeCandidate?.['providerProfile']) ??
+            (discoverySelectedRoute?.['providerId'] === providerForProbe &&
+            discoverySelectedRoute?.['providerModel'] === probeModelId
+                ? optionalWorkflowString(discoverySelectedRoute?.['providerProfile'])
+                : null);
         const shouldPlanCatalogRefresh = args.includeCatalogRefreshPlan || args.objective === 'catalog_refresh';
         const shouldPlanProbes =
             probeCandidates.length > 0 &&
@@ -668,6 +678,7 @@ export const modelGatewayWorkflowPlanTool = buildTool({
                 ? await readPlane.planProbes({
                       modelIds: [probeModelId],
                       providerId: providerForProbe,
+                      profileId: probeProfile,
                       routeProfile: args.taskProfile,
                       allowedProbeKinds: args.preferredProbeKinds,
                       maxProbeCount: Math.min(args.maxProbeCount, args.preferredProbeKinds.length),
@@ -790,6 +801,7 @@ export const modelGatewayWorkflowPlanTool = buildTool({
                     {
                         modelIds: probeModelId ? [probeModelId] : [],
                         providerId: providerForProbe,
+                        profileId: probeProfile,
                         routeProfile: args.taskProfile,
                         allowedProbeKinds: args.preferredProbeKinds,
                         maxProbeCount: Math.min(args.maxProbeCount, args.preferredProbeKinds.length),
@@ -817,7 +829,7 @@ export const modelGatewayWorkflowPlanTool = buildTool({
                 )
                 .slice(0, args.maxProbeCount);
             for (const probeKind of probeKinds) {
-                const suffix = `probe-${args.taskProfile}-r${candidateRank}-${probeKind}-${candidateProviderId}-${candidateModelId}`;
+                const suffix = `probe-${args.taskProfile}-r${candidateRank}-${probeKind}-${candidateProviderId}-${candidateModelId}${probeProfile ? ':account:' + probeProfile : ''}`;
                 const idSuffix = `r${candidateRank}_${cleanWorkflowKeyPart(probeKind)}`;
                 const planId = `probe_execute_plan_${idSuffix}`;
                 const applyId = `probe_execute_apply_${idSuffix}`;
@@ -825,6 +837,7 @@ export const modelGatewayWorkflowPlanTool = buildTool({
                     probeKind,
                     providerId: candidateProviderId,
                     modelId: candidateModelId,
+                    profileId: probeProfile,
                     routeProfile: args.taskProfile,
                     maxEstimatedCostUsd: probeBudget,
                     unknownCostPolicy: 'skip',
@@ -881,7 +894,7 @@ export const modelGatewayWorkflowPlanTool = buildTool({
         ) {
             const routeKey = workflowIdempotencyKey(
                 args.idempotencyKeyPrefix,
-                `route-switch-${selectedRoute['providerId']}-${selectedRoute['providerModel']}`,
+                `route-switch-${selectedRoute['providerId']}-${selectedRoute['providerModel']}${selectedRoute['providerProfile'] ? ':account:' + selectedRoute['providerProfile'] : ''}`,
             );
             steps.push(
                 workflowStep(
@@ -1303,7 +1316,7 @@ export const modelGatewayProbeExecuteTool = buildTool({
         'apply pode chamar provider e persiste prova redigida, mas nunca troca a sessão viva.',
     instructions:
         'Sempre use mode=plan primeiro. Para repo_agent/tool_agent prefira agent: ele valida geração, tool call, leitura sintética, ' +
-        'ask_user e eventos streaming/final em sessão descartável. Preserve exatamente o routeProfile funcional retornado pelo workflow; ' +
+        'ask_user e eventos streaming/final em sessão descartável. Preserve profileId da conta e routeProfile da tarefa. ' +
         'só aplique quando o plano selecionar exatamente a sonda. Reutilize a mesma idempotencyKey apenas em retries da mesma operação; ' +
         'apply exige confirm=true e nunca é uma troca de modelo.',
     parameters: MODEL_GATEWAY_PROBE_EXECUTE_INPUT_SCHEMA,
@@ -1321,6 +1334,25 @@ export const modelGatewayProbeExecuteTool = buildTool({
         const sqliteStore = args.mode === 'apply' && args.confirm ? new SqliteModelGatewayCatalogStore() : null;
         const replay = sqliteStore ? await readModelGatewayProbeOperation(args.idempotencyKey, { sqliteStore }) : null;
         if (replay) {
+            const previous = replay.result;
+            if (
+                !previous ||
+                previous['kind'] !== args.probeKind ||
+                canonicalGatewayProviderId(previous['providerId']) !== canonicalGatewayProviderId(args.providerId) ||
+                previous['providerModel'] !== args.modelId ||
+                (optionalToolString(args.profileId) && previous['profile'] !== args.profileId) ||
+                (optionalToolString(args.routeProfile) && previous['routeProfile'] !== args.routeProfile)
+            ) {
+                return serializeResult(
+                    createModelGatewayControlPlaneResult({
+                        operation: 'probe.execute',
+                        ok: false,
+                        status: 'idempotency_conflict',
+                        data: { operationId, providerAttempted: false, operationMeta },
+                        nextActions: ['use_new_idempotency_key_and_replan'],
+                    }),
+                );
+            }
             const replayFailureScope =
                 optionalToolString(replay.failureScope) ?? optionalToolString(replay.result?.['failureScope']);
             return serializeResult(
@@ -1385,8 +1417,9 @@ export const modelGatewayProbeExecuteTool = buildTool({
                 const route = asRecord(entry?.['route']);
                 return (
                     entry?.['kind'] === args.probeKind &&
-                    optionalWorkflowString(route['providerId']) === args.providerId &&
-                    optionalWorkflowString(route['providerModel']) === args.modelId
+                    canonicalGatewayProviderId(route['providerId']) === canonicalGatewayProviderId(args.providerId) &&
+                    optionalWorkflowString(route['providerModel']) === args.modelId &&
+                    (!optionalToolString(args.profileId) || route['providerProfile'] === args.profileId)
                 );
             }) ?? null;
         const authorizedRoute = selectedExecution ? asRecord(selectedExecution['route']) : null;
@@ -1440,16 +1473,19 @@ export const modelGatewayProbeExecuteTool = buildTool({
                 }),
             );
         }
-        const env = buildModelGatewayRuntimeSelectorProbeEnv(
-            {
-                ...authorizedRoute,
-                ...(args.profileId ? { providerProfile: args.profileId } : {}),
-            },
-            process.env,
-        );
+        const prepared = buildModelGatewayRuntimeSelectorProbeEnv(authorizedRoute, process.env);
+        const env = authorizedRoute['providerProfile']
+            ? materializeModelGatewayActiveByokProfileEnv(prepared).env
+            : prepared;
         const binding = resolveModelGatewaySessionBinding(env, args.modelId);
         const boundProviderId = binding.gatewayBinding?.providerId ?? null;
-        if (!binding.enabled || !binding.ready || boundProviderId !== args.providerId) {
+        if (
+            !binding.enabled ||
+            !binding.ready ||
+            canonicalGatewayProviderId(boundProviderId) !== canonicalGatewayProviderId(args.providerId) ||
+            (authorizedRoute['providerProfile'] &&
+                env['COPILOT_MODEL_GATEWAY_PROVIDER_PROFILE'] !== authorizedRoute['providerProfile'])
+        ) {
             return serializeResult(
                 createModelGatewayControlPlaneResult({
                     operation: 'probe.execute',
@@ -1482,7 +1518,7 @@ export const modelGatewayProbeExecuteTool = buildTool({
             identity: {
                 routeProfile:
                     optionalToolString(authorizedRoute?.['routeProfile']) ?? optionalToolString(args.routeProfile),
-                providerId: args.providerId,
+                providerId: canonicalGatewayProviderId(args.providerId),
                 providerModel: args.modelId,
             },
             deps: {
@@ -1490,21 +1526,34 @@ export const modelGatewayProbeExecuteTool = buildTool({
             },
         });
         const actualProviderId = executed.result?.['providerId'] ?? null;
-        const providerMatches = actualProviderId === args.providerId;
+        const providerMatches =
+            canonicalGatewayProviderId(actualProviderId) === canonicalGatewayProviderId(args.providerId);
+        const targetMatches =
+            providerMatches &&
+            executed.result?.['providerModel'] === args.modelId &&
+            (!authorizedRoute['providerProfile'] ||
+                executed.result?.['profile'] === authorizedRoute['providerProfile']) &&
+            (!optionalToolString(args.routeProfile) || executed.result?.['routeProfile'] === args.routeProfile) &&
+            executed.result?.['kind'] === args.probeKind;
         const failureScope =
             optionalToolString(executed.failureScope) ?? optionalToolString(executed.result?.['failureScope']);
-        const executionOk = executed.ok === true && providerMatches;
+        const executionOk = executed.ok === true && targetMatches;
         return serializeResult(
             createModelGatewayControlPlaneResult({
                 operation: 'probe.execute',
                 ok: executionOk,
-                status: providerMatches ? String(executed.status ?? 'failed') : 'provider_result_mismatch',
+                status: !providerMatches
+                    ? 'provider_result_mismatch'
+                    : !targetMatches
+                      ? 'probe_target_mismatch'
+                      : String(executed.status ?? 'failed'),
                 data: {
                     operationId,
                     replayed: executed.replayed,
                     providerAttempted: executed.providerAttempted,
                     failureScope,
                     providerMatches,
+                    targetMatches,
                     result: executed.result,
                     persistence: executed.persistence,
                     operationMeta,
@@ -1522,12 +1571,17 @@ export const modelGatewayProbeExecuteTool = buildTool({
                           {
                               code: !providerMatches
                                   ? 'MODEL_GATEWAY_PROBE_RESULT_PROVIDER_MISMATCH'
-                                  : failureScope === 'controller_substrate'
-                                    ? 'MODEL_GATEWAY_PROBE_CONTROLLER_SUBSTRATE_UNAVAILABLE'
-                                    : 'MODEL_GATEWAY_PROBE_FAILED',
-                              message: providerMatches
-                                  ? String(executed.result?.['status'] ?? executed.status ?? 'unknown')
-                                  : `Esperado ${args.providerId}, observado ${String(actualProviderId ?? 'unknown')}.`,
+                                  : !targetMatches
+                                    ? 'MODEL_GATEWAY_PROBE_TARGET_MISMATCH'
+                                    : failureScope === 'controller_substrate'
+                                      ? 'MODEL_GATEWAY_PROBE_CONTROLLER_SUBSTRATE_UNAVAILABLE'
+                                      : 'MODEL_GATEWAY_PROBE_FAILED',
+                              message:
+                                  providerMatches && !targetMatches
+                                      ? 'A conta, modelo ou modalidade não corresponde ao plano.'
+                                      : providerMatches
+                                        ? String(executed.result?.['status'] ?? executed.status ?? 'unknown')
+                                        : `Esperado ${args.providerId}, observado ${String(actualProviderId ?? 'unknown')}.`,
                               retryable: providerMatches,
                           },
                       ],
@@ -2249,14 +2303,14 @@ export const modelGatewayProfileManageTool = buildTool({
     name: 'model_gateway_profile_manage',
     description:
         'Planeja ou aplica gestão estrutural de perfis BYOK no store canônico. upsert escreve um perfil no JSON de ' +
-        'perfis; remove apaga um perfil do mesmo registro. A tool atua no processo local e exige confirm=true para apply.',
+        'perfis. remove apaga um perfil. access consulta uma credencial sem inferência. access_peers compara até três credenciais do provedor de profileName. Use profile=null nessas consultas. apply exige confirm=true.',
     instructions:
         'Use mode=plan para revisar o preview redigido antes de tocar o JSON de perfis. Nunca envie apiKey ou ' +
         'bearerToken inline; prefira refs do env. Reutilize a mesma idempotencyKey em retries e trate confirm=false ' +
         'como bloqueio.',
     parameters: MODEL_GATEWAY_PROFILE_MANAGE_INPUT_SCHEMA,
     outputSchema: MODEL_GATEWAY_TOOL_OUTPUT_SCHEMA,
-    annotations: MUTATING_ANNOTATIONS,
+    annotations: { ...MUTATING_ANNOTATIONS, openWorldHint: true },
     schemaFailurePolicy: 'throw',
     requiresApproval: true,
     handler: async (args) => {
@@ -2268,6 +2322,34 @@ export const modelGatewayProfileManageTool = buildTool({
         });
         /** @type {Record<string, unknown> | null} */
         let profile = null;
+        if (args.operation === 'access' || args.operation === 'access_peers') {
+            const apply = args.mode === 'apply' && args.confirm === true;
+            const unconfirmed = args.mode === 'apply' && !apply;
+            const accounts = await inspectGatewayAccounts(profileName, {
+                peers: args.operation === 'access_peers',
+                apply,
+            }).catch(() => null);
+            return serializeResult(
+                createModelGatewayControlPlaneResult({
+                    operation: 'profile.manage',
+                    ok: !!accounts && !unconfirmed,
+                    dryRun: !apply,
+                    status: !accounts
+                        ? 'profile_unavailable'
+                        : unconfirmed
+                          ? 'confirmation_required'
+                          : apply
+                            ? 'diagnostics_complete'
+                            : 'planned',
+                    data: { operationMeta, profileName, operation: args.operation, accounts },
+                    nextActions: !accounts
+                        ? ['model_gateway_overview']
+                        : apply
+                          ? ['inspect_each_account_before_model_gateway_workflow_plan']
+                          : ['review_plan_then_apply_with_confirm_true'],
+                }),
+            );
+        }
         try {
             if (args.operation === 'upsert') {
                 const profileInput = profileRecordInput(args.profile);

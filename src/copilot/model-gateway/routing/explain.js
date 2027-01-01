@@ -119,6 +119,7 @@ function candidateSummary(candidate) {
     const runtimeEvidence = isRecord(model['runtimeEvidence']) ? model['runtimeEvidence'] : {};
     return {
         id: candidateId(candidate),
+        providerProfile: optionalString(model['providerProfile']),
         providerId: optionalString(model['providerId']),
         providerModel: optionalString(model['providerModel'] ?? model['id']),
         routeProfile: optionalString(model['routeProfile']),

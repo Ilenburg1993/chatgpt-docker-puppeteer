@@ -334,6 +334,7 @@ export const MODEL_GATEWAY_PROBE_PLAN_INPUT_SCHEMA = Object.freeze({
             description: 'Shortlist explícita; array vazio usa o diff do último refresh de catálogo.',
         },
         providerId: nullableString('Provider exato; null permite todos os providers.'),
+        profileId: nullableString('Conta BYOK fixada pelo plano de rota. Null permite seleção automática.'),
         routeProfile: nullableString(
             'Perfil funcional alvo da prova (por exemplo repo_agent); quando informado, backoff e health usam essa identidade canônica.',
         ),
@@ -519,7 +520,7 @@ export const MODEL_GATEWAY_PROBE_EXECUTE_INPUT_SCHEMA = Object.freeze({
         routeProfile: nullableString(
             'Perfil funcional alvo da prova; use exatamente o routeProfile retornado pelo workflow para preservar health/backoff canônicos.',
         ),
-        profileId: nullableString('Perfil BYOK configurado; null usa providerId como preset efêmero.'),
+        profileId: nullableString('Perfil BYOK configurado; null permite seleção automática.'),
         maxEstimatedCostUsd: { type: 'number', minimum: 0, maximum: 10 },
         unknownCostPolicy: {
             type: 'string',
@@ -617,18 +618,19 @@ export const MODEL_GATEWAY_PROFILE_MANAGE_INPUT_SCHEMA = Object.freeze({
     required: ['mode', 'operation', 'profileName', 'confirm', 'idempotencyKey'],
     properties: {
         mode: { type: 'string', enum: ['plan', 'apply'] },
-        operation: { type: 'string', enum: ['upsert', 'remove'] },
+        operation: { type: 'string', enum: ['upsert', 'remove', 'access', 'access_peers'] },
         profileName: {
             type: 'string',
             minLength: 1,
             maxLength: 160,
             pattern: '^[A-Za-z0-9._:-]+$',
-            description: 'Nome canônico do perfil BYOK no JSON do gateway.',
+            description:
+                'Perfil BYOK. access consulta este perfil. access_peers consulta as credenciais distintas do mesmo provedor.',
         },
         profile: {
             type: ['object', 'null'],
             additionalProperties: true,
-            description: 'Corpo bruto do perfil para upsert; null é aceito apenas quando operation=remove.',
+            description: 'Corpo bruto do perfil para upsert; use null nas outras operações.',
         },
         confirm: { type: 'boolean' },
         idempotencyKey: {

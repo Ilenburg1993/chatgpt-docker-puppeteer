@@ -33,6 +33,7 @@ export function terminalByokGuide(example) {
         '/byok list   Ver perfis, modelos, custo indicado e saúde.',
         '/byok plan [perfil] [modelo]   Inspecionar a ordem e as alternativas locais sem chamar APIs.',
         '/byok access <perfil>   Consultar acesso e franquia quando disponível, sem gerar texto.',
+        '/byok access <perfil> --peers   Comparar contas do provedor. Até 3 consultas distintas, sem inferência.',
         '/byok access cerebras-free   Se o plano Free estiver declarado, habilita uma tentativa manual por 60 s. Saldo desconhecido.',
         '/byok access openrouter-free   Atualizar a cota diária. Confira o saldo em /byok plan openrouter-free.',
         '/byok find   Testar até 3 modelos gratuitos confirmados, sem trocar.',

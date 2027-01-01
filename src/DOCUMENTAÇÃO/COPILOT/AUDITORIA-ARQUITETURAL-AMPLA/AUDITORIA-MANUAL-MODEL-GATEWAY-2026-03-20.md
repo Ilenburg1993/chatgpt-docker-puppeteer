@@ -338,6 +338,44 @@ A composição local identificou vínculo para 10 dos 11 importadores autenticad
 
 Passaram 554 testes em 31 arquivos, ESLint dos arquivos alterados e TypeScript estrito de src/copilot. Corrigidos quatro diagnósticos nos testes do gateway. A verificação global dos testes unitários continua com 305 diagnósticos fora de model-gateway e terminal. Não foram alterados contratos de tipagem de outros subsistemas.
 
+### Rodada de 1º de janeiro de 2027 — operação pela LLM-B e pelo terminal
+
+| ID | Falha confirmada | Correção |
+| --- | --- | --- |
+| BUG-088 | A conta escolhida desaparecia entre o resumo da rota e os passos de sonda. | Preservar `providerProfile` em cada candidato e enviar `profileId` no plano e na execução. Manter `routeProfile` para a tarefa. |
+| BUG-089 | Contas com mesmo provedor e modelo se confundiam na fila e na comparação de provas. | Distinguir perfis na deduplicação, na decisão de sondar e nas chaves geradas. A chave longa preserva um resumo do conteúdo completo. |
+| BUG-090 | A ferramenta podia devolver uma execução de outro alvo quando o operador repetia a chave da operação. | Conferir provedor, modelo, modalidade, conta e tarefa solicitadas antes de aceitar a repetição. Um conflito requer novo plano e nova chave. |
+| BUG-091 | A ferramenta recusava kilo-code quando o catálogo autorizava kilo. | Comparar os nomes canônicos e materializar a conta autorizada antes de executar. A conta explícita não pode ser substituída. |
+| BUG-092 | A leitura de uma sonda individual varria o índice de retenção com 148.346 registros no banco observado. | Reconstruir a chave primária do resultado único, conferir também o identificador da execução e preservar a leitura ordenada para lotes e formatos antigos. |
+
+#### Diagnóstico por conta
+
+No terminal, use `/byok accounts`, `/byok access openrouter-free --peers` e `/byok plan`. O lote começa no perfil indicado e faz até três consultas autenticadas em sequência. Perfis equivalentes compartilham uma consulta. Cotas declaradas em comum são reavaliadas após a última resposta. Um perfil além do limite pode iniciar outro lote. O diagnóstico não faz inferência. Somente a consulta individual pode habilitar a tentativa manual da Cerebras.
+
+Na LLM-B, consultar `model_gateway_overview` para encontrar os nomes dos perfis. Exemplo de argumentos de `model_gateway_profile_manage` para revisão local.
+
+```json
+{
+  "operation": "access_peers",
+  "profileName": "openrouter-free",
+  "profile": null,
+  "mode": "plan",
+  "confirm": false,
+  "idempotencyKey": "accounts-openrouter-20270101"
+}
+```
+
+Para consultar o provedor, mudar para `mode=apply` e `confirm=true`. Para uma única conta, usar `operation=access`. Cada nova consulta confirmada pode consumir cota de leitura. A conclusão do diagnóstico indica que a ferramenta terminou. Leia `data.accounts.entries` e confira `attempted`, `statusCode`, `blocked`, `scope`, `limitDetail` e `detail`. Um valor nulo não comprova disponibilidade. Uma resposta autenticada não autoriza gastos.
+
+Em seguida, executar `model_gateway_workflow_plan`. Copiar os argumentos da etapa de `model_gateway_probe_execute`, mantendo conta, tarefa, modalidade e orçamento zero. Revisar o plano antes do apply. Recalcular o workflow depois da sonda. Uma prova de outro perfil não autoriza a troca nessa comparação. Só promover a rota indicada e verificar a operação na sessão subsequente.
+
+#### Medições e limites
+
+- A task abriu pronta com banco temporário. O terminal e a ferramenta consultaram OpenRouter separadamente, com HTTP 200 e 50 de 50 solicitações gratuitas restantes. O plano da ferramenta fez zero chamadas. O apply fez uma.
+- A sonda de agente Kilo passou pela task e pela ferramenta real com perfil kilo e tarefa repo_agent. No banco de trabalho, o primeiro teste de repetição não terminou dentro de 90 s. A tentativa de criar um índice adicional também excedeu o prazo e foi retirada do código. Com a chave primária existente, a ferramenta retornou o resultado persistido em 9,86 ms e recusou o perfil divergente em 0,62 ms. São medições individuais com processo já iniciado.
+- Validação focada concluída com 571 testes em 33 arquivos, TypeScript estrito de src/copilot, ESLint e Prettier nos JavaScript alterados.
+- As observações de acesso são locais ao processo. O lote não cria snapshots persistentes de catálogo por perfil. A comparação de cotas compartilhadas e aliases foi verificada com respostas controladas. Duas contas reais independentes seguem pendentes.
+
 ### Resultado da revisão dos 36 achados
 
 As seções numeradas preservam o diagnóstico de origem para comparação. A tabela abaixo é o estado corrente. “Corrigido” delimita o comportamento descrito, sem inferir aprovação de todas as propostas associadas.
@@ -419,7 +457,9 @@ As seções numeradas preservam o diagnóstico de origem para comparação. A ta
 - [x] R6.2b.5 Registrar a rotação explícita entre processos, testar vínculos indiretos de cota e revisar a abrangência dos limites do catálogo.
 - [ ] R6.2b.6 Validar a troca com duas contas reais independentes e operacionais do mesmo provedor.
 - [x] R6.2b.7 Atribuir limites na coleta e validar a associação na seleção. Conservar limites globais e eventos ambíguos. A separação de 429 está habilitada para violações explícitas por projeto no Gemini.
-- [ ] R6.2b.8 Avaliar coleta individual por perfil sob demanda, com identificadores independentes no armazenamento e deduplicação por credencial. Exigir evidência própria de cada provedor antes de separar novos tipos de limite.
+- [x] R6.2b.8a Consultar contas sob demanda no terminal e nas ferramentas, deduplicar por credencial e preservar o perfil até a execução da sonda.
+- [ ] R6.2b.8b Separar identificadores persistentes do catálogo por perfil. Exigir evidência própria de cada provedor antes de separar novos tipos de limite.
+- [ ] R6.2b.9 Medir a leitura de lotes e históricos legados antes de alterar índices de bancos já povoados.
 - [ ] R6.2c Integrar um provedor que comprove cobertura de uma sonda inteira para modelo de tarifa positiva e bloqueio de excedente. Ainda não há emissor real dessas autorizações.
 - [ ] R6.2d Antes de permitir promoção de rota coberta, exigir proteção contínua no envio, no reinício e entre processos. Medir separadamente a demora de abertura observada na última execução.
 - [ ] R6.3 Medir o tamanho real do envelope por modalidade e separar pesquisa opcional do custo básico apenas quando o adaptador garantir que não a utilizará.

@@ -1,6 +1,6 @@
 // @ts-check
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { modelGatewayProfileManageTool } from '../../../../src/copilot/tools/model-gateway/index.js';
 
@@ -45,6 +45,7 @@ describe('model_gateway_profile_manage', () => {
     });
 
     afterEach(() => {
+        vi.unstubAllGlobals();
         for (const key of PROFILE_ENV_KEYS) {
             if (savedEnv[key] === undefined) {
                 delete process.env[key];
@@ -52,6 +53,52 @@ describe('model_gateway_profile_manage', () => {
                 process.env[key] = savedEnv[key];
             }
         }
+    });
+
+    it('consulta contas sem alterar o perfil e sem inferência, deduplicando aliases', async () => {
+        const first = {
+            preset: 'openrouter',
+            model: 'openrouter/free',
+            apiKey: 'mock-one',
+            metadata: { quotaGroup: 'common' },
+        };
+        const json = JSON.stringify({ first, alias: first, peer: { ...first, apiKey: 'mock-two' } });
+        process.env['COPILOT_BYOK_PROFILES_JSON'] = json;
+        const request = vi
+            .fn()
+            .mockResolvedValueOnce(
+                Response.json({ data: { free_model_daily_requests: { used: 1, limit: 5, remaining: 4 } } }),
+            )
+            .mockResolvedValueOnce(
+                Response.json({ data: { free_model_daily_requests: { used: 5, limit: 5, remaining: 0 } } }),
+            );
+        vi.stubGlobal('fetch', request);
+        const args = {
+            operation: 'access_peers',
+            profileName: 'first',
+            profile: null,
+            idempotencyKey: 'compare-accounts',
+            confirm: false,
+        };
+        expect((await callProfileManage({ ...args, mode: 'plan' }))['status']).toBe('planned');
+        expect((await callProfileManage({ ...args, mode: 'apply' }))['status']).toBe('confirmation_required');
+        expect(request).not.toHaveBeenCalled();
+        const result = await callProfileManage({ ...args, mode: 'apply', confirm: true });
+        expect(request).toHaveBeenCalledTimes(2);
+        expect(result).toMatchObject({
+            data: {
+                accounts: {
+                    inference: false,
+                    calls: 2,
+                    entries: [
+                        { profileId: 'first', aliases: ['alias'], blocked: true },
+                        { profileId: 'peer', blocked: true },
+                    ],
+                },
+            },
+        });
+        expect(JSON.stringify(result)).not.toContain('mock-');
+        expect(process.env['COPILOT_BYOK_PROFILES_JSON']).toBe(json);
     });
 
     it('planeja upsert sem mutar o profile store e sem vazar segredo real', async () => {
