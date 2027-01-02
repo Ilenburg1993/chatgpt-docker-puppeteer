@@ -1256,6 +1256,7 @@ export const modelGatewayCatalogSearchTool = buildTool({
         'Busca o catálogo canônico por provider, modelo, elegibilidade e capacidades. Use para formar uma shortlist; ' +
         'não prova saúde live, não chama rede e limita a resposta.',
     instructions:
+        'Para franquias declaradas use coding:trial com onlyEligible=false, depois model_gateway_profile_manage access. Em Workers AI passe modelId=providerModel. Apenas teste manual no terminal, sem troca automática. ' +
         'Para programar use query=coding:free, filtros booleanos false e limit=50. Leia factors, blockers e next. ' +
         'Para agent ou streaming use model_gateway_probe_execute em plan com profileId=providerProfile, modelId=providerModel, routeProfile=repo_agent e custo zero. ' +
         'Passe null em filtros textuais não usados e todos os booleanos explicitamente. Use os resultados como candidatos, ' +
@@ -2388,6 +2389,7 @@ export const modelGatewayProfileManageTool = buildTool({
             const unconfirmed = args.mode === 'apply' && !apply;
             const accounts = await inspectGatewayAccounts(profileName, {
                 peers: args.operation === 'access_peers',
+                ...(typeof args.modelId === 'string' ? { modelId: args.modelId } : {}),
                 apply,
             }).catch(() => null);
             return serializeResult(

@@ -1,5 +1,5 @@
 // @ts-check
-import { createAllowanceLookup, createProfileScopes } from '../account-access/profile-access.js';
+import { createAllowanceLookup, createProfileScopes, workersFreeCandidates } from '../account-access/profile-access.js';
 import { createCatalogLimits } from '../account-access/catalog-limits.js';
 import { evaluateModelGatewayModelLifecycle } from '../contracts/model-lifecycle.js';
 import { createAccountSelector, MODEL_GATEWAY_PROBE_REQUEST_FLOOR_TOKENS } from '../probes/admission.js';
@@ -23,14 +23,18 @@ function fields(value) {
  * @param {Record<string,unknown>[]} records
  * @param {Record<string,string|undefined>} [env]
  * @param {number} [now]
+ * @param {'zero'|'trial'} [mode]
  */
-export function rankCodingRoutes(snapshot, profiles, records, env = process.env, now = Date.now()) {
+export function rankCodingRoutes(snapshot, profiles, records, env = process.env, now = Date.now(), mode = 'zero') {
+    const trials = mode === 'trial';
+    const declared = new Set(env['COPILOT_MODEL_GATEWAY_FREE_PROFILES']?.split(',').map((x) => x.trim()));
+    const allowance = createAllowanceLookup(env);
     const scopes = createProfileScopes(env);
     const select = createAccountSelector(
         profiles,
         records,
         now,
-        createAllowanceLookup(env),
+        allowance,
         env['COPILOT_BYOK_PROFILE'],
         scopes,
         createCatalogLimits(snapshot.accountOverlays ?? [], now, scopes),
@@ -41,7 +45,8 @@ export function rankCodingRoutes(snapshot, profiles, records, env = process.env,
     const eligibility = createEligibilityDecisionIndex(snapshot.modelEligibilityDecisions ?? [], { id: 'repo_agent' });
     const ranked = [];
     for (const m of snapshot.projections) {
-        if (routeIsFree(m) !== true) continue;
+        if (trials && m['providerId'] !== 'cloudflare-workers-ai' && m['providerId'] !== 'cerebras') continue;
+        if ((routeIsFree(m) === true) === trials) continue;
         const providerId = canonicalGatewayProviderId(m['providerId']);
         const providerModel = m['providerModel'];
         if (!providerId || typeof providerModel !== 'string' || !providerModel.trim()) continue;
@@ -60,6 +65,15 @@ export function rankCodingRoutes(snapshot, profiles, records, env = process.env,
         const accounts = profiles.filter((p) => canonicalGatewayProviderId(p.preset) === providerId);
         for (const account of accounts.length ? accounts : [null]) {
             const providerProfile = account?.name ?? null;
+            if (
+                trials &&
+                (!account ||
+                    !declared.has(account.name) ||
+                    (providerId === 'cloudflare-workers-ai'
+                        ? !workersFreeCandidates.includes(providerModel)
+                        : account.model !== providerModel))
+            )
+                continue;
             const model = { providerId, providerModel, providerProfile };
             const health = evaluateGatewayModelHealthRoute(model, {
                 runtimeHealthIndex: indexFor(model),
@@ -80,12 +94,25 @@ export function rankCodingRoutes(snapshot, profiles, records, env = process.env,
                 !evaluateModelGatewayModelLifecycle(m, { now }).routable
             )
                 blockers.push('inactive');
-            if (decision?.['include'] === false)
-                blockers.push(
-                    ...(Array.isArray(decision['hardExclusions']) && decision['hardExclusions'].length
+            const historical = [];
+            const observed = Date.parse(String(decision?.['observedAt'] ?? ''));
+            // A previous day's Workers quota/visibility snapshot cannot establish today's balance.
+            if (decision?.['include'] === false) {
+                const exclusions =
+                    Array.isArray(decision['hardExclusions']) && decision['hardExclusions'].length
                         ? decision['hardExclusions'].map(String)
-                        : ['catalog_excluded']),
-                );
+                        : ['catalog_excluded'];
+                for (const reason of exclusions) {
+                    if (
+                        trials &&
+                        providerId === 'cloudflare-workers-ai' &&
+                        observed < Math.floor(now / 86400000) * 86400000 &&
+                        ['account_quota_exhausted', 'account_model_not_visible'].includes(reason)
+                    )
+                        historical.push(reason);
+                    else blockers.push(reason);
+                }
+            }
             if (
                 caps['chat'] === false ||
                 caps['text'] === false ||
@@ -115,15 +142,24 @@ export function rankCodingRoutes(snapshot, profiles, records, env = process.env,
                 configured: account?.model === providerModel ? 3 : 0,
             };
             const score = Object.values(factors).reduce((a, b) => a + b, 0);
+            const manualTrial =
+                trials && !!providerProfile && allowance(providerProfile, providerModel)?.trial === true;
             const next = blockers.length
                 ? 'review'
-                : !agent
-                  ? 'agent'
-                  : !streaming && caps['streaming'] !== true
-                    ? 'streaming'
-                    : 'route_plan';
+                : trials
+                  ? manualTrial
+                      ? 'manual_test'
+                      : 'access'
+                  : !agent
+                    ? 'agent'
+                    : !streaming && caps['streaming'] !== true
+                      ? 'streaming'
+                      : 'route_plan';
             ranked.push({
                 ...model,
+                historical,
+                costMode: mode,
+                manualTrial,
                 score,
                 factors,
                 blockers,
@@ -134,7 +170,7 @@ export function rankCodingRoutes(snapshot, profiles, records, env = process.env,
                 agent,
                 context,
                 routeProfile: m['routeProfile'] ?? 'default',
-                eligible: decision?.['include'] === true,
+                eligible: !trials && decision?.['include'] === true,
             });
         }
     }

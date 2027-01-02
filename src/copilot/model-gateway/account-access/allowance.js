@@ -75,16 +75,18 @@ export class AccountAllowanceStore {
                     (x) => record(x) && ['API_KEY_INVALID', 'API_KEY_SERVICE_BLOCKED'].includes(String(x['reason'])),
                 );
             const reason =
-                status === 401 || denied
-                    ? 'credencial recusada'
-                    : openrouter &&
-                        (data['disabled'] === true ||
-                            data['is_management_key'] === true ||
-                            data['is_provisioning_key'] === true)
-                      ? 'chave sem acesso à inferência'
-                      : openrouter && Number.isFinite(expires) && expires <= now
-                        ? 'chave expirada'
-                        : null;
+                record(body) && body['code'] === 'api_key_expired'
+                    ? 'chave expirada'
+                    : status === 401 || denied
+                      ? 'credencial recusada'
+                      : openrouter &&
+                          (data['disabled'] === true ||
+                              data['is_management_key'] === true ||
+                              data['is_provisioning_key'] === true)
+                        ? 'chave sem acesso à inferência'
+                        : openrouter && Number.isFinite(expires) && expires <= now
+                          ? 'chave expirada'
+                          : null;
             if (!reason && status !== 200) {
                 if (slot.value) slot.value = { ...slot.value, grant: null };
                 return;
@@ -107,7 +109,11 @@ export class AccountAllowanceStore {
                     : null;
             slot.value = {
                 trial:
-                    provider === 'cerebras' && status === 200 && !reason && trialModel && trialModel !== 'auto'
+                    ['cerebras', 'cloudflare-workers-ai'].includes(provider) &&
+                    status === 200 &&
+                    !reason &&
+                    trialModel &&
+                    trialModel !== 'auto'
                         ? { model: trialModel, used: false }
                         : null,
                 grant,

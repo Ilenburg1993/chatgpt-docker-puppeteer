@@ -7683,9 +7683,13 @@ export async function cmdByok({ println, eventBus = null }, arg) {
                 batch.calls + (batch.calls === 1 ? ' consulta' : ' consultas') + ' · sem inferência · /byok plan',
             );
         }
-        if (!name || rest.length !== 1 || !profiles.some((p) => p.name === name))
-            return println('Uso: /byok access <perfil> · veja /byok list');
-        println(await checkProfileAccess(name).catch(() => 'Não foi possível ler o perfil. Confira /byok env.'));
+        if (!name || rest.length > 2 || !profiles.some((p) => p.name === name))
+            return println('Uso: /byok access <perfil> [modelo Workers AI] · veja /byok list');
+        println(
+            await checkProfileAccess(name, process.env, fetch, true, rest[1]).catch(
+                () => 'Não foi possível ler o perfil. Confira /byok env.',
+            ),
+        );
         println('A consulta não executa inferência. Ela não garante preço, cota ou suporte a ferramentas.');
         return;
     }
@@ -7737,6 +7741,30 @@ export async function cmdByok({ println, eventBus = null }, arg) {
                         ' · ' +
                         (r.blockers.join(', ') || r.next),
                 );
+            }
+            const trials = snapshot
+                ? rankCodingRoutes(
+                      snapshot,
+                      profiles,
+                      listByokProviderModelHealth(),
+                      process.env,
+                      Date.now(),
+                      'trial',
+                  ).filter((r) => !rest[0] || r.providerProfile === rest[0])
+                : [];
+            if (trials.length) {
+                println('Franquias declaradas · saldo desconhecido · fora da seleção automática');
+                for (const r of trials) {
+                    const action = r.blockers.length
+                        ? r.blockers.join(', ')
+                        : r.manualTrial
+                          ? '/byok test ' + r.providerProfile + ' ' + r.providerModel
+                          : '/byok access ' +
+                            r.providerProfile +
+                            (r.providerId === 'cloudflare-workers-ai' ? ' ' + r.providerModel : '');
+                    println(r.score + ' pts · ' + r.providerProfile + ' · ' + r.providerModel + ' · ' + action);
+                }
+                if (!rows.length) return;
             }
             return println(
                 rows.length

@@ -476,9 +476,38 @@ O standby exigindo prova de execução foi gravado com uma rota selecionada e tr
 
 A inspeção autenticada retornou 400 de chave inválida no Gemini. Não determina expiração. O 403 anterior de outra configuração não foi revalidado. OpenRouter informou 50 de 50 antes das sondas. Groq listou qwen/qwen3.8-27b, mas o limite observado de 6 mil fica abaixo do envelope. Cerebras listou gpt-oss-120b, Mistral listou codestral-latest, Zai listou glm-4.6 e Hugging Face confirmou identidade. Essas respostas 200 não atestam inferência gratuita. Uma conta free pode ter franquia por período para um modelo com preço de tabela positivo. Não deduzir saldo nem cobertura por modelo a partir da chave.
 
-- [ ] R6.2b.15 Implementar consulta de franquia por conta, modelo e validade, começando por [Workers AI](https://developers.cloudflare.com/workers-ai/platform/pricing/). Avaliar limites de NVIDIA NIM, Chutes e Ollama Cloud separadamente. Kilo teve prova de inferência mesmo sem adaptador dedicado de acesso.
+- [x] R6.2b.15a Consultar o catálogo autenticado Workers AI com vínculo de conta e modelo e testar candidatos documentados no plano Free pela task.
+- [ ] R6.2b.15b Obter saldo verificável de franquia por conta, modelo e validade, começando por [Workers AI](https://developers.cloudflare.com/workers-ai/platform/pricing/). Avaliar limites de NVIDIA NIM, Chutes e Ollama Cloud separadamente. Kilo teve prova de inferência mesmo sem adaptador dedicado de acesso.
 - [ ] R6.2b.16 Revalidar Gemini após renovar a credencial. Conferir cobertura de Cerebras e Mistral com bloqueio de excedentes. Avaliar um perfil compacto para Groq medindo o envelope real antes de reduzir limites.
 - [ ] R6.2b.17 Medir acerto, tempo e custo de tentativas em tarefas pequenas de edição com testes. Distinguir pools de modelos fixos. Comparar a diversidade de provedores e o tempo até a primeira solução correta.
+
+#### 2027-01-01 — R6.2b.15a — Descoberta de franquias e testes manuais
+
+O ranking separa tarifa zero de franquias declaradas. Na rechecagem, coding:free manteve 31 rotas, 29 sem bloqueio local e quatro prontas para planejamento. A consulta coding:trial mostrou quatro candidatos adicionais para investigar, fora da fila automática. Há duas sondas de agente bem-sucedidas em um terceiro provedor. O teste não demonstra cobertura contínua, streaming independente ou qualidade de código.
+
+| Perfil e alvo | Catálogo autenticado | Sonda real da task |
+| --- | --- | --- |
+| Workers AI, @cf/google/gemma-4-26b-a4b-it | HTTP 200, presente | Aprovada |
+| Workers AI, @cf/zai-org/glm-4.7-flash | HTTP 200, presente | Aprovada |
+| Workers AI, @cf/nvidia/nemotron-3-120b-a12b | HTTP 200, busca vazia | Sem inferência por falta de confirmação |
+| Cerebras, gpt-oss-120b | HTTP 200, presente | HTTP 402. A resposta não distingue saldo, crédito ou restrição comercial. |
+
+O Llama padrão da Cloudflare não apareceu na busca exata. O resultado de uma página não prova aposentadoria. A lista de candidatos usa os [exemplos oficiais do plano Free](https://developers.cloudflare.com/changelog/post/2026-07-28-models-require-workers-paid/). O [catálogo](https://developers.cloudflare.com/api/ai/models/methods/list/) confirma visibilidade, sem informar Neurons restantes. A [tabela de preços](https://developers.cloudflare.com/workers-ai/platform/pricing/) distingue tarifa, alocação diária e excedentes. Não foi alterado o perfil padrão.
+
+- BUG-111. O adaptador aceitava somente bases fixas. Agora valida também o endpoint direto Workers AI com identificador hexadecimal de 32 caracteres, sem redirecionamentos. Respostas inválidas, alvos divergentes e consultas em lote não habilitam tentativas.
+- BUG-112. A cota antiga e a ausência em inventário parcial bloqueavam a descoberta dos três modelos Workers AI. No ranking manual, essas duas evidências de dias UTC anteriores aparecem em historical. Restrições atuais e regras de promoção automática continuam vigentes.
+- BUG-113. O diagnóstico podia informar api_key_expired sem registrar a recusa temporária da credencial. O estado local agora reconhece esse código.
+- A tentativa manual é vinculada ao processo, perfil, endpoint, segredo e modelo, consumida uma vez em até 60 segundos. Requer perfil declarado em COPILOT_MODEL_GATEWAY_FREE_PROFILES. Não transfere autorização entre processos. As provas live usaram PTY com histórico de saúde isolado. Os resultados desta tabela não alteram o histórico do operador.
+
+Na task, use a sequência abaixo. O teste pode consumir franquia. Repita a consulta no próprio terminal se a verificação ocorreu em outro processo.
+
+```text
+/byok rank cloudflare-workers-ai
+/byok access cloudflare-workers-ai @cf/google/gemma-4-26b-a4b-it
+/byok test cloudflare-workers-ai @cf/google/gemma-4-26b-a4b-it
+```
+
+Para a LLM-B, consultar model_gateway_catalog_search com query coding:trial, onlyEligible=false, demais filtros booleanos false, providerId null e limit 50. Usar model_gateway_profile_manage com operation access, profileName, modelId exato para Workers AI, profile null, idempotencyKey e modo plan antes de apply com confirm true. Verificar attempted, statusCode, requestedModel e manualTrialModel. A ação manual_test orienta o operador. O fluxo não promove uma franquia desconhecida a fallback. O ensaio real de plan e apply confirmou zero e uma consulta respectivamente. Validação focada com 582 testes em 33 arquivos, typecheck strict src/copilot e ESLint.
 
 #### Operação
 

@@ -789,3 +789,69 @@ it('scopes a runtime 429 to the affected model unless explicitly account-wide', 
         expect(peer.hardReasons).not.toContain('account_model_not_visible');
     }
 });
+
+it('isolates Workers Free discovery, exact catalog checks and single-use attempts from zero-price selection', async () => {
+    const id = '@cf/google/gemma-4-26b-a4b-it';
+    const other = '@cf/zai-org/glm-4.7-flash';
+    const provider = 'cloudflare-workers-ai';
+    const baseUrl = 'https://api.cloudflare.com/client/v4/accounts/' + 'a'.repeat(32) + '/ai/v1';
+    const config = { preset: provider, baseUrl, model: 'old', apiKey: 'unit' };
+    const env = {
+        COPILOT_BYOK_PROFILES_JSON: JSON.stringify({ worker: config }),
+        COPILOT_MODEL_GATEWAY_FREE_PROFILES: 'worker',
+    };
+    const profiles = readModelGatewayByokProfileSummaries(env);
+    const route = {
+        providerId: provider,
+        providerModel: id,
+        capabilities: { tools: true },
+        pricing: { inputUsdPerMillion: 1 },
+    };
+    const snapshot = {
+        projections: [route, { ...route, providerModel: '@cf/moonshotai/kimi-k2.7-code' }],
+        modelEligibilityDecisions: [
+            {
+                ...route,
+                observedAt: '2020-01-01T00:00:00Z',
+                include: false,
+                hardExclusions: ['account_quota_exhausted'],
+            },
+        ],
+    };
+    const discover = () => rankCodingRoutes(snapshot, profiles, [], env, Date.now(), 'trial');
+    expect(rankCodingRoutes(snapshot, profiles, [], env)).toEqual([]);
+    expect(discover()).toHaveLength(1);
+    expect(discover()[0]).toMatchObject({ next: 'access', historical: ['account_quota_exhausted'], eligible: false });
+    /** @type {unknown[]} */
+    const calls = [];
+    /** @type {typeof fetch} */
+    const request = async (url, init) => {
+        calls.push([String(url), init?.redirect]);
+        return Response.json({ success: true, result: [{ name: id }] });
+    };
+    await checkProfileAccess('worker', env, request, true, other);
+    expect(profileAllowance('worker', id, env)).toBeNull();
+    await checkProfileAccess('worker', env, request, true, id);
+    expect(calls[1]).toEqual([baseUrl.slice(0, -2) + 'models/search?search=' + encodeURIComponent(id), 'error']);
+    expect(discover()[0]).toMatchObject({ next: 'manual_test', eligible: false });
+    const target = {
+        COPILOT_MODEL_GATEWAY_PROVIDER_ID: provider,
+        COPILOT_MODEL_GATEWAY_PROVIDER_PROFILE: 'worker',
+        COPILOT_BYOK_MODEL: id,
+        COPILOT_BYOK_BASE_URL: baseUrl,
+        COPILOT_BYOK_API_KEY: 'unit',
+    };
+    expect(reserveProfileAllowance('worker', id, target)).toBe(true);
+    expect(reserveProfileAllowance('worker', id, target)).toBe(false);
+    await checkProfileAccess('worker', env, request, true, '@cf/moonshotai/kimi-k2.7-code');
+    await checkProfileAccess(
+        'worker',
+        {
+            ...env,
+            COPILOT_BYOK_PROFILES_JSON: JSON.stringify({ worker: { ...config, baseUrl: baseUrl + '.invalid' } }),
+        },
+        request,
+    );
+    expect(calls).toHaveLength(2);
+    accountAllowances.clear('worker');
+});

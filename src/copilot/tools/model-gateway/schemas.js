@@ -80,7 +80,7 @@ export const MODEL_GATEWAY_CATALOG_SEARCH_INPUT_SCHEMA = Object.freeze({
     required: ['query', 'providerId', 'onlyEligible', 'requireTools', 'requireStreaming', 'requireReasoning', 'limit'],
     properties: {
         query: nullableString(
-            'Use coding:free para ordenar alternativas gratuitas de programação ou null para o catálogo geral.',
+            'Use coding:free para ordenar alternativas gratuitas de programação ou coding:trial para perfis Free com saldo desconhecido e teste manual. Use null para o catálogo geral.',
         ),
         providerId: nullableString('Provider id exato; use null para todos.'),
         onlyEligible: { type: 'boolean' },
@@ -621,6 +621,11 @@ export const MODEL_GATEWAY_PROFILE_MANAGE_INPUT_SCHEMA = Object.freeze({
     properties: {
         mode: { type: 'string', enum: ['plan', 'apply'] },
         operation: { type: 'string', enum: ['upsert', 'remove', 'access', 'access_peers'] },
+        modelId: {
+            type: ['string', 'null'],
+            maxLength: 160,
+            description: 'Somente access de Workers AI. Escolha um candidato de coding:trial.',
+        },
         profileName: {
             type: 'string',
             minLength: 1,

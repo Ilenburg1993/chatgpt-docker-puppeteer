@@ -18,6 +18,21 @@ const checks = new Map([
     ['opencode', 'https://opencode.ai/zen/v1'],
 ]);
 
+// Documented Workers Free examples, not an assertion of remaining Neurons.
+// https://developers.cloudflare.com/changelog/post/2026-07-28-models-require-workers-paid/
+export const workersFreeCandidates = Object.freeze([
+    '@cf/google/gemma-4-26b-a4b-it',
+    '@cf/zai-org/glm-4.7-flash',
+    '@cf/nvidia/nemotron-3-120b-a12b',
+]);
+/** @param {string} provider @param {string|undefined} url */
+function checkedBase(provider, url) {
+    if (!url) return null;
+    if (provider === 'cloudflare-workers-ai')
+        return /^https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/[a-f0-9]{32}\/ai\/v1$/u.test(url) ? url : null;
+    return checks.get(provider) === url ? url : null;
+}
+
 /** @param {unknown} x @returns {x is Record<string,unknown>} */
 function record(x) {
     return x !== null && typeof x === 'object' && !Array.isArray(x);
@@ -61,7 +76,7 @@ function resolveAllowanceBinding(name, env) {
         const provider = profile?.providerId ?? '';
         const baseUrl = resolved['COPILOT_BYOK_BASE_URL'] ?? '';
         const secret = resolved['COPILOT_BYOK_API_KEY'] || resolved['COPILOT_BYOK_BEARER_TOKEN'];
-        if (!secret || checks.get(provider) !== baseUrl) {
+        if (!secret || !checkedBase(provider, baseUrl)) {
             accountAllowances.clear(name);
             return null;
         }
@@ -112,7 +127,7 @@ export function reserveProfileAllowance(name, model, candidate) {
     const baseUrl = candidate['COPILOT_BYOK_BASE_URL'] ?? '';
     if (
         !secret ||
-        checks.get(provider) !== baseUrl ||
+        !checkedBase(provider, baseUrl) ||
         candidate['COPILOT_MODEL_GATEWAY_PROVIDER_PROFILE'] !== name ||
         candidate['COPILOT_BYOK_MODEL'] !== model ||
         candidate['COPILOT_BYOK_HEADERS_JSON'] ||
@@ -127,13 +142,19 @@ export function reserveProfileAllowance(name, model, candidate) {
  * @param {Record<string,string|undefined>} [env]
  * @param {typeof fetch} [request]
  * @param {boolean} [allowTrial]
+ * @param {string} [requestedModel]
  */
-export async function checkProfileAccess(name, env = process.env, request = fetch, allowTrial = true) {
+export async function checkProfileAccess(
+    name,
+    env = process.env,
+    request = fetch,
+    allowTrial = true,
+    requestedModel = undefined,
+) {
     const { profile, resolved } = resolveAccount(name, env);
     const provider = profile?.providerId ?? '';
-    const base = checks.get(provider);
-    if (!base || resolved['COPILOT_BYOK_BASE_URL'] !== base)
-        return 'Sem verificação autenticada para este endpoint. Nenhuma chamada enviada.';
+    const base = checkedBase(provider, resolved['COPILOT_BYOK_BASE_URL']);
+    if (!base) return 'Sem verificação autenticada para este endpoint. Nenhuma chamada enviada.';
     const secret = resolved['COPILOT_BYOK_API_KEY'] || resolved['COPILOT_BYOK_BEARER_TOKEN'];
     if (!secret) return 'Falta credencial própria do perfil. Confira /byok env.';
     if (
@@ -142,15 +163,22 @@ export async function checkProfileAccess(name, env = process.env, request = fetc
     )
         return 'Autenticação composta. Nenhuma chamada enviada.';
     const tag = bindingTag(resolved);
-    const commit = accountAllowances.begin({ profile: name, provider, baseUrl: base, secret });
-    const url =
-        provider === 'openrouter'
+
+    const workers = provider === 'cloudflare-workers-ai';
+    if (requestedModel !== undefined && (!workers || !workersFreeCandidates.includes(requestedModel)))
+        return 'Modelo sem verificação Workers Free. Use /byok rank.';
+    const url = requestedModel
+        ? base.slice(0, -2) + 'models/search?search=' + encodeURIComponent(requestedModel)
+        : workers
+          ? base.slice(0, -2) + 'models/search?per_page=100'
+          : provider === 'openrouter'
             ? base + '/key'
             : provider === 'huggingface'
               ? 'https://huggingface.co/api/whoami-v2'
               : provider === 'opencode'
                 ? 'https://opencode.ai/console/api/v1/models'
                 : base + '/models';
+    const commit = accountAllowances.begin({ profile: name, provider, baseUrl: base, secret });
     try {
         const response = await request(url, {
             method: 'GET',
@@ -160,19 +188,31 @@ export async function checkProfileAccess(name, env = process.env, request = fetc
         });
         const body = await readBoundedResponseJson(response, { maxBytes: 4194304 }).catch(() => null);
         // One explicit trial is a local attempt budget. The catalog never attests a balance.
+        const catalog =
+            workers && record(body) && body['success'] === true && Array.isArray(body['result'])
+                ? body['result']
+                : null;
+        if (workers && response.status === 200 && !catalog) return 'HTTP 200 · catálogo Workers AI inconclusivo.';
+        const listed = workersFreeCandidates.filter((id) => catalog?.some((x) => record(x) && x['name'] === id));
+        const target = requestedModel
+            ? listed.find((id) => id === requestedModel)
+            : (listed.find((id) => id === profile?.model) ?? listed[0]);
         const trial =
             allowTrial &&
-            provider === 'cerebras' &&
             response.status === 200 &&
             profile?.model &&
             env['COPILOT_MODEL_GATEWAY_FREE_PROFILES']
                 ?.split(',')
                 .map((x) => x.trim())
-                .includes(name) &&
-            record(body) &&
-            Array.isArray(body['data']) &&
-            body['data'].some((x) => record(x) && x['id'] === profile.model)
-                ? profile.model
+                .includes(name)
+                ? workers
+                    ? (target ?? null)
+                    : provider === 'cerebras' &&
+                        record(body) &&
+                        Array.isArray(body['data']) &&
+                        body['data'].some((x) => record(x) && x['id'] === profile.model)
+                      ? profile.model
+                      : null
                 : null;
         if (tag !== profileTag(name, env)) return 'Perfil alterado durante a consulta. Repita /byok access.';
         if (response.status === 200 && (!record(body) || (provider === 'openrouter' && !record(body['data']))))
@@ -209,6 +249,21 @@ export async function checkProfileAccess(name, env = process.env, request = fetc
             );
         }
         if (provider === 'huggingface' && typeof body['name'] === 'string') return http + 'identidade confirmada.';
+        if (catalog) {
+            const found = catalog.some((x) => record(x) && x['name'] === profile?.model);
+            return (
+                http +
+                'Workers AI · ' +
+                (requestedModel
+                    ? 'alvo ' + (listed.includes(requestedModel) ? 'listado' : 'ausente nesta página')
+                    : 'padrão ' + (found ? 'listado' : 'ausente nesta página')) +
+                ' · saldo de Neurons desconhecido · candidatos Free nesta página: ' +
+                (listed.join(', ') || 'nenhum') +
+                (trial && profileAllowance(name, trial, env)?.trial
+                    ? ' · uma tentativa manual em 60 s · /byok test ' + name + ' ' + trial
+                    : '')
+            );
+        }
         if (trial && profileAllowance(name, trial, env)?.trial)
             return (
                 http +
@@ -439,17 +494,22 @@ export function captureProfileReload(env = process.env) {
 
 /** One authenticated GET per distinct credential. Only the named single-profile command can enable a trial.
  * @param {string} anchor
- * @param {{peers?:boolean,apply?:boolean,env?:Record<string,string|undefined>,request?:typeof fetch}} [options]
+ * @param {{peers?:boolean,apply?:boolean,modelId?:string,env?:Record<string,string|undefined>,request?:typeof fetch}} [options]
  */
 export async function inspectGatewayAccounts(
     anchor,
-    { peers = false, apply = false, env = process.env, request = fetch } = {},
+    { peers = false, apply = false, modelId, env = process.env, request = fetch } = {},
 ) {
     const store = createModelGatewayEnvProfileStore({ env });
     const all = store.list();
     const first = all.find((p) => p.name === anchor);
     if (!first?.providerId) throw new Error('MODEL_GATEWAY_PROFILE_NOT_FOUND');
     const providerId = canonicalGatewayProviderId(first.providerId);
+    if (
+        modelId !== undefined &&
+        (peers || providerId !== 'cloudflare-workers-ai' || !workersFreeCandidates.includes(modelId))
+    )
+        throw new Error('MODEL_GATEWAY_INVALID_ACCESS_MODEL');
     const scopes = createProfileScopes(env);
     const candidates = [
         first,
@@ -498,6 +558,7 @@ export async function inspectGatewayAccounts(
                             return response;
                         },
                         !peers,
+                        modelId,
                     );
                 } catch {
                     detail = 'Falha local ao resolver perfil.';
@@ -519,6 +580,13 @@ export async function inspectGatewayAccounts(
         const observation = lookup(row.profileId, model ?? '');
         return {
             ...row,
+            requestedModel: modelId ?? null,
+            manualTrialModel:
+                !apply || peers || !row.attempted || row.statusCode !== 200
+                    ? null
+                    : ((providerId === 'cloudflare-workers-ai' ? workersFreeCandidates : [model]).find(
+                          (id) => id && lookup(row.profileId, id)?.trial,
+                      ) ?? null),
             blocked: observation?.blocked ?? null,
             scope: observation?.scope ?? null,
             limitDetail: observation?.detail ?? null,

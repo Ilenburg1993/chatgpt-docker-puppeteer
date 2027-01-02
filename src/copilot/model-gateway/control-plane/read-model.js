@@ -635,7 +635,9 @@ export class ModelGatewayReadControlPlane {
      */
     async searchCatalog(input) {
         const snapshot = await this.#readRoutingSnapshot();
-        if (input.query?.trim().toLowerCase() === 'coding:free') {
+        const query = input.query?.trim().toLowerCase();
+        if (query === 'coding:free' || query === 'coding:trial') {
+            const trials = query === 'coding:trial';
             const { records } = await readHydratedByokProviderHealthSnapshot({ refresh: true });
             const ranked = rankCodingRoutes(
                 snapshot,
@@ -643,6 +645,7 @@ export class ModelGatewayReadControlPlane {
                 records,
                 this.#env,
                 this.#now(),
+                trials ? 'trial' : 'zero',
             ).filter(
                 (r) =>
                     (!input.providerId || r.providerId === canonicalGatewayProviderId(input.providerId)) &&
@@ -658,12 +661,15 @@ export class ModelGatewayReadControlPlane {
                     snapshotId: snapshot.snapshotId,
                     snapshotGeneratedAt: snapshot.generatedAt,
                     taskProfile: 'repo_agent',
+                    costMode: trials ? 'trial' : 'zero',
                     matchCount: ranked.length,
                     availableForReview: ranked.filter((r) => !r.blockers.length).length,
                     truncated: entries.length < ranked.length,
                     entries,
                 },
-                nextActions: ['review_blockers', 'plan_missing_probe_before_apply', 'rerun_workflow_before_switch'],
+                nextActions: trials
+                    ? ['profile_manage_access', 'manual_terminal_test_only', 'no_automatic_switch']
+                    : ['review_blockers', 'plan_missing_probe_before_apply', 'rerun_workflow_before_switch'],
             });
         }
         const entries = searchModelGatewayCatalogEntries(snapshot, {
