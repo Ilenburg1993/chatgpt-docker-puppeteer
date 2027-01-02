@@ -1,5 +1,5 @@
 // @ts-check
-import { createAllowanceLookup, createProfileScopes, workersFreeCandidates } from '../account-access/profile-access.js';
+import { createAllowanceLookup, createProfileScopes, supportsTrialTarget } from '../account-access/profile-access.js';
 import { createCatalogLimits } from '../account-access/catalog-limits.js';
 import { evaluateModelGatewayModelLifecycle } from '../contracts/model-lifecycle.js';
 import { createAccountSelector, MODEL_GATEWAY_PROBE_REQUEST_FLOOR_TOKENS } from '../probes/admission.js';
@@ -45,7 +45,13 @@ export function rankCodingRoutes(snapshot, profiles, records, env = process.env,
     const eligibility = createEligibilityDecisionIndex(snapshot.modelEligibilityDecisions ?? [], { id: 'repo_agent' });
     const ranked = [];
     for (const m of snapshot.projections) {
-        if (trials && m['providerId'] !== 'cloudflare-workers-ai' && m['providerId'] !== 'cerebras') continue;
+        if (
+            trials &&
+            m['providerId'] !== 'cloudflare-workers-ai' &&
+            m['providerId'] !== 'cerebras' &&
+            m['providerId'] !== 'nvidia-nim'
+        )
+            continue;
         if ((routeIsFree(m) === true) === trials) continue;
         const providerId = canonicalGatewayProviderId(m['providerId']);
         const providerModel = m['providerModel'];
@@ -69,8 +75,8 @@ export function rankCodingRoutes(snapshot, profiles, records, env = process.env,
                 trials &&
                 (!account ||
                     !declared.has(account.name) ||
-                    (providerId === 'cloudflare-workers-ai'
-                        ? !workersFreeCandidates.includes(providerModel)
+                    (providerId !== 'cerebras'
+                        ? !supportsTrialTarget(providerId, providerModel)
                         : account.model !== providerModel))
             )
                 continue;

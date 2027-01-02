@@ -509,6 +509,54 @@ Na task, use a sequência abaixo. O teste pode consumir franquia. Repita a consu
 
 Para a LLM-B, consultar model_gateway_catalog_search com query coding:trial, onlyEligible=false, demais filtros booleanos false, providerId null e limit 50. Usar model_gateway_profile_manage com operation access, profileName, modelId exato para Workers AI, profile null, idempotencyKey e modo plan antes de apply com confirm true. Verificar attempted, statusCode, requestedModel e manualTrialModel. A ação manual_test orienta o operador. O fluxo não promove uma franquia desconhecida a fallback. O ensaio real de plan e apply confirmou zero e uma consulta respectivamente. Validação focada com 582 testes em 33 arquivos, typecheck strict src/copilot e ESLint.
 
+#### 2027-01-01 — R6.2b.15c — NVIDIA, Chutes e Mistral
+
+A verificação foi feita no DevContainer com os perfis locais e sondas de agente em PTY isolado. A seleção da sessão principal foi preservada. O ranking coding:trial agora encontra 21 candidatos (17 NVIDIA, três Workers AI e um Cerebras). Esses candidatos não entram em coding:free ou em failover automático por conta dessa classificação.
+
+| Provedor | Diagnóstico e mudança |
+| --- | --- |
+| NVIDIA NIM | O modelo openai/gpt-oss-120b configurado não apareceu nos 33 itens de /v1/models. O endpoint é público. O novo adaptador consulta sem enviar a chave, exige correspondência literal e distingue catálogo de inferência autenticada. Os modelos nvidia/nemotron-3.5-lightning-30b-a3b e qwen/qwen4-35b-a3b passaram em /byok test diretamente na NVIDIA. |
+| Chutes | O Qwen configurado não estava nos 42 itens públicos. O GET autenticado /users/me/quotas retornou HTTP 200 com uma única entrada padrão de cota zero. O adaptador informa a cota padrão sem divulgar os identificadores. Não infere saldo ou cobertura de um modelo a partir dela. |
+| Mistral | A API autenticada listou codestral-latest com completion_chat e function_calling. A [franquia Vibe](https://docs.mistral.ai/admin/billing-usage) é separada da franquia de API. Sem inferência nesta rodada. |
+| Workers AI | O catálogo confirma visibilidade. Continuam pendentes evidência de Neurons disponíveis e garantia de cobertura das chamadas seguintes. Nenhuma nova autorização contínua foi inferida. |
+
+O procedimento a seguir usa a task terminal:llm-b. Executar o teste no mesmo processo em até 60 segundos. A seleção automática permanece restrita. A busca de nomes da NVIDIA filtra famílias especializadas, mas não comprova chat nem ferramentas. Não alteramos os padrões dos perfis.
+
+```text
+/byok rank nvidia-nim
+/byok access nvidia-nim nvidia/nemotron-3.5-lightning-30b-a3b
+/byok test nvidia-nim nvidia/nemotron-3.5-lightning-30b-a3b
+/byok access nvidia-nim qwen/qwen4-35b-a3b
+/byok test nvidia-nim qwen/qwen4-35b-a3b
+/byok access chutes-ai
+/byok access mistral-free
+```
+
+Na LLM-B, usar model_gateway_catalog_search com coding:trial, providerId nvidia-nim, limit 50 e filtros false. Em model_gateway_profile_manage usar access, profileName e modelId exato, profile null, primeiro plan e depois apply confirmado. Conferir evidenceKind, requestedModel, manualTrialModel e detail. public_catalog não confirma autenticação. A tentativa manual exige um perfil declarado Free e fica vinculada à credencial e ao destino. As duas provas de agente não foram gravadas como rotas de standby.
+
+#### R6.2b.17a — Ensaio js-edits-v1
+
+O comando codingBenchmark usa cinco questões fechadas de JavaScript sobre valores nulos, TTL, ordenação imutável, promessas e callbacks com aridade inesperada. A correção compara uma lista JSON de cinco strings. Não executa código recebido. O modo live consulta coding:free, exige prova de agente, próxima ação route_plan, destino conhecido e identificador gratuito permitido. Faz uma requisição de chat direta em Kilo ou OpenRouter com o enunciado fixo e sem contexto do repositório. Não testa a sessão SDK, não grava saúde e não modifica os pesos do ranking.
+
+```bash
+node scripts/model-gateway/run.mjs codingBenchmark --prompt
+node scripts/model-gateway/run.mjs codingBenchmark --grade < resposta.json
+node --env-file=.env.local scripts/model-gateway/run.mjs codingBenchmark --live kilo kilo-auto/free
+```
+
+O ensaio inicial com 1.024 tokens não produziu respostas pontuáveis nas duas primeiras rotas. A versão final usa 3.072 tokens, esforço baixo, 45 segundos e distingue truncamento, formato inválido e falha de transporte de uma resposta errada. Controles locais de correção produziram 5/5, 3/5 e nota nula para entrada inválida. A rota inexistente foi impedida antes da inferência.
+
+| Rota | Resultado | Tempo |
+| --- | --- | --- |
+| kilo-auto/free | 5/5 | 8,038 s |
+| openrouter/free | resposta truncada, sem nota | 34,913 s |
+| nvidia/nemotron-3.5-lightning:free via Kilo | timeout, sem nota, em repetição após erro do conector | 45,007 s |
+
+Uma observação por rota não estabelece superioridade. Um pool pode selecionar outro modelo na próxima chamada. O timeout via Kilo é independente do teste bem-sucedido diretamente na NVIDIA.
+
+- [x] R6.2b.17a Verificar a correção offline e a consulta live em rotas gratuitas comprovadas. Validação focada com 584 testes, tipagem estrita em src/copilot e ESLint.
+- [ ] R6.2b.17b Medir alterações de código com testes comportamentais isolados, repetir por rota e contabilizar erros de protocolo e tempo até a solução separadamente. O ensaio fechado não basta para estimar qualidade em um repositório.
+
 #### Operação
 
 1. Na task terminal:llm-b, usar `/byok rank` ou `/byok rank kilo`. Conferir `/byok accounts` e `/byok access cerebras-free` para investigar cobertura. A lista de ranking é local.

@@ -7,6 +7,7 @@ export const REPO_ROOT = path.resolve(MODEL_GATEWAY_SCRIPT_DIR, '../..');
 
 export const MODEL_GATEWAY_SCRIPT_PATHS = Object.freeze({
     runner: path.join(MODEL_GATEWAY_SCRIPT_DIR, 'run.mjs'),
+    codingBenchmark: path.join(MODEL_GATEWAY_COMMAND_SCRIPT_DIR, 'model-gateway-coding-benchmark.mjs'),
     autoStatus: path.join(MODEL_GATEWAY_COMMAND_SCRIPT_DIR, 'model-gateway-auto-status.mjs'),
     autoReady: path.join(MODEL_GATEWAY_COMMAND_SCRIPT_DIR, 'model-gateway-auto-ready.mjs'),
     autoDoctor: path.join(MODEL_GATEWAY_COMMAND_SCRIPT_DIR, 'model-gateway-auto-doctor.mjs'),

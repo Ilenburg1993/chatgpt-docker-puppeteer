@@ -855,3 +855,55 @@ it('isolates Workers Free discovery, exact catalog checks and single-use attempt
     expect(calls).toHaveLength(2);
     accountAllowances.clear('worker');
 });
+
+it('uses public NIM discovery without sending credentials or interpreting the catalog as key validation', async () => {
+    const model = 'qwen/qwen4-35b-a3b';
+    const env = {
+        COPILOT_BYOK_PROFILES_JSON: JSON.stringify({
+            nim: { preset: 'nvidia-nim', model: 'retired', apiKey: 'fixture' },
+        }),
+        COPILOT_MODEL_GATEWAY_FREE_PROFILES: 'nim',
+    };
+    const profiles = readModelGatewayByokProfileSummaries(env);
+    const snap = {
+        projections: [model, 'nvidia/embed-qa-4'].map((providerModel) => ({ providerId: 'nvidia-nim', providerModel })),
+    };
+    let sent = false;
+    /** @type {typeof fetch} */
+    const request = async (url, init) => {
+        sent = true;
+        if (
+            String(url) !== 'https://integrate.api.nvidia.com/v1/models' ||
+            new Headers(init?.headers).has('authorization')
+        )
+            throw Error('unexpected destination or headers');
+        return Response.json({ data: [{ id: model }] });
+    };
+    await checkProfileAccess('nim', env, request, true, 'nvidia/embed-qa-4');
+    expect(sent).toBe(false);
+    expect(await checkProfileAccess('nim', env, request, true, model)).toContain('chave e saldo não avaliados');
+    expect(rankCodingRoutes(snap, profiles, [], env, Date.now(), 'trial').map((r) => r.next)).toEqual(['manual_test']);
+    expect(rankCodingRoutes(snap, profiles, [], env)).toEqual([]);
+    expect(profileAllowance('nim', 'retired', env)).toBeNull();
+    await checkProfileAccess('nim', env, request, false, model);
+    expect(profileAllowance('nim', model, env)).toBeNull();
+    accountAllowances.clear('nim');
+});
+it('reports Chutes default quota without revealing identifiers or granting model coverage', async () => {
+    const env = {
+        COPILOT_BYOK_PROFILES_JSON: JSON.stringify({ ch: { preset: 'chutes', model: 'missing', apiKey: 'fixture' } }),
+        COPILOT_MODEL_GATEWAY_FREE_PROFILES: 'ch',
+    };
+    const detail = await checkProfileAccess('ch', env, async (url, init) => {
+        if (String(url) !== 'https://api.chutes.ai/users/me/quotas' || init?.redirect !== 'error')
+            throw Error('unexpected request');
+        return Response.json([
+            { user_id: 'private', is_default: true, quota: 0 },
+            { is_default: false, quota: 50 },
+        ]);
+    });
+    expect(detail).toContain('cota padrão 0');
+    expect(detail).not.toContain('private');
+    expect(profileAllowance('ch', 'missing', env)).toBeNull();
+    accountAllowances.clear('ch');
+});

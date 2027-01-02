@@ -7684,7 +7684,7 @@ export async function cmdByok({ println, eventBus = null }, arg) {
             );
         }
         if (!name || rest.length > 2 || !profiles.some((p) => p.name === name))
-            return println('Uso: /byok access <perfil> [modelo Workers AI] · veja /byok list');
+            return println('Uso: /byok access <perfil> [modelo Workers AI ou NVIDIA] · veja /byok list');
         println(
             await checkProfileAccess(name, process.env, fetch, true, rest[1]).catch(
                 () => 'Não foi possível ler o perfil. Confira /byok env.',
@@ -7761,7 +7761,7 @@ export async function cmdByok({ println, eventBus = null }, arg) {
                           ? '/byok test ' + r.providerProfile + ' ' + r.providerModel
                           : '/byok access ' +
                             r.providerProfile +
-                            (r.providerId === 'cloudflare-workers-ai' ? ' ' + r.providerModel : '');
+                            (r.providerId !== 'cerebras' ? ' ' + r.providerModel : '');
                     println(r.score + ' pts · ' + r.providerProfile + ' · ' + r.providerModel + ' · ' + action);
                 }
                 if (!rows.length) return;

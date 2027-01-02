@@ -6,8 +6,10 @@ import { accountAllowances, parseFreeRequests } from './allowance.js';
 import { resolveModelGatewayProviderSecretRefs } from '../secrets/requirements.js';
 import { createModelGatewayEnvProfileStore } from '../profiles/env-profile-store.js';
 
-// Only fixed, provider-owned endpoints that require authentication. A public /models is not a credential check.
+// Fixed provider endpoints. NIM discovery is public and must never receive a credential.
 const checks = new Map([
+    ['chutes', 'https://llm.chutes.ai/v1'],
+    ['nvidia-nim', 'https://integrate.api.nvidia.com/v1'],
     ['groq', 'https://api.groq.com/openai/v1'],
     ['cerebras', 'https://api.cerebras.ai/v1'],
     ['mistral', 'https://api.mistral.ai/v1'],
@@ -25,6 +27,21 @@ export const workersFreeCandidates = Object.freeze([
     '@cf/zai-org/glm-4.7-flash',
     '@cf/nvidia/nemotron-3-120b-a12b',
 ]);
+/**
+ * Exact selection only. A public catalog hit does not authenticate a developer key.
+ * @param {string} provider @param {string} model
+ */
+export function supportsTrialTarget(provider, model) {
+    if (provider === 'cloudflare-workers-ai') return workersFreeCandidates.includes(model);
+    return (
+        provider === 'nvidia-nim' &&
+        /^[a-z0-9._-]+\/[a-z0-9._-]+$/iu.test(model) &&
+        !/(?:embed|guard|gliner|detector|rerank|nvclip|translate|decider|decision|retriever|calibration|safety)/iu.test(
+            model,
+        )
+    );
+}
+
 /** @param {string} provider @param {string|undefined} url */
 function checkedBase(provider, url) {
     if (!url) return null;
@@ -165,28 +182,69 @@ export async function checkProfileAccess(
     const tag = bindingTag(resolved);
 
     const workers = provider === 'cloudflare-workers-ai';
-    if (requestedModel !== undefined && (!workers || !workersFreeCandidates.includes(requestedModel)))
-        return 'Modelo sem verificação Workers Free. Use /byok rank.';
-    const url = requestedModel
-        ? base.slice(0, -2) + 'models/search?search=' + encodeURIComponent(requestedModel)
-        : workers
-          ? base.slice(0, -2) + 'models/search?per_page=100'
-          : provider === 'openrouter'
-            ? base + '/key'
-            : provider === 'huggingface'
-              ? 'https://huggingface.co/api/whoami-v2'
-              : provider === 'opencode'
-                ? 'https://opencode.ai/console/api/v1/models'
-                : base + '/models';
+    const nim = provider === 'nvidia-nim';
+    const chutes = provider === 'chutes';
+    if (requestedModel !== undefined && !supportsTrialTarget(provider, requestedModel))
+        return 'Alvo sem verificação manual. Use /byok rank.';
+    const url = chutes
+        ? 'https://api.chutes.ai/users/me/quotas'
+        : workers && requestedModel
+          ? base.slice(0, -2) + 'models/search?search=' + encodeURIComponent(requestedModel)
+          : workers
+            ? base.slice(0, -2) + 'models/search?per_page=100'
+            : provider === 'openrouter'
+              ? base + '/key'
+              : provider === 'huggingface'
+                ? 'https://huggingface.co/api/whoami-v2'
+                : provider === 'opencode'
+                  ? 'https://opencode.ai/console/api/v1/models'
+                  : base + '/models';
     const commit = accountAllowances.begin({ profile: name, provider, baseUrl: base, secret });
     try {
         const response = await request(url, {
             method: 'GET',
             redirect: 'error',
             signal: AbortSignal.timeout(8000),
-            headers: provider === 'gemini' ? { 'x-goog-api-key': secret } : { authorization: 'Bearer ' + secret },
+            headers: nim
+                ? {}
+                : provider === 'gemini'
+                  ? { 'x-goog-api-key': secret }
+                  : { authorization: 'Bearer ' + secret },
         });
         const body = await readBoundedResponseJson(response, { maxBytes: 4194304 }).catch(() => null);
+        if (tag !== profileTag(name, env)) return 'Perfil alterado durante a consulta. Repita /byok access.';
+        if (chutes && response.status === 200) {
+            if (!Array.isArray(body)) return 'HTTP 200 · formato de cotas inconclusivo.';
+            const defaults = body.filter((x) => record(x) && x['is_default'] === true);
+            const quota = defaults.length === 1 ? defaults[0]['quota'] : null;
+            commit(200, null);
+            return (
+                'HTTP 200 · Chutes · cota padrão ' +
+                (Number.isSafeInteger(quota) && quota >= 0 ? String(quota) : 'desconhecida') +
+                ' · saldo por modelo não comprovado · sem seleção automática.'
+            );
+        }
+        if (nim) {
+            if (response.status !== 200 || !record(body) || !Array.isArray(body['data']))
+                return 'HTTP ' + response.status + ' · catálogo NVIDIA inconclusivo · chave não avaliada.';
+            const id = requestedModel ?? profile?.model;
+            const listed =
+                !!id && supportsTrialTarget(provider, id) && body['data'].some((x) => record(x) && x['id'] === id);
+            const trial =
+                listed &&
+                allowTrial &&
+                env['COPILOT_MODEL_GATEWAY_FREE_PROFILES']?.split(',').some((x) => x.trim() === name)
+                    ? id
+                    : null;
+            commit(200, null, null, trial ?? null);
+            return (
+                'HTTP 200 · catálogo público NVIDIA · chave e saldo não avaliados · ' +
+                (listed ? 'modelo listado' : 'alvo ausente ou incompatível · /byok rank ' + name) +
+                (trial && profileAllowance(name, trial, env)?.trial
+                    ? ' · uma tentativa manual em 60 s · /byok test ' + name + ' ' + trial
+                    : '')
+            );
+        }
         // One explicit trial is a local attempt budget. The catalog never attests a balance.
         const catalog =
             workers && record(body) && body['success'] === true && Array.isArray(body['result'])
@@ -214,7 +272,7 @@ export async function checkProfileAccess(
                       ? profile.model
                       : null
                 : null;
-        if (tag !== profileTag(name, env)) return 'Perfil alterado durante a consulta. Repita /byok access.';
+
         if (response.status === 200 && (!record(body) || (provider === 'openrouter' && !record(body['data']))))
             return 'HTTP 200 · resposta inconclusiva.';
         commit(response.status, body, null, trial);
@@ -277,7 +335,12 @@ export async function checkProfileAccess(
         const found = models.some(
             (x) => record(x) && (x['id'] === profile?.model || x['name'] === 'models/' + profile?.model),
         );
-        return http + 'acesso ao catálogo · modelo padrão ' + (found ? 'listado' : 'ausente nesta resposta');
+        return (
+            http +
+            'acesso ao catálogo · modelo padrão ' +
+            (found ? 'listado' : 'ausente nesta resposta') +
+            (provider === 'mistral' ? ' · franquia Vibe não cobre uso da API. Confira o plano da API.' : '')
+        );
     } catch {
         return 'Falha de transporte ou tempo esgotado. Credencial não avaliada.';
     }
@@ -492,7 +555,7 @@ export function captureProfileReload(env = process.env) {
     };
 }
 
-/** One authenticated GET per distinct credential. Only the named single-profile command can enable a trial.
+/** One provider GET per distinct credential. Only the named single-profile command can enable a trial.
  * @param {string} anchor
  * @param {{peers?:boolean,apply?:boolean,modelId?:string,env?:Record<string,string|undefined>,request?:typeof fetch}} [options]
  */
@@ -505,10 +568,7 @@ export async function inspectGatewayAccounts(
     const first = all.find((p) => p.name === anchor);
     if (!first?.providerId) throw new Error('MODEL_GATEWAY_PROFILE_NOT_FOUND');
     const providerId = canonicalGatewayProviderId(first.providerId);
-    if (
-        modelId !== undefined &&
-        (peers || providerId !== 'cloudflare-workers-ai' || !workersFreeCandidates.includes(modelId))
-    )
+    if (modelId !== undefined && (peers || !supportsTrialTarget(providerId, modelId)))
         throw new Error('MODEL_GATEWAY_INVALID_ACCESS_MODEL');
     const scopes = createProfileScopes(env);
     const candidates = [
@@ -577,14 +637,20 @@ export async function inspectGatewayAccounts(
     }
     const lookup = createAllowanceLookup(env);
     const entries = observations.map(({ model, ...row }) => {
-        const observation = lookup(row.profileId, model ?? '');
+        const observation = lookup(row.profileId, modelId ?? model ?? '');
         return {
             ...row,
+            evidenceKind:
+                providerId === 'nvidia-nim'
+                    ? 'public_catalog'
+                    : providerId === 'chutes'
+                      ? 'account_quotas'
+                      : 'account_access',
             requestedModel: modelId ?? null,
             manualTrialModel:
                 !apply || peers || !row.attempted || row.statusCode !== 200
                     ? null
-                    : ((providerId === 'cloudflare-workers-ai' ? workersFreeCandidates : [model]).find(
+                    : ((providerId === 'cloudflare-workers-ai' ? workersFreeCandidates : [modelId ?? model]).find(
                           (id) => id && lookup(row.profileId, id)?.trial,
                       ) ?? null),
             blocked: observation?.blocked ?? null,

@@ -624,7 +624,7 @@ export const MODEL_GATEWAY_PROFILE_MANAGE_INPUT_SCHEMA = Object.freeze({
         modelId: {
             type: ['string', 'null'],
             maxLength: 160,
-            description: 'Somente access de Workers AI. Escolha um candidato de coding:trial.',
+            description: 'Somente access de Workers AI ou NVIDIA. Escolha um candidato de coding:trial.',
         },
         profileName: {
             type: 'string',

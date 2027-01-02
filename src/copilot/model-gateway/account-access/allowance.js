@@ -109,7 +109,7 @@ export class AccountAllowanceStore {
                     : null;
             slot.value = {
                 trial:
-                    ['cerebras', 'cloudflare-workers-ai'].includes(provider) &&
+                    ['cerebras', 'cloudflare-workers-ai', 'nvidia-nim'].includes(provider) &&
                     status === 200 &&
                     !reason &&
                     trialModel &&
