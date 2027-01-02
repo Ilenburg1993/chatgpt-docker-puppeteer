@@ -434,6 +434,58 @@ O ledger em arquivo é a origem das observações simultâneas. O espelho SQLite
 
 Para recalcular sem chamar provedores, executar `npm run model-gateway:auto:standby -- --profile=repo_agent --selection-policy=require_runtime_proof --limit=12`. Conferir a conta, a prova e a quantidade de alternativas. Usar `--write-sqlite` para gravar o plano revisado. No terminal, consultar `/byok auto standby persisted profile:repo_agent 12`. A LLM-B deve recalcular o workflow e verificar o perfil nas etapas de planejamento e aplicação antes da troca. A confirmação após o turno é necessária para demonstrar a troca efetiva.
 
+### 2027-01-01 — Investigação das alternativas para programação
+
+A captura de 28/12 continha 1.753 projeções. A regra de custo confirmou 16 rotas Kilo e 18 OpenRouter. Das 34, 31 declaravam ferramentas, nenhuma declarava streaming e todas as 31 tinham contexto acima de 64 mil. A consulta inicial de repo_agent encontrou só kilo-auto/free. Os motivos brutos se repetem por opção de rota e não contam modelos únicos. A seleção automática do terminal avaliava só o padrão de cada perfil e eliminava todo o perfil após uma tentativa. A sugestão secundária priorizava visão e mostrava até seis modelos.
+
+**Decisão arquitetural.** Separar descoberta, admissão de sonda e promoção. Para programação, ordenar evidência de agente, ferramentas, streaming, suporte a código, raciocínio, contexto com retorno decrescente e limites. Separar assistentes de texto de agentes. Manter bloqueios visíveis no ranking. Omitir um campo não comprova incapacidade. Uma tarifa não verificada não entra no orçamento zero. A identidade de tentativa inclui perfil e modelo. Preservar isolamento de falhas de autenticação e cota.
+
+- [x] Compartilhar o ranking entre a task e a ferramenta de consulta.
+- [x] Expandir tentativas sem multiplicar o orçamento nem repetir o mesmo alvo.
+- [x] Dar prioridade de sonda a evidências ausentes e manter a exigência de prova na troca.
+- [x] Validar com o catálogo real, a task, ferramentas e cenários controlados.
+
+#### R6.2b.14 — Implementação e revalidação
+
+| Achado | Correção e alcance |
+| --- | --- |
+| BUG-104 | A descoberta expunha apenas o modelo padrão. `rankCodingRoutes` enumera as projeções de custo zero por perfil, inclusive as bloqueadas, com fatores, motivos e próxima ação. |
+| BUG-105 | A primeira tentativa consumia o perfil inteiro. A fila automática distingue perfil e modelo, mantém até três tentativas e respeita impedimentos de conta, credencial e cota. Alvos explícitos continuam fixos. |
+| BUG-106 | Contexto compacto e informação ausente eram confundidos com incapacidade. Em repo_agent, 16.384 tokens são o piso e 64 mil a preferência. Uma prova recente pode preencher tools ausentes. Negativas explícitas continuam válidas. |
+| BUG-107 | A categoria unknown_policy_allows_probe impedia aproveitar uma prova real. No fluxo habilitado, a rota incluída, gratuita e verificada pode ser fixada ao perfil que produziu a prova. O streaming ausente exige prova correspondente. |
+| BUG-108 | Uma falha antiga podia receber a data de uma sonda posterior bem-sucedida. A leitura agora associa a causa à tentativa que falhou e descarta falhas locais como evidência de indisponibilidade externa. |
+| BUG-109 | A restrição de um modelo podia excluir todos os demais. O resolvedor limita a evidência local ao modelo correspondente. Continuam valendo os limites globais e de grupos de cota conhecidos. |
+| BUG-110 | Projeções sem selectorKind perdiam decisões literais provider_model. O ranking compartilha o índice da política, respeita conta e tarefa e consulta essa forma literal quando falta o seletor. |
+
+A ordem separa primeiro os bloqueios. A prova de agente vale 120 pontos, tools 40, streaming comprovado 35 ou declarado 12, sinais de programação 18, raciocínio 12, contexto até 16, saída ampla 6, paralelismo 4, pool gratuito 4 e modelo configurado 3. São pesos heurísticos. A pontuação estima adequação operacional. Medir acerto em programação exige tarefas com testes verificáveis. A ordem de standby também considera a política de execução.
+
+Atualização incremental de Kilo e OpenRouter com paridade SQLite confirmada. Das 1.754 projeções finais, 31 passaram pela regra de preço zero (16 Kilo e 15 OpenRouter). São rotas, inclusive aliases e pools. Não somar como modelos independentes. Na leitura final, 28 sem bloqueio local e três em revisão (Flint sem visibilidade na conta Kilo, Prime com 429 e GLM com timeout no OpenRouter). Esses números variam com as janelas de saúde.
+
+| Rota | Agente | Streaming |
+| --- | --- | --- |
+| Kilo kilo-auto/free | 9,55 s | prova anterior válida |
+| Kilo prime-intellect/intellect-4:free | 27,61 s | 13,36 s |
+| Kilo nvidia/nemotron-3.5-lightning:free | 9,62 s | 7,36 s |
+| OpenRouter openrouter/free | 8,84 s | 5,06 s |
+| OpenRouter prime-intellect/intellect-4:free | 429 após 18,67 s | sem nova tentativa |
+| OpenRouter z-ai/glm-5.3:free | timeout 25 s | timeout 25 s |
+
+O standby exigindo prova de execução foi gravado com uma rota selecionada e três reservas, em dois provedores. A task real iniciou em PTY com histórico de saúde isolado. Rank e find funcionaram com Kilo. A sessão do operador não foi trocada. Os tempos individuais não são médias nem garantias de latência.
+
+#### Contas e expansão
+
+A inspeção autenticada retornou 400 de chave inválida no Gemini. Não determina expiração. O 403 anterior de outra configuração não foi revalidado. OpenRouter informou 50 de 50 antes das sondas. Groq listou qwen/qwen3.8-27b, mas o limite observado de 6 mil fica abaixo do envelope. Cerebras listou gpt-oss-120b, Mistral listou codestral-latest, Zai listou glm-4.6 e Hugging Face confirmou identidade. Essas respostas 200 não atestam inferência gratuita. Uma conta free pode ter franquia por período para um modelo com preço de tabela positivo. Não deduzir saldo nem cobertura por modelo a partir da chave.
+
+- [ ] R6.2b.15 Implementar consulta de franquia por conta, modelo e validade, começando por [Workers AI](https://developers.cloudflare.com/workers-ai/platform/pricing/). Avaliar limites de NVIDIA NIM, Chutes e Ollama Cloud separadamente. Kilo teve prova de inferência mesmo sem adaptador dedicado de acesso.
+- [ ] R6.2b.16 Revalidar Gemini após renovar a credencial. Conferir cobertura de Cerebras e Mistral com bloqueio de excedentes. Avaliar um perfil compacto para Groq medindo o envelope real antes de reduzir limites.
+- [ ] R6.2b.17 Medir acerto, tempo e custo de tentativas em tarefas pequenas de edição com testes. Distinguir pools de modelos fixos. Comparar a diversidade de provedores e o tempo até a primeira solução correta.
+
+#### Operação
+
+1. Na task terminal:llm-b, usar `/byok rank` ou `/byok rank kilo`. Conferir `/byok accounts` e `/byok access cerebras-free` para investigar cobertura. A lista de ranking é local.
+2. Usar `/byok find` para testar sem trocar. Para um alvo específico, usar `/byok test kilo nvidia/nemotron-3.5-lightning:free` e depois `/byok connect kilo nvidia/nemotron-3.5-lightning:free`. Para seleção automática usar `/byok connect`.
+3. Na LLM-B, chamar `model_gateway_catalog_search` com query `coding:free`, providerId null, filtros booleanos false e limit 50. Se truncated, filtrar por provedor. Inspecionar factors, blockers e next. Em review, resolver a causa. Em agent ou streaming, planejar com `model_gateway_probe_execute`, profileId igual a providerProfile, modelId igual a providerModel, routeProfile repo_agent e orçamento zero. Executar o plano admitido e recalcular `model_gateway_route_plan` antes de trocar.
+
 ### Resultado da revisão dos 36 achados
 
 As seções numeradas preservam o diagnóstico de origem para comparação. A tabela abaixo é o estado corrente. “Corrigido” delimita o comportamento descrito, sem inferir aprovação de todas as propostas associadas.

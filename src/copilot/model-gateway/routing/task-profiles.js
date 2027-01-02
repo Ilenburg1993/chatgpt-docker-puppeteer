@@ -30,7 +30,8 @@ export const MODEL_GATEWAY_TASK_PROFILES = Object.freeze({
         displayName: 'Repo agent',
         requires: Object.freeze(['text', 'streaming', 'tools']),
         prefers: Object.freeze(['large_context', 'reasoningEffort', 'runtime_proved']),
-        minContextWindowTokens: 64_000,
+        minContextWindowTokens: 16_384,
+        preferredContextWindowTokens: 64_000,
         requireAgentProbeOk: true,
     }),
     tool_agent: Object.freeze({

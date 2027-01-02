@@ -616,6 +616,7 @@ function buildScoreBreakdown(reasons, rejectedReasons, baseScore, finalScore) {
  * @property {Partial<ModelGatewayRuntimeProofWeights>} [runtimeProofWeights]
  * @property {boolean} [requireKnownEligibility]
  * @property {boolean} [ignoreRuntimeHealth]
+ * @property {boolean} [allowVerifiedAccountAccess]
  * @property {Record<string, unknown>[]} [runtimeHealthRecords]
  * @property {(model:Record<string,unknown>)=>ReturnType<typeof createGatewayRuntimeHealthIndex>} [runtimeHealthIndexFor]
  * @property {ReturnType<typeof createGatewayRuntimeHealthIndex>} [runtimeHealthIndex]
@@ -745,14 +746,6 @@ export function scoreGatewayModelCandidate(model, profile, options = {}) {
         const softPenalties = Array.isArray(eligibility['softPenalties']) ? eligibility['softPenalties'] : [];
         score -= Math.min(40, softPenalties.length * 5);
     }
-    if (options.requireKnownEligibility === true) {
-        const disposition = String(eligibility?.['disposition'] ?? 'missing_decision');
-        if (!eligibility) rejectedReasons.push('eligibility:missing_decision');
-        else if (eligibility['include'] !== true || disposition !== 'eligible') {
-            rejectedReasons.push(`eligibility:not_known_access:${disposition}`);
-        }
-    }
-
     if (model['enabled'] === false) rejectedReasons.push('model_disabled');
     if (allowProviders.size > 0 && !providerAllowedByAllowList(providerId, allowProviders))
         rejectedReasons.push('provider_not_allowed');
@@ -826,7 +819,7 @@ export function scoreGatewayModelCandidate(model, profile, options = {}) {
     if (nonConversationalFamily) rejectedReasons.push(`non_chat_model_family:${nonConversationalFamily}`);
 
     for (const capability of requires) {
-        if (capability === 'streaming' && !hasCapability(model, capability)) continue;
+        if ((capability === 'streaming' || capability === 'tools') && !hasCapability(model, capability)) continue;
         if (!hasCapability(model, capability)) rejectedReasons.push(`missing_capability:${capability}`);
         else score += 50;
     }
@@ -843,10 +836,15 @@ export function scoreGatewayModelCandidate(model, profile, options = {}) {
 
     const context = contextWindow(model);
     if (minContext !== null) {
+        const preferredContext = finiteNumber(profile['preferredContextWindowTokens']) ?? minContext;
         if (context !== null && context < minContext)
             rejectedReasons.push(`context_too_small:${context}<${minContext}`);
         else if (context !== null) {
-            const contextBonus = Math.min(40, Math.floor((context - minContext) / 16_000));
+            if (context < preferredContext) {
+                score -= Math.ceil(40 * (1 - context / preferredContext));
+                reasons.push(`compact_context:${context}`);
+            }
+            const contextBonus = Math.min(40, Math.floor((context - preferredContext) / 16_000));
             if (contextBonus > 0) {
                 score += contextBonus;
                 reasons.push(`context_bonus:${context}`);
@@ -900,6 +898,48 @@ export function scoreGatewayModelCandidate(model, profile, options = {}) {
         );
     }
     const runtimeProof = healthDecision.runtimeProof;
+    let verifiedProfile = null;
+    if (options.requireKnownEligibility === true) {
+        const disposition = String(eligibility?.['disposition'] ?? 'missing_decision');
+        const owner = healthDecision.health?.probes?.['agent']?.accountProfile;
+        if (!eligibility) rejectedReasons.push('eligibility:missing_decision');
+        else if (eligibility['include'] !== true || disposition !== 'eligible') {
+            if (
+                options.allowVerifiedAccountAccess === true &&
+                eligibility['include'] === true &&
+                disposition === 'unknown_policy_allows_probe' &&
+                routeIsFree(model) === true &&
+                owner &&
+                (!model['providerProfile'] || model['providerProfile'] === owner) &&
+                healthDecision.health &&
+                options.routeProfile &&
+                runtimeHealthRouteProfile(healthDecision.health) === options.routeProfile &&
+                runtimeProof?.agentFresh &&
+                runtimeProof.freshProbeKinds.includes('agent') &&
+                (!requires.includes('streaming') ||
+                    hasCapability(model, 'streaming') ||
+                    (runtimeProof.freshProbeKinds.includes('streaming') &&
+                        healthDecision.health.probes?.['streaming']?.accountProfile === owner))
+            ) {
+                verifiedProfile = owner;
+                reasons.push('account_access_verified_by_agent');
+            } else rejectedReasons.push(`eligibility:not_known_access:${disposition}`);
+        }
+    }
+    if (requires.includes('tools') && !hasCapability(model, 'tools')) {
+        const caps = isRecord(model['capabilities']) ? model['capabilities'] : {};
+        if (
+            caps['tools'] == null &&
+            options.routeProfile &&
+            healthDecision.health &&
+            runtimeHealthRouteProfile(healthDecision.health) === options.routeProfile &&
+            runtimeProof?.agentFresh &&
+            runtimeProof.freshProbeKinds.includes('agent')
+        ) {
+            score += 50;
+            reasons.push('tools_verified_by_agent_probe');
+        } else rejectedReasons.push('missing_capability:tools');
+    }
     if (requires.includes('streaming') && !hasCapability(model, 'streaming')) {
         const caps = isRecord(model['capabilities']) ? model['capabilities'] : {};
         if (
@@ -1049,7 +1089,7 @@ export function scoreGatewayModelCandidate(model, profile, options = {}) {
     }
 
     return {
-        model,
+        model: verifiedProfile ? { ...model, providerProfile: verifiedProfile } : model,
         include: rejectedReasons.length === 0,
         score,
         reasons,
@@ -1596,7 +1636,7 @@ function eligibilityDecisionMatchesSelectionScope(decision, profile, options = {
  * @param {ModelGatewayRouteScoringOptions} options
  * @returns {ModelGatewayEligibilityDecisionIndex}
  */
-function createEligibilityDecisionIndex(decisions, profile, options = {}) {
+export function createEligibilityDecisionIndex(decisions, profile, options = {}) {
     const byRouteRuntimeOverlay = new Map();
     const byProviderModelRuntimeOverlay = new Map();
     const byRoute = new Map();
@@ -1639,13 +1679,17 @@ function isEligibilityDecisionIndex(value) {
  * @param {ModelGatewayEligibilityDecisionIndex} index
  * @returns {Record<string, unknown> | null}
  */
-function findEligibilityDecisionForModelInIndex(model, index) {
+export function findEligibilityDecisionForModelInIndex(model, index) {
     const routeKey = modelEligibilityKey(model);
     const providerModelKey = providerModelEligibilityKey(model);
     return (
         index.byRouteRuntimeOverlay.get(routeKey) ??
         (providerModelKey ? index.byProviderModelRuntimeOverlay.get(providerModelKey) : null) ??
         index.byRoute.get(routeKey) ??
+        // Raw catalog projections omit selectorKind, while importers persist literal provider_model decisions.
+        (model['selectorKind'] == null
+            ? index.byRoute.get(modelEligibilityKey({ ...model, selectorKind: 'provider_model' }))
+            : null) ??
         null
     );
 }

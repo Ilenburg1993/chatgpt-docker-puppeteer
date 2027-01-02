@@ -236,7 +236,7 @@ async function buildRuntimeSelectorContext(
     );
     const runtimeAccountOverlays = measuredSync(timings, 'account.runtime_overlays_from_health', () =>
         deriveModelGatewayRuntimeAccountOverlaysFromHealth(healthRecords, {
-            accountWideFailureKinds: ['auth', 'credits', 'rate-limit'],
+            accountWideFailureKinds: ['auth', 'credits'],
         }),
     );
     const evaluationNow = new Date();
@@ -254,7 +254,7 @@ async function buildRuntimeSelectorContext(
             policy: {
                 unknownAccessPolicy: strict ? 'block' : 'allow_probe',
                 policyProfile: strict ? 'runtime-selector-strict' : 'runtime-selector-allow-probe',
-                runtimeAccountWideFailureKinds: ['auth', 'credits', 'rate-limit'],
+                runtimeAccountWideFailureKinds: ['auth', 'credits'],
             },
         }),
     );

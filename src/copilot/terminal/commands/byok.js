@@ -23,6 +23,7 @@ import {
     fallbackCommand,
 } from '../byok/recovery.js';
 import { terminalByokGuide, guideSelection, allowTerminalProbe, probeScope } from './byok-guide.js';
+import { rankCodingRoutes } from '../../model-gateway/routing/coding-ranking.js';
 import { rankTerminalProfiles } from '../../model-gateway/profiles/index.js';
 import { getApplicationWorkspaceInfra } from '#copilot/boot/application-infra';
 import { createConfiguredFsGrant, createConfiguredFsIo } from '#copilot/infra/public/composition/filesystem/configured';
@@ -7688,7 +7689,7 @@ export async function cmdByok({ println, eventBus = null }, arg) {
         println('A consulta não executa inferência. Ela não garante preço, cota ou suporte a ferramentas.');
         return;
     }
-    if (['list', 'accounts', 'plan', 'sync', 'find', 'connect', 'test', 'reserve'].includes(sub)) {
+    if (['rank', 'list', 'accounts', 'plan', 'sync', 'find', 'connect', 'test', 'reserve'].includes(sub)) {
         const store = new SqliteModelGatewayCatalogStore();
         if (!['sync', 'accounts', 'list'].includes(sub)) {
             try {
@@ -7699,18 +7700,94 @@ export async function cmdByok({ println, eventBus = null }, arg) {
                 );
             }
         }
+        const expand = (sub === 'find' || sub === 'connect') && !rest.length;
+        const snapshot =
+            (expand || sub === 'rank') && store.readRoutingSnapshot ? await store.readRoutingSnapshot() : null;
+        const coding = snapshot ? rankCodingRoutes(snapshot, profiles, listByokProviderModelHealth()) : [];
+        if (sub === 'rank') {
+            if (rest.length > 1) return println('Uso: /byok rank [perfil]');
+            const rows = coding.filter((r) => !rest[0] || r.providerProfile === rest[0]);
+            println(
+                'Programação · ' +
+                    rows.length +
+                    ' rotas de preço zero · ' +
+                    rows.filter((r) => !r.blockers.length).length +
+                    ' sem bloqueio local · sem chamadas externas',
+            );
+            for (const [i, r] of rows.entries()) {
+                const evidence = [
+                    r.agent ? 'agente verificado' : r.tools ? 'tools declaradas' : 'tools incertas',
+                    r.streaming ? 'streaming' : 'streaming pendente',
+                    r.reasoning ? 'raciocínio' : '',
+                    r.context ? Math.floor(r.context / 1000) + 'k' : '',
+                ]
+                    .filter(Boolean)
+                    .join(' · ');
+                println(
+                    i +
+                        1 +
+                        '. ' +
+                        r.score +
+                        ' pts · ' +
+                        (r.providerProfile ?? r.providerId) +
+                        ' · ' +
+                        r.providerModel +
+                        ' · ' +
+                        evidence +
+                        ' · ' +
+                        (r.blockers.join(', ') || r.next),
+                );
+            }
+            return println(
+                rows.length
+                    ? '/byok test <perfil> <modelo> para validar · /byok connect <perfil> <modelo> para usar'
+                    : 'Confira /byok accounts e /byok plan.',
+            );
+        }
+        const byName = new Map(profiles.map((p) => [p.name, p]));
+        const expanded = coding.flatMap((r) => {
+            const p = r.providerProfile ? byName.get(r.providerProfile) : null;
+            return p && r.routeProfile === 'default' && !r.blockers.length && (r.tools || p.model === r.providerModel)
+                ? [{ ...p, model: r.providerModel }]
+                : [];
+        });
+        const ordered = expand
+            ? [
+                  ...expanded,
+                  ...profiles.filter(
+                      (p) => !coding.some((r) => r.providerProfile === p.name && r.providerModel === p.model),
+                  ),
+              ]
+            : profiles;
+        const cached = new Map(
+            snapshot?.projections.map((p) => [
+                JSON.stringify([p['providerId'], p['providerModel'], p['routeProfile'] ?? 'default']),
+                p,
+            ]),
+        );
         return guideSelection(
             sub,
             rest,
-            (model) =>
-                rankTerminalProfiles(
-                    model ? profiles.map((p) => (p.name === rest[0] ? { ...p, model } : p)) : profiles,
+            (model) => {
+                const ranked = rankTerminalProfiles(
+                    model ? ordered.map((p) => (p.name === rest[0] ? { ...p, model } : p)) : ordered,
                     readHealthForByokProfile,
                     Date.now(),
-                    (provider, id) => store.readDefaultModelProjection?.(provider, id) ?? null,
+                    (provider, id) =>
+                        cached.get(JSON.stringify([provider, id, 'default'])) ??
+                        store.readDefaultModelProjection?.(provider, id) ??
+                        null,
                     listByokProviderModelHealth(),
-                    store.readAccountOverlays?.() ?? [],
-                ),
+                    snapshot?.accountOverlays ?? store.readAccountOverlays?.() ?? [],
+                );
+                if (!expand || !coding.length) return ranked;
+                const order = new Map(ordered.map((p, i) => [p, i]));
+                return ranked.sort(
+                    (a, b) =>
+                        Number(b.automatic) - Number(a.automatic) ||
+                        (order.get(a.profile) ?? Infinity) - (order.get(b.profile) ?? Infinity),
+                );
+            },
             {
                 println,
                 listCandidates: (provider) => store.listDefaultAgentCandidates?.(provider) ?? [],

@@ -279,7 +279,19 @@ export function resolveModelGatewayAccountAccess(input) {
     const accountScope = requestedAccountScope ?? 'default';
     const nowMs = dateMs(input.now) ?? Date.now();
     const matchedOverlays = (Array.isArray(input.accountOverlays) ? input.accountOverlays.filter(isRecord) : []).filter(
-        (overlay) => overlayMatches(overlay, providerId, requestedAccountScope),
+        (overlay) => {
+            if (!overlayMatches(overlay, providerId, requestedAccountScope)) return false;
+            // A model-level runtime failure is not a closed catalog of the account's visible models.
+            const meta = overlay['providerMetadata'];
+            if (
+                overlay['sourceKind'] === 'runtime_health' &&
+                isRecord(meta) &&
+                meta['accountWide'] === false &&
+                stringList(overlay['enabledModels']).length > 0
+            )
+                return modelListIncludesAny(modelIdentifiers, overlay['enabledModels']);
+            return true;
+        },
     );
     const strict = input.requireFreshAccountOverlay === true;
     const states = matchedOverlays.map((overlay) => ({

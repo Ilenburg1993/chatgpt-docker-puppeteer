@@ -422,6 +422,7 @@ function auditPreparedModelGatewaySelection(preparedSnapshot, options, auditOpti
                 : {}),
             requireRuntimeProof: options.requireRuntimeProof === true,
             requireKnownEligibility: strict,
+            allowVerifiedAccountAccess: strict && options.freeOnly === true && !auditOptions.ignoreRuntimeHealth,
             ignoreRuntimeHealth: auditOptions.ignoreRuntimeHealth,
             allowLocalProviders: profileExplicitlyRequestsLocal(profileId, requestedProfiles),
             eligibilityPolicy: {

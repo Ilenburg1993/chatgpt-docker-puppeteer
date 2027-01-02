@@ -30,6 +30,7 @@ export function terminalByokGuide(example) {
         'No Gemini, use o mesmo quotaGroup por projeto. Só declare grupos distintos para cotas independentes. Um 429 sem escopo continua global.',
         'Ao trocar uma chave com o terminal fechado, registre metadata.credentialChangedAt em UTC (ISO 8601 com Z).',
         '/byok accounts [provedor]   Ver perfis por provedor, chaves repetidas e grupos de cota sem chamar a API.',
+        '/byok rank [perfil]   Ordenar modelos de programação por provas, ferramentas, raciocínio, contexto e custo zero.',
         '/byok list   Ver perfis, modelos, custo indicado e saúde.',
         '/byok plan [perfil] [modelo]   Inspecionar a ordem e as alternativas locais sem chamar APIs.',
         '/byok access <perfil>   Consultar acesso e franquia quando disponível, sem gerar texto.',
@@ -172,7 +173,7 @@ export async function guideSelection(
     }
     if (sub === 'plan') {
         println(
-            'Pré-seleção local sem chamadas externas. Somente modelos gratuitos confirmados entram na fila. A chave não indica preço.',
+            'Pré-seleção local sem chamadas externas. Somente modelos gratuitos confirmados entram na fila. A chave não indica preço. /byok rank inclui os modelos alternativos.',
         );
         const queue = ranked.filter((row) => row.automatic).slice(0, 3);
         const rows = ranked.filter((row) => !rest[0] || row.profile.name === rest[0]);
@@ -276,6 +277,8 @@ export async function guideSelection(
         return;
     }
     const attempted = new Set();
+    /** @param {{name:string,model:string|null}} p */
+    const targetKey = (p) => JSON.stringify([p.name, p.model]);
     const scopes = createProfileScopes();
     /** @type {string[]} */
     const denied = [];
@@ -287,7 +290,10 @@ export async function guideSelection(
             attempt === 0
                 ? candidates
                 : rank().filter(
-                      (row) => row.automatic && (sub !== 'connect' || !row.covered) && !attempted.has(row.profile.name),
+                      (row) =>
+                          row.automatic &&
+                          (sub !== 'connect' || !row.covered) &&
+                          !attempted.has(targetKey(row.profile)),
                   );
         const eligible = available.filter(
             (row) =>
@@ -299,7 +305,7 @@ export async function guideSelection(
             eligible[0];
         if (!next) break;
         const p = next.profile;
-        attempted.add(p.name);
+        attempted.add(targetKey(p));
         const model = requestedModel || p.model;
         if (!model || model === 'auto' || !p.preset) {
             println('Faltam modelo ou provedor em ' + p.name + '. Veja /byok env.');
@@ -366,7 +372,7 @@ export async function guideSelection(
                 wireApi,
                 timeoutMs: 30000,
             });
-            if (!probe.ok || probe.model !== model) {
+            if (!probe.ok || probe.model !== model || probe.providerAttempted === false) {
                 const failure = probe.providerFailure;
                 if (failure?.kind === 'auth' || failure?.statusCode === 401) denied.push(p.name);
                 if (
@@ -374,9 +380,12 @@ export async function guideSelection(
                     [402, 429].includes(failure?.statusCode ?? 0)
                 )
                     exhausted.push(p.name);
-                const reason = probe.ok
-                    ? 'o modelo confirmado difere do solicitado. Confira /byok models'
-                    : failure?.operatorLabel || probeAdvice(failure?.statusCode, probe.status);
+                const reason =
+                    probe.providerAttempted === false
+                        ? 'o provedor não foi chamado. Confira /sdk doctor'
+                        : probe.ok
+                          ? 'o modelo confirmado difere do solicitado. Confira /byok models'
+                          : failure?.operatorLabel || probeAdvice(failure?.statusCode, probe.status);
                 println(p.name + ' · ' + reason);
                 if (failure?.operatorAction) println(failure.operatorAction);
                 if (probe.providerAttempted === false && probe.status === 'failed') {
@@ -399,7 +408,6 @@ export async function guideSelection(
                     !p.baseUrl ||
                     !current?.currentSessionId ||
                     current.currentSessionId !== inventory?.currentSessionId ||
-                    probe.providerAttempted === false ||
                     !armReserve({
                         sessionId: current.currentSessionId,
                         profile: p.name,

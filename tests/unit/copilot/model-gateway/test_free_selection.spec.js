@@ -1,4 +1,8 @@
 // @ts-check
+import { resolveModelGatewayAccountAccess } from '../../../../src/copilot/model-gateway/account-access/resolver.js';
+import { deriveModelGatewayRuntimeAccountOverlaysFromHealth } from '../../../../src/copilot/model-gateway/account-access/runtime-overlays.js';
+import { rankCodingRoutes } from '../../../../src/copilot/model-gateway/routing/coding-ranking.js';
+import { MODEL_GATEWAY_TASK_PROFILES } from '../../../../src/copilot/model-gateway/routing/task-profiles.js';
 import {
     buildModelGatewayRuntimeSelectorPlan,
     buildModelGatewayRuntimeSelectorProbeEnv,
@@ -677,4 +681,111 @@ it('keeps two accounts for one model and binds the alternate with its own proof'
     const target = plan.routes[0]?.selected ?? null;
     expect(target).toMatchObject({ providerProfile: 'b', hasRuntimeProof: true });
     expect(buildModelGatewayRuntimeSelectorProbeEnv(target, env)['COPILOT_BYOK_PROFILE']).toBe('b');
+});
+
+it('keeps compact and unverified free coding models visible without approving paid or blocked agents', () => {
+    const env = {
+        COPILOT_BYOK_PROFILES_JSON: JSON.stringify({
+            dev: { preset: 'kilo', model: route.providerModel, apiKey: 'fixture' },
+        }),
+    };
+    const profiles = readModelGatewayByokProfileSummaries(env);
+    const base = { ...route, pricing: zero, capabilities: { tools: true }, limits: { contextWindowTokens: 32000 } };
+    const snapshot = {
+        projections: [
+            base,
+            { ...base, providerModel: 'coder', capabilities: { tools: true, reasoning: true } },
+            { ...base, providerModel: 'pending', capabilities: {} },
+            { ...base, providerModel: 'chat', capabilities: { tools: false } },
+            { ...base, providerModel: 'paid', pricing: { inputUsdPerMillion: 1 } },
+            { ...base, providerModel: 'blocked' },
+        ],
+        modelEligibilityDecisions: [
+            { ...route, providerModel: 'coder', accountScope: 'other', include: false },
+            { ...route, providerModel: 'coder', taskProfile: 'vision', include: false },
+            {
+                ...route,
+                providerModel: 'blocked',
+                selectorKind: 'provider_model',
+                include: false,
+                hardExclusions: ['account_model_not_visible'],
+            },
+        ],
+    };
+    const ranked = rankCodingRoutes(snapshot, profiles, [], env, 2000);
+    expect(ranked.map((r) => r.providerModel)).toEqual(['coder', route.providerModel, 'pending', 'blocked', 'chat']);
+    expect(ranked[0]).toMatchObject({ next: 'agent', streaming: false });
+    expect(ranked.find((r) => r.providerModel === 'chat')?.blockers).toContain('text_only');
+    const compact = scoreGatewayModelCandidate(
+        { ...base, capabilities: { tools: true, streaming: true } },
+        MODEL_GATEWAY_TASK_PROFILES.repo_agent,
+        { requireAgentProbeOk: false, runtimeHealthRecords: [] },
+    );
+    expect(compact.include).toBe(true);
+    expect(compact.reasons).toContain('compact_context:32000');
+});
+it('does not turn successful probes, local failures or protocol messages into fresh quota failures', () => {
+    const latest = {
+        ...route,
+        lastStatus: 'ok',
+        lastMessage: 'rate limit 429',
+        probes: {
+            agent: { ok: true, lastAt: 5000, lastMessage: '429' },
+            live: { ok: false, lastFailureKind: 'tool_protocol', lastMessage: 'rate limit', lastAt: 1000 },
+            local: { ok: false, providerAttempted: false, lastFailureKind: 'credits' },
+        },
+    };
+    expect(deriveModelGatewayRuntimeAccountOverlaysFromHealth([latest])).toEqual([]);
+    const [limit] = deriveModelGatewayRuntimeAccountOverlaysFromHealth([
+        {
+            ...latest,
+            probes: {
+                ...latest.probes,
+                chat: { ok: false, lastFailureStatusCode: 429, lastAt: 1000, lastRetryAfterSeconds: 60 },
+            },
+        },
+    ]);
+    expect(limit).toMatchObject({ observedAt: new Date(1000).toISOString(), expiresAt: new Date(61000).toISOString() });
+});
+it('requires fresh proof from one account before treating unknown access as observed', () => {
+    const model = { ...route, routeProfile: 'default', capabilities: { tools: true } };
+    const opts = {
+        now: 2000,
+        routeProfile: 'repo_agent',
+        requireKnownEligibility: true,
+        allowVerifiedAccountAccess: true,
+        eligibilityDecisions: [{ ...model, include: true, disposition: 'unknown_policy_allows_probe' }],
+    };
+    const p = { ok: true, lastAt: 1000, providerAttempted: true, accountProfile: 'a' };
+    /** @param {string} name */
+    const score = (name) =>
+        scoreGatewayModelCandidate(model, MODEL_GATEWAY_TASK_PROFILES.repo_agent, {
+            ...opts,
+            runtimeHealthRecords: [
+                {
+                    ...route,
+                    routeProfile: 'repo_agent',
+                    agentProbeStatus: 'ok',
+                    lastAgentProbeSuccessAt: 1000,
+                    probes: { agent: p, streaming: { ...p, accountProfile: name } },
+                },
+            ],
+        });
+    expect(score('a').reasons).toContain('account_access_verified_by_agent');
+    expect(score('a').model['providerProfile']).toBe('a');
+    expect(score('b').include).toBe(false);
+});
+
+it('scopes a runtime 429 to the affected model unless explicitly account-wide', () => {
+    const failure = { ...route, lastStatus: 'failed', lastFailureAt: 1000, lastFailureStatusCode: 429 };
+    for (const wide of [true, false]) {
+        const accountOverlays = deriveModelGatewayRuntimeAccountOverlaysFromHealth([failure], {
+            accountWideFailureKinds: wide ? ['rate-limit'] : [],
+        });
+        const args = { ...route, accountOverlays, now: 2000 };
+        expect(resolveModelGatewayAccountAccess(args).hardReasons).toContain('account_rate_limited');
+        const peer = resolveModelGatewayAccountAccess({ ...args, providerModel: 'other' });
+        expect(peer.hardReasons.includes('account_rate_limited')).toBe(wide);
+        expect(peer.hardReasons).not.toContain('account_model_not_visible');
+    }
 });

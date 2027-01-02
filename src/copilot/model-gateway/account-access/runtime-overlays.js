@@ -106,61 +106,50 @@ function defaultSecretRef(providerId, overrides) {
 }
 
 /**
- * @param {Record<string, unknown>} health
- * @returns {string[]}
+ * Classify one observation at a time. Never date an old failure using a newer successful probe.
+ * @param {Record<string,unknown>} slot
+ * @returns {'auth'|'credits'|'rate-limit'|null}
  */
-function failureSignals(health) {
-    const probes = isRecord(health['probes']) ? health['probes'] : {};
-    const probeSignals = Object.values(probes)
-        .filter(isRecord)
-        .flatMap((probe) => [
-            optionalString(probe['lastFailureKind']),
-            optionalString(probe['lastErrorContext']),
-            optionalString(probe['lastMessage']),
-        ]);
-    return [
-        optionalString(health['runtimeClassifiedFailure']),
-        optionalString(health['lastFailureKind']),
-        optionalString(health['lastErrorContext']),
-        optionalString(health['lastMessage']),
-        optionalString(health['lastAgentProbeErrorContext']),
-        optionalString(health['lastAgentProbeMessage']),
-        ...probeSignals,
-    ].filter((item) => item !== null);
-}
-
-/**
- * @param {Record<string, unknown>} health
- * @returns {number}
- */
-function latestObservedMs(health) {
-    const probes = isRecord(health['probes']) ? health['probes'] : {};
-    const probeObserved = Object.values(probes)
-        .filter(isRecord)
-        .reduce((max, probe) => Math.max(max, dateMs(probe['lastAt']) ?? 0), 0);
-    return Math.max(
-        dateMs(health['runtimeObservedAtMs']) ?? 0,
-        dateMs(health['lastFailureAt']) ?? 0,
-        dateMs(health['lastAgentProbeFailureAt']) ?? 0,
-        probeObserved,
-    );
-}
-
-/**
- * @param {Record<string, unknown>} health
- * @returns {'auth' | 'credits' | 'rate-limit' | null}
- */
-function inferRuntimeFailureKind(health) {
-    for (const signal of failureSignals(health)) {
-        if (/^(?:auth|credits|rate-limit)$/u.test(signal))
-            return /** @type {'auth' | 'credits' | 'rate-limit'} */ (signal);
-        if (/provider\.credits|credit|credits|insufficient[_\s-]?quota|quota[_\s-]?exhausted|402\b/iu.test(signal)) {
-            return 'credits';
-        }
-        if (/provider\.rate[_\s-]?limit|rate[_\s-]?limit|429\b|too many requests/iu.test(signal)) return 'rate-limit';
-        if (/provider\.auth|auth|permission|unauthorized|forbidden|401\b|403\b/iu.test(signal)) return 'auth';
-    }
+function classifySlot(slot) {
+    const code = optionalNumber(slot['lastFailureStatusCode']);
+    if (code === 429) return 'rate-limit';
+    if (code === 402) return 'credits';
+    if (code === 401) return 'auth';
+    const kind = optionalString(slot['lastFailureKind']);
+    if (kind === 'auth' || kind === 'credits' || kind === 'rate-limit') return kind;
+    if (kind && kind !== 'unknown' && kind !== 'failed') return null;
+    const signal = [optionalString(slot['lastErrorContext']), optionalString(slot['lastMessage'])].join(' ');
+    if (/provider\.credits|\bcredits?\b|insufficient[_\s-]?quota|quota[_\s-]?exhausted|\b402\b/iu.test(signal))
+        return 'credits';
+    if (/rate[_\s-]?limit|\b429\b|too many requests/iu.test(signal)) return 'rate-limit';
+    if (/provider\.auth|\bauth\b|permission|unauthorized|forbidden|\b40[13]\b/iu.test(signal)) return 'auth';
     return null;
+}
+
+/** @param {Record<string,unknown>} health */
+function latestAccountFailure(health) {
+    const probes = isRecord(health['probes']) ? health['probes'] : {};
+    /** @type {{slot:Record<string,unknown>,failureKind:NonNullable<ReturnType<typeof classifySlot>>,observedMs:number}[]} */
+    const failures = [];
+    /** @param {Record<string,unknown>} slot @param {unknown} time */
+    function consider(slot, time) {
+        if (slot['providerAttempted'] === false) return;
+        const failureKind = classifySlot(slot);
+        if (failureKind) failures.push({ slot, failureKind, observedMs: dateMs(time) ?? 0 });
+    }
+    if (health['lastStatus'] === 'failed') consider(health, health['lastFailureAt'] ?? health['runtimeObservedAtMs']);
+    for (const p of Object.values(probes)) {
+        if (isRecord(p) && (p['ok'] === false || (p['ok'] == null && p['status'] === 'failed')))
+            consider(p, p['lastAt']);
+    }
+    if (!probes['agent'] && health['agentProbeStatus'] === 'failed')
+        consider(
+            { lastErrorContext: health['lastAgentProbeErrorContext'], lastMessage: health['lastAgentProbeMessage'] },
+            health['lastAgentProbeFailureAt'],
+        );
+    if (!Object.keys(probes).length && health['runtimeHealthStatus'] === 'failed' && !health['lastStatus'])
+        consider({ ...health, lastFailureKind: health['runtimeClassifiedFailure'] }, health['runtimeObservedAtMs']);
+    return failures.sort((a, b) => b.observedMs - a.observedMs)[0];
 }
 
 /**
@@ -173,15 +162,16 @@ function inferRuntimeFailureKind(health) {
  * @returns {Record<string, unknown> | null}
  */
 export function deriveModelGatewayRuntimeAccountOverlayFromHealth(health, options = {}) {
-    const failureKind = inferRuntimeFailureKind(health);
-    if (!failureKind) return null;
+    const failure = latestAccountFailure(health);
+    if (!failure) return null;
+    const { failureKind, slot } = failure;
     const providerId = optionalString(health['providerId']) ?? optionalString(health['provider']);
     if (!providerId) return null;
     const providerModel = optionalString(health['providerModel']) ?? optionalString(health['model']);
     const routeProfile = optionalString(health['routeProfile']) ?? optionalString(health['profile']);
-    const observedMs = latestObservedMs(health) || Date.now();
-    const retryAfterSeconds = optionalNumber(health['lastRetryAfterSeconds']);
-    const resetAt = resolveResetAt(observedMs, retryAfterSeconds, optionalString(health['lastResetAt']));
+    const observedMs = failure.observedMs || Date.now();
+    const retryAfterSeconds = optionalNumber(slot['lastRetryAfterSeconds']);
+    const resetAt = resolveResetAt(observedMs, retryAfterSeconds, optionalString(slot['lastResetAt']));
     const ttlSeconds = optionalNumber(options.ttlSeconds) ?? DEFAULT_RUNTIME_OVERLAY_TTL_SECONDS;
     const secretRefsByProvider = isRecord(options.secretRefsByProvider)
         ? /** @type {Record<string, string>} */ (options.secretRefsByProvider)
@@ -220,7 +210,7 @@ export function deriveModelGatewayRuntimeAccountOverlayFromHealth(health, option
             routeProfile,
             failureKind,
             accountWide,
-            failureStatusCode: optionalNumber(health['lastFailureStatusCode']),
+            failureStatusCode: optionalNumber(slot['lastFailureStatusCode']),
             disabled: failureKind === 'auth',
             observedFromHealthKey: optionalString(health['key']),
             runtimeObservedAtMs: optionalNumber(health['runtimeObservedAtMs']),

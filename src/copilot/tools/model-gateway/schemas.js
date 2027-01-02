@@ -79,7 +79,9 @@ export const MODEL_GATEWAY_CATALOG_SEARCH_INPUT_SCHEMA = Object.freeze({
     additionalProperties: false,
     required: ['query', 'providerId', 'onlyEligible', 'requireTools', 'requireStreaming', 'requireReasoning', 'limit'],
     properties: {
-        query: nullableString('Texto de busca; use null para não filtrar por texto.'),
+        query: nullableString(
+            'Use coding:free para ordenar alternativas gratuitas de programação ou null para o catálogo geral.',
+        ),
         providerId: nullableString('Provider id exato; use null para todos.'),
         onlyEligible: { type: 'boolean' },
         requireTools: { type: 'boolean' },

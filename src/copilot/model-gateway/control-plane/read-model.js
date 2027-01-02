@@ -3,6 +3,7 @@ import { createCatalogLimits } from '../account-access/catalog-limits.js';
 import { canonicalGatewayProviderId } from '../providers/endpoints/index.js';
 import { createAllowanceLookup, createProfileScopes } from '../account-access/profile-access.js';
 import { freeSelectionOnly, routeIsFree } from '../routing/cost.js';
+import { rankCodingRoutes } from '../routing/coding-ranking.js';
 import { createAccountHealthIndexLookup } from '../routing/health-routing.js';
 import { createAccountSelector } from '../probes/admission.js';
 /**
@@ -634,6 +635,37 @@ export class ModelGatewayReadControlPlane {
      */
     async searchCatalog(input) {
         const snapshot = await this.#readRoutingSnapshot();
+        if (input.query?.trim().toLowerCase() === 'coding:free') {
+            const { records } = await readHydratedByokProviderHealthSnapshot({ refresh: true });
+            const ranked = rankCodingRoutes(
+                snapshot,
+                this.#profileStore.listTerminalSummaries?.() ?? [],
+                records,
+                this.#env,
+                this.#now(),
+            ).filter(
+                (r) =>
+                    (!input.providerId || r.providerId === canonicalGatewayProviderId(input.providerId)) &&
+                    (!input.onlyEligible || (r.eligible && !r.blockers.length)) &&
+                    (!input.requireTools || r.tools) &&
+                    (!input.requireStreaming || r.streaming) &&
+                    (!input.requireReasoning || r.reasoning),
+            );
+            const entries = ranked.slice(0, input.limit);
+            return createModelGatewayControlPlaneResult({
+                operation: 'catalog.search',
+                data: {
+                    snapshotId: snapshot.snapshotId,
+                    snapshotGeneratedAt: snapshot.generatedAt,
+                    taskProfile: 'repo_agent',
+                    matchCount: ranked.length,
+                    availableForReview: ranked.filter((r) => !r.blockers.length).length,
+                    truncated: entries.length < ranked.length,
+                    entries,
+                },
+                nextActions: ['review_blockers', 'plan_missing_probe_before_apply', 'rerun_workflow_before_switch'],
+            });
+        }
         const entries = searchModelGatewayCatalogEntries(snapshot, {
             ...(input.query ? { query: input.query } : {}),
             ...(input.providerId ? { providerId: input.providerId } : {}),
